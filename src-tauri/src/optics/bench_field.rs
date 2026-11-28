@@ -33,6 +33,17 @@
 //! cos θt / cos θi. The field keeps its sampling grid and carries the linear map
 //! G from grid to physical transverse coordinates. Element actions read physical
 //! coordinates, and propagation uses physical frequencies G⁻ᵀ·f.
+//!
+//! A lens group clips the field at its clear aperture on entry and replaces the
+//! traced flights between its surfaces (whose real OPL stays in the piston) by
+//! the prescription's paraxial reduced matrix [[A, B], [C, D]] from its entry
+//! plane to its last surface, applied about the chief ray as a propagation over
+//! (D − 1)/C, a thin lens of power −C and a propagation over (A − 1)/C, or as a
+//! magnification by 1/D, a thin lens of power −C·D and a propagation over B/D,
+//! whichever propagates less (reduced lengths, either sign); an afocal group
+//! (C = 0) takes the second. The matrix holds for centred, rotationally
+//! symmetric faces crossed once, within 1 mrad of the group axis; other groups
+//! are rejected.
 
 use super::super::{
     System,
@@ -40,7 +51,7 @@ use super::super::{
         self, Action, Bench, BranchPath, Element, FieldProfile, Kind, Port, Source, Trace, cross,
         local, rotate, slab_faces,
     },
-    math::{V3, add, dot, norm, scale, sub, unit},
+    math::{Matrix, V3, add, dot, norm, scale, sub, unit},
 };
 use super::relay::{Frame, carry, exit_tilt, frames_along};
 use serde::Serialize;
@@ -392,12 +403,30 @@ struct Arm<'a> {
     /// (step, map) of each action tilt: transverse coordinates about the
     /// untilted exit ray to those about the tilted one, through the element plane.
     turns: Vec<(usize, M2)>,
+    /// Lens groups the arm crosses, in step order.
+    groups: Vec<Group>,
     end: Frame,
     end_point: V3,
     end_index: f64,
     /// Far-field deflection (mrad) predicted from tip-tilt actions in the end
     /// basis; None when a lens or curved mirror follows a tip-tilt.
     geometric_tilt: Option<[f64; 2]>,
+}
+
+/// A lens group on an arm: the steps of its internal flights, which do not
+/// propagate, and its paraxial transform, applied before the exit flight.
+#[derive(Clone)]
+struct Group {
+    /// First internal flight (from the entry plane to the first real surface).
+    inside: usize,
+    /// Exit flight, leaving the last surface.
+    exit: usize,
+    /// Reduced matrix from the entry plane to the last surface.
+    matrix: Matrix,
+    /// Physical indices before and after the group.
+    index: [f64; 2],
+    aperture: f64,
+    id: String,
 }
 
 /// bench_field target selection.
@@ -610,6 +639,7 @@ fn refraction(
 
 fn arm<'a>(
     bench: &'a Bench,
+    system: &System,
     trace: &Trace,
     label: String,
     path: &BranchPath,
@@ -632,16 +662,6 @@ fn arm<'a>(
             .as_ref()
             .expect("branch flights")
     };
-    for i in 0..chain.len() {
-        let f = flight(i);
-        for id in [&f.from_element, &f.to_element] {
-            if element(bench, id).is_some_and(|e| e.kind == Kind::LensGroup) {
-                return Err(format!(
-                    "Branch {label} crosses lens group {id}; bench_field propagates thin elements only"
-                ));
-            }
-        }
-    }
     let source = bench
         .sources
         .iter()
@@ -704,6 +724,10 @@ fn arm<'a>(
     let mut refractions = Vec::new();
     for step in 1..chain.len() {
         let (f, before) = (flight(step), flight(step - 1));
+        // A lens group's surfaces act through its paraxial matrix.
+        if element(bench, &f.from_element).is_some_and(|e| e.kind == Kind::LensGroup) {
+            continue;
+        }
         let a = frames[step - 1];
         let b = untilted(step).unwrap_or(frames[step]);
         // Leaving an element's glass, the exit face alone refracts; a lens's
@@ -728,6 +752,7 @@ fn arm<'a>(
     }
     let mut events = Vec::new();
     let mut turns = Vec::new();
+    let mut groups = Vec::new();
     let mut geometric_tilt = Some([0.; 2]);
     let mut tilted = false;
     for step in 1..chain.len() {
@@ -743,7 +768,17 @@ fn arm<'a>(
             last += 1;
         }
         let outgoing = frames[last];
-        if matches!(e.kind, Kind::Lens | Kind::CurvedMirror) && tilted {
+        if e.kind == Kind::LensGroup {
+            let after = flight(last);
+            groups.push(group(
+                system,
+                e,
+                ([step, last], frames[step - 1].direction),
+                (before.wavelength_nm, [before.index, after.index]),
+                &label,
+            )?);
+        }
+        if matches!(e.kind, Kind::Lens | Kind::CurvedMirror | Kind::LensGroup) && tilted {
             geometric_tilt = None;
         }
         if let Some(Action::TipTilt { tilt_mrad }) = &e.action {
@@ -841,7 +876,8 @@ fn arm<'a>(
                     .then(|| lens_face(e, hit))
                     .flatten()
                     .map(|face| face.normal),
-                clip_only: false,
+                // A lens group's power is its paraxial transform.
+                clip_only: e.kind == Kind::LensGroup,
                 // The tilt was looked up where the light met the element plane: the
                 // entry hit, or a probe's region centre, where its flights start.
                 action_at: trace.segments[chain[step]].from,
@@ -911,8 +947,75 @@ fn arm<'a>(
         geometric_tilt,
         refractions,
         turns,
+        groups,
         events,
         chain,
+    })
+}
+
+/// The paraxial transform of the lens group `e`, entered at `inside` and left
+/// at `exit`, from the system's reduced matrix at the arm's wavelength.
+fn group(
+    system: &System,
+    e: &Element,
+    ([inside, exit], entry): ([usize; 2], V3),
+    (wavelength_nm, index): (f64, [f64; 2]),
+    label: &str,
+) -> Result<Group, String> {
+    // Off the group axis the chief ray crosses the faces obliquely, and the
+    // sagittal and tangential gaps differ (a tilted plate's astigmatism) by a
+    // fraction of order θ²: within 1 mrad that is below 10⁻⁶.
+    let along = local(entry, e.rotation());
+    if along[1].hypot(along[2]) > 1e-3 * along[0] {
+        return Err(format!(
+            "Branch {label} enters lens group {} {:.3} mrad off its axis; bench_field follows on-axis passes (within 1 mrad) only",
+            e.id,
+            along[1].hypot(along[2]).atan2(along[0]) * 1e3
+        ));
+    }
+    let surfaces = system.surfaces.len();
+    // Ghost paths bounce between the surfaces; the matrix holds one pass.
+    if exit - inside + 1 != surfaces {
+        return Err(format!(
+            "Branch {label} crosses lens group {} other than once in order through its {surfaces} surfaces; bench_field follows the direct pass only",
+            e.id
+        ));
+    }
+    // The scalar matrix takes each surface's power from its radius and its gap
+    // from the nominal thickness, so it holds only for centred faces whose
+    // vertex sits at zero sag with curvature 1/R about both axes: no tilt or
+    // decenter, toroid, or Zernike adding vertex power or a piston.
+    for (i, s) in system.surfaces.iter().enumerate() {
+        let c = if s.radius == 0. { 0. } else { 1. / s.radius };
+        let tolerance = 1e-9 * c.abs().max(1e-6);
+        let centred = s.transform.as_ref().is_none_or(|t| t.is_identity());
+        let profile = s.profile();
+        let symmetric = profile.is_radial()
+            && profile.sag2(0., 0.).is_ok_and(|(z, ..)| z == 0.)
+            && profile.hessian2(0., 0.).is_ok_and(|(xx, xy, yy)| {
+                (xx - c).abs() <= tolerance && xy.abs() <= tolerance && (yy - c).abs() <= tolerance
+            });
+        if !centred || !symmetric {
+            return Err(format!(
+                "Lens group {} surface {i} is not a centred face with zero vertex sag and curvature 1/R about both axes; bench_field applies a rotationally symmetric paraxial matrix only",
+                e.id
+            ));
+        }
+    }
+    let (matrix, n) = system.matrix(wavelength_nm, 0, surfaces)?;
+    if n <= 0. || index[0] <= 0. || index[1] <= 0. {
+        return Err(format!(
+            "Lens group {} reflects the paraxial ray; bench_field follows transmissive groups only",
+            e.id
+        ));
+    }
+    Ok(Group {
+        inside,
+        exit,
+        matrix,
+        index,
+        aperture: e.aperture,
+        id: e.id.clone(),
     })
 }
 
@@ -939,8 +1042,9 @@ fn launch(source: &Source, grid: Grid) -> Vec<C> {
 /// Band-limited angular-spectrum propagation over `length` mm at the medium
 /// wavelength `wavelength` mm. Returns sin of the band-limit angle and the
 /// power fraction dropped by the band limit and evanescent cut.
+/// A negative `length` propagates backward.
 fn propagate(a: &mut [C], grid: Grid, g: M2, length: f64, wavelength: f64) -> (f64, f64) {
-    if length <= 0. {
+    if length == 0. {
         return (1., 0.);
     }
     fft2(a, grid.n, false);
@@ -954,7 +1058,7 @@ fn propagate(a: &mut [C], grid: Grid, g: M2, length: f64, wavelength: f64) -> (f
         .fold(0., f64::max);
     let limit = grid.n.map(|n| {
         let df = 1. / (n as f64 * grid.pitch);
-        1. / (wavelength * ((2. * df * length * gain).powi(2) + 1.).sqrt())
+        1. / (wavelength * ((2. * df * length.abs() * gain).powi(2) + 1.).sqrt())
     });
     let k = 1. / wavelength;
     let (mut kept, mut dropped) = (0., 0.);
@@ -1330,6 +1434,7 @@ fn compute(
     let mut events = arm.events.iter().peekable();
     let mut refractions = arm.refractions.iter().peekable();
     let mut turns = arm.turns.iter().peekable();
+    let mut groups = arm.groups.iter().peekable();
     for (step, &index) in arm.chain.iter().enumerate() {
         while let Some(event) = events.next_if(|e| e.step == step) {
             let k = TAU * event.index / (arm.wavelength_nm * 1e-6);
@@ -1355,6 +1460,24 @@ fn compute(
             .flight
             .as_ref()
             .expect("branch flights");
+        if let Some(group) = groups.next_if(|g| g.exit == step) {
+            transform(
+                &mut a,
+                arm.grid,
+                &mut g,
+                group,
+                f.wavelength_nm * 1e-6,
+                band,
+                magnifies(group.matrix),
+            )?;
+        }
+        if arm
+            .groups
+            .iter()
+            .any(|g| (g.inside..g.exit).contains(&step))
+        {
+            continue;
+        }
         let (sin, dropped) = propagate(
             &mut a,
             arm.grid,
@@ -1368,6 +1491,79 @@ fn compute(
     let gain = C::cis(arm.piston).scale(arm.power.sqrt());
     a.iter_mut().for_each(|c| *c = *c * gain);
     Ok((a, g))
+}
+
+/// Apply a lens group's paraxial transform about the chief ray to the field at
+/// its entry plane, leaving the field at its last surface. `wavelength` is in
+/// vacuum (mm); reduced lengths propagate in the medium on their side.
+/// Whether a group's matrix applies as Mag (magnify by 1/D, thin lens,
+/// propagate B/D) rather than P-T-P: the one that propagates less.
+fn magnifies(Matrix { a, b, c, d }: Matrix) -> bool {
+    let through = if c == 0. {
+        f64::INFINITY
+    } else {
+        ((d - 1.).abs() + (a - 1.).abs()) / c.abs()
+    };
+    // AD − BC = 1, so D ≠ 0 when C = 0.
+    d != 0. && (b / d).abs() < through
+}
+
+fn transform(
+    a: &mut [C],
+    grid: Grid,
+    g: &mut M2,
+    group: &Group,
+    wavelength: f64,
+    band: &mut Band,
+    magnify: bool,
+) -> Result<(), String> {
+    let Matrix { a: ma, b, c, d } = group.matrix;
+    let [before, after] = group.index;
+    let mut flight = |a: &mut [C], g: M2, reduced: f64, n: f64| {
+        let (sin, dropped) = propagate(a, grid, g, reduced * n, wavelength / n);
+        band.sin = band.sin.min(sin);
+        band.dropped = band.dropped.max(dropped);
+    };
+    let k = TAU / wavelength;
+    // Quadratic phase of reduced power `power` on a beam of radius `radius`.
+    let lens = |a: &mut [C], g: M2, power: f64, radius: f64| -> Result<(), String> {
+        let edge = k * power.abs() * radius;
+        let shifts: Vec<[f64; 2]> = [[edge, 0.], [-edge, 0.], [0., edge], [0., -edge]]
+            .iter()
+            .map(|gradient| {
+                std::array::from_fn(|j| {
+                    (gradient[0] * g[0][j] + gradient[1] * g[1][j]) * grid.pitch / TAU
+                })
+            })
+            .collect();
+        unaliased(a, grid, &shifts).map_err(|cycles| {
+            format!(
+                "Lens group {} power moves the field to {cycles:.2} cycles per sample on the {:.1} µm grid and would alias; refine pitch_um",
+                group.id,
+                grid.pitch * 1e3
+            )
+        })?;
+        for (i, v) in a.iter_mut().enumerate() {
+            let [x, y] = apply(g, grid.coords(i));
+            *v = *v * C::cis(-k * power * (x * x + y * y) / 2.);
+        }
+        Ok(())
+    };
+    if magnify {
+        let m = 1. / d;
+        *g = product([[m, 0.], [0., m]], *g);
+        // The amplitude scales by 1/m about both axes: an inverted image
+        // (m < 0) carries the π of its two focal Gouy shifts.
+        let gain = 1. / m;
+        a.iter_mut().for_each(|v| *v = v.scale(gain));
+        lens(a, *g, -c * d, group.aperture * m.abs())?;
+        flight(a, *g, b / d, after);
+    } else {
+        flight(a, *g, (d - 1.) / c, before);
+        lens(a, *g, -c, group.aperture)?;
+        flight(a, *g, (ma - 1.) / c, after);
+    }
+    Ok(())
 }
 
 /// Resample an arm's end field onto the reference arm's plane and basis. The
@@ -1780,7 +1976,7 @@ pub(crate) fn field(
     }
     let arms = select(bench, &trace, request)?
         .into_iter()
-        .map(|(label, path)| arm(bench, &trace, label, path))
+        .map(|(label, path)| arm(bench, system, &trace, label, path))
         .collect::<Result<Vec<_>, _>>()?;
     let reference = &arms[0];
     let grid = reference.grid;
@@ -2272,7 +2468,7 @@ mod tests {
         let path = &trace.branches[0].paths[0];
         assert!(path.interruption.is_none(), "{:?}", path.interruption);
         assert_eq!(path.glass.len(), 1);
-        let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+        let arm = arm(&bench, &system, &trace, "beam".into(), path).unwrap();
         assert!(
             arm.refractions.is_empty(),
             "{:?}",
@@ -2622,6 +2818,414 @@ mod tests {
         );
     }
 
+    /// S1 heading +x from x = 100 to D at `detector` through G at `x`: a thin
+    /// lens of focal `focal`, or the system's lens group when `focal` is None.
+    fn through_g(x: f64, focal: Option<f64>, aperture: f64, detector: f64) -> Bench {
+        through(&[(x, focal)], aperture, detector)
+    }
+
+    /// S1 heading +x from x = 100 to D at `detector` through G, G2, … at the
+    /// given x, each a thin lens of the given focal or the system's lens group.
+    fn through(lenses: &[(f64, Option<f64>)], aperture: f64, detector: f64) -> Bench {
+        let mut bench = template("mach_zehnder").unwrap();
+        bench.assertions.clear();
+        bench.sources[0].field = Some(sampling(256, 8., FieldProfile::Gaussian, 100.));
+        let ids: Vec<String> = (0..lenses.len())
+            .map(|i| {
+                if i == 0 {
+                    "G".into()
+                } else {
+                    format!("G{}", i + 1)
+                }
+            })
+            .collect();
+        bench.elements = lenses
+            .iter()
+            .zip(&ids)
+            .map(|(&(x, focal), id)| {
+                let mut lens = mount_element(id, LENS, [x, 200., 75.], [1., 0., 0.]);
+                lens.aperture = aperture;
+                match focal {
+                    Some(f) => lens.focal_length = f,
+                    None => {
+                        lens.kind = Kind::LensGroup;
+                        lens.mount = None;
+                    }
+                }
+                lens
+            })
+            .collect();
+        bench.elements.push(mount_element(
+            "D",
+            DETECTOR,
+            [detector, 200., 75.],
+            [1., 0., 0.],
+        ));
+        let mut stops = vec!["S1".to_owned()];
+        stops.extend(ids);
+        stops.push("D".into());
+        bench.connections = stops
+            .windows(2)
+            .map(|pair| Connection {
+                from: pair[0].clone(),
+                port: "out".into(),
+                to: pair[1].clone(),
+            })
+            .collect();
+        bench.branches = vec![Branch {
+            id: "beam".into(),
+            from: Port::new("S1", "out"),
+            to: Port::new("D", "in"),
+            via: vec![],
+            style: None,
+        }];
+        bench
+    }
+
+    fn read_beam(bench: &Bench, system: &System) -> FieldReading {
+        let request = FieldRequest {
+            arrays: true,
+            ..request(Some("beam"), None, 1)
+        };
+        let reading = super::field(bench, system, &request).unwrap();
+        assert!(
+            reading.sampling.warnings.is_empty(),
+            "{:?}",
+            reading.sampling.warnings
+        );
+        reading
+    }
+
+    #[test]
+    fn a_lens_group_acts_as_its_paraxial_thin_lens() {
+        // A Gaussian heads +x from S1 at x = 100 through the prescription as lens
+        // group G at x = 200 to D at x = 290. With the reduced matrix [[A, B],
+        // [C, D]] from G's entry plane to its last vertex, the paraxial equivalent
+        // is a thin lens of focal −1/C at (D − 1)/C past the entry plane, followed
+        // by (A − 1)/C to the last vertex. The singlet alone has D ≈ 1 (magnify,
+        // lens, propagate); behind a 45 mm air gap the entry plane sits near the
+        // front focal plane, D ≈ 0.05 (propagate, lens, propagate).
+        let wavelength = template("mach_zehnder").unwrap().sources[0].wavelength;
+        for gap in [None, Some(45.)] {
+            let mut system = System::default();
+            if let Some(gap) = gap {
+                system
+                    .surfaces
+                    .insert(0, crate::optics::Surface::sphere(0., gap, "AIR", 12.5));
+            }
+            let (m, _) = system.matrix(wavelength, 0, system.surfaces.len()).unwrap();
+            let vertex: f64 = system.surfaces[..system.surfaces.len() - 1]
+                .iter()
+                .map(|s| s.thickness)
+                .sum();
+            assert!(gap.is_none() || m.d.abs() < 0.1, "{}", m.d);
+            assert!(gap.is_some() || m.d.abs() > 0.9, "{}", m.d);
+            let (front, back) = ((m.d - 1.) / m.c, (m.a - 1.) / m.c);
+            let normalized = |r: FieldReading| {
+                let rows = r.intensity.unwrap();
+                let total: f64 = rows.iter().flatten().sum();
+                rows.into_iter()
+                    .flatten()
+                    .map(|v| v / total)
+                    .collect::<Vec<_>>()
+            };
+            let group = normalized(read_beam(&through_g(200., None, 1., 290.), &system));
+            let thin = through_g(
+                200. + front,
+                Some(-1. / m.c),
+                1.,
+                290. + front + back - vertex,
+            );
+            let thin = normalized(read_beam(&thin, &system));
+            let peak = thin.iter().cloned().fold(0., f64::max);
+            let worst = group
+                .iter()
+                .zip(&thin)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0., f64::max);
+            assert!(worst < 1e-3 * peak, "gap {gap:?}: {worst} vs peak {peak}");
+        }
+    }
+
+    #[test]
+    fn an_afocal_lens_group_magnifies_like_its_thin_lens_pair() {
+        // A Keplerian telescope of a 50 mm and a 75 mm singlet as lens group G
+        // at x = 200, spaced so the group is afocal (C = 0) and 2 mm closer,
+        // both magnifying (|B/D| is the shorter propagation), against thin lenses
+        // at each singlet's paraxial equivalent: its front distance (D − 1)/C
+        // past its first vertex, then (A − 1)/C to its last.
+        let wavelength = template("mach_zehnder").unwrap().sources[0].wavelength;
+        let telescope = |gap: f64| {
+            let mut system = System::default();
+            system.surfaces[1].thickness = gap;
+            system.surfaces.extend([
+                crate::optics::Surface::sphere(75., 5., "1.5168:64.17", 12.5),
+                crate::optics::Surface::sphere(-75., 30., "AIR", 12.5),
+            ]);
+            system
+        };
+        let power = |gap: f64| telescope(gap).matrix(wavelength, 0, 4).unwrap().0.c;
+        // C is linear in the gap.
+        let (c0, c1) = (power(100.), power(101.));
+        let afocal = 100. - c0 / (c1 - c0);
+        // Detuned by 2 mm the group keeps a weak power and still magnifies.
+        for gap in [afocal, afocal - 2.] {
+            let system = telescope(gap);
+            let (m, _) = system.matrix(wavelength, 0, 4).unwrap();
+            assert!((m.a + 1.5).abs() < 0.1 && m.b / m.d < 0., "{m:?}");
+            assert!((gap == afocal) == (m.c.abs() < 1e-12), "{m:?}");
+            assert!(
+                (m.b / m.d).abs() < ((m.d - 1.).abs() + (m.a - 1.).abs()) / m.c.abs(),
+                "{m:?}"
+            );
+            // Each thin lens trades its singlet's glass for front + back of air,
+            // shifting everything after it.
+            let mut lenses = Vec::new();
+            let mut vertex = 200.;
+            let mut shift = 0.;
+            for first in [0, 2] {
+                let (s, _) = system.matrix(wavelength, first, first + 2).unwrap();
+                let (front, back) = ((s.d - 1.) / s.c, (s.a - 1.) / s.c);
+                lenses.push((vertex + shift + front, Some(-1. / s.c)));
+                let thickness = system.surfaces[first].thickness;
+                shift += front + back - thickness;
+                vertex += thickness + system.surfaces[first + 1].thickness;
+            }
+            let detector = 330. + shift;
+            let normalized = |r: FieldReading| {
+                let rows = r.intensity.unwrap();
+                let total: f64 = rows.iter().flatten().sum();
+                rows.into_iter()
+                    .flatten()
+                    .map(|v| v / total)
+                    .collect::<Vec<_>>()
+            };
+            let (group, thin) = (
+                read_beam(&through_g(200., None, 1., 330.), &system),
+                read_beam(&through(&lenses, 1., detector), &system),
+            );
+            // The magnification keeps the field power: each element passes its own
+            // transmittance, once for the group and twice for the pair.
+            let t = through_g(200., None, 1., 330.).elements[0].transmittance;
+            assert!(
+                (group.power / t - thin.power / (t * t)).abs() < 1e-6,
+                "{} {}",
+                group.power,
+                thin.power
+            );
+            let (group, thin) = (normalized(group), normalized(thin));
+            let peak = thin.iter().cloned().fold(0., f64::max);
+            let worst = group
+                .iter()
+                .zip(&thin)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0., f64::max);
+            assert!(worst < 1e-3 * peak, "gap {gap}: {worst} vs peak {peak}");
+        }
+    }
+
+    #[test]
+    fn both_lens_group_decompositions_give_one_complex_field() {
+        // 2f–2f imaging by f = 100 mm: A = D = −1, B = 0, C = −1/100. Mag
+        // inverts the grid basis and scales by 1/m; P-T-P propagates 200 mm
+        // through the real focus, so its ASM carries the Gouy shifts. The two
+        // must agree in amplitude and phase on an off-axis Gaussian.
+        assert!(magnifies(Matrix {
+            a: -1.,
+            b: 0.,
+            c: -0.01,
+            d: -1.
+        }));
+        let grid = Grid {
+            n: [256; 2],
+            pitch: 0.02,
+        };
+        let group = Group {
+            inside: 0,
+            exit: 0,
+            matrix: Matrix {
+                a: -1.,
+                b: 0.,
+                c: -0.01,
+                d: -1.,
+            },
+            index: [1., 1.],
+            aperture: 1.,
+            id: "G".into(),
+        };
+        let run = |magnify: bool| {
+            let mut a: Vec<C> = (0..grid.len())
+                .map(|i| {
+                    let [x, y] = grid.coords(i);
+                    C::new((-((x - 0.1).powi(2) + y * y) / 0.09).exp(), 0.)
+                })
+                .collect();
+            let mut g = [[1., 0.], [0., 1.]];
+            let mut band = Band {
+                sin: 1.,
+                dropped: 0.,
+            };
+            transform(&mut a, grid, &mut g, &group, 633e-6, &mut band, magnify).unwrap();
+            assert!(band.dropped < 1e-9, "{}", band.dropped);
+            (a, g)
+        };
+        let (mag, g) = run(true);
+        let (direct, identity) = run(false);
+        assert_eq!(
+            (g, identity),
+            ([[-1., 0.], [0., -1.]], [[1., 0.], [0., 1.]])
+        );
+        // Basis −1 puts the Mag sample i at the physical point −coords(i).
+        let n = grid.n[0];
+        let mirror = |i: usize| ((n - i % n) % n) + ((n - i / n) % n) * n;
+        let peak = direct.iter().map(|v| v.norm2()).fold(0., f64::max).sqrt();
+        let worst = (0..grid.len())
+            .map(|i| (mag[mirror(i)] - direct[i]).norm2())
+            .fold(0., f64::max)
+            .sqrt();
+        assert!(worst < 1e-4 * peak, "{worst} vs peak {peak}");
+        // The image of the +0.1 mm spot peaks at −0.1 mm, at unit amplitude.
+        let brightest = (0..grid.len())
+            .max_by(|&i, &j| direct[i].norm2().total_cmp(&direct[j].norm2()))
+            .unwrap();
+        assert_eq!(grid.coords(brightest), [-0.1, 0.]);
+        assert!((peak - 1.).abs() < 1e-3, "{peak}");
+    }
+
+    #[test]
+    fn a_lens_group_without_rotational_symmetry_is_rejected() {
+        // A cylinder of R = 40 about y only, a Zernike defocus (radial, but it
+        // adds vertex power), a Zernike piston (moves the vertex 1 mm, so the
+        // glass is 4 mm, not 5) and a tilted face: the scalar matrix holds none.
+        let bench = through_g(200., None, 1., 330.);
+        let base = System::default();
+        let mut cylinder = base.clone();
+        cylinder.surfaces[0].radius = 40.;
+        cylinder.surfaces[0].toroid = Some(crate::optics::Toroid {
+            revolution: 0.,
+            even_y: vec![],
+        });
+        let mut defocus = base.clone();
+        defocus.surfaces[0].zernike = Some(crate::optics::SagZernike {
+            normalize: 10.,
+            coefficients: vec![0., 0., 0., 1e-3],
+        });
+        let mut piston = base.clone();
+        piston.surfaces[0].zernike = Some(crate::optics::SagZernike {
+            normalize: 10.,
+            coefficients: vec![1.],
+        });
+        let mut tilted = base.clone();
+        tilted.surfaces[1].transform = Some(crate::optics::CoordinateTransform {
+            tilt: [1., 0., 0.],
+            ..Default::default()
+        });
+        for (system, surface) in [(cylinder, 0), (defocus, 0), (piston, 0), (tilted, 1)] {
+            let error = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap_err();
+            assert!(
+                error.contains(&format!("G surface {surface} is not a centred face"))
+                    && error.contains("rotationally symmetric"),
+                "{error}"
+            );
+        }
+        // A conic and a fourth-order term keep the vertex curvature at 1/R.
+        let mut conic = base;
+        conic.surfaces[0].conic = -1.;
+        conic.surfaces[0].even = vec![1e-6];
+        super::field(&bench, &conic, &request(Some("beam"), None, 1)).unwrap();
+    }
+
+    #[test]
+    fn a_lens_group_entered_off_its_axis_is_rejected() {
+        // A 5 mm plate turned 2 mrad from the beam would give the sagittal and
+        // tangential gaps different lengths; within 1 mrad they agree to 10⁻⁶.
+        let system = System {
+            surfaces: vec![
+                crate::optics::Surface::sphere(0., 5., "1.5168:64.17", 12.5),
+                crate::optics::Surface::sphere(0., 10., "AIR", 12.5),
+            ],
+            ..System::default()
+        };
+        let turned = |mrad: f64| {
+            let mut bench = through_g(200., None, 1., 330.);
+            let group = &mut bench.elements[0];
+            let mut turned = mount_element("G", LENS, group.position, [1., mrad * 1e-3, 0.]);
+            turned.kind = Kind::LensGroup;
+            turned.mount = None;
+            turned.aperture = 1.;
+            *group = turned;
+            super::field(&bench, &system, &request(Some("beam"), None, 1))
+        };
+        let error = turned(2.).unwrap_err();
+        assert!(
+            error.contains("enters lens group G 2.000 mrad off its axis"),
+            "{error}"
+        );
+        turned(0.5).unwrap();
+    }
+
+    #[test]
+    fn a_lens_group_crossed_other_than_once_in_order_is_rejected() {
+        // Branches follow nominal connections, so they take a group's direct
+        // pass; a step range covering fewer or more flights than the two
+        // surfaces (a ghost bounce) is refused, naming the branch and group.
+        let mut e = mount_element("G", LENS, [200., 200., 75.], [1., 0., 0.]);
+        e.kind = Kind::LensGroup;
+        for steps in [[3, 3], [3, 6]] {
+            let error = group(
+                &System::default(),
+                &e,
+                (steps, [1., 0., 0.]),
+                (633., [1., 1.]),
+                "beam",
+            )
+            .err()
+            .unwrap();
+            assert!(
+                error.contains("Branch beam crosses lens group G other than once in order through its 2 surfaces"),
+                "{error}"
+            );
+        }
+        group(
+            &System::default(),
+            &e,
+            ([3, 4], [1., 0., 0.]),
+            (633., [1., 1.]),
+            "beam",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_lens_group_clips_at_its_entry_plane() {
+        // A 5 mm plate as lens group G (C = 0, no power) at x = 200 stops the
+        // Gaussian where its radius is w0·√(1 + (z/zR)²), 100 mm from the waist:
+        // a stop of radius a passes 1 − exp(−2a²/w²).
+        let system = System {
+            surfaces: vec![
+                crate::optics::Surface::sphere(0., 5., "1.5168:64.17", 12.5),
+                crate::optics::Surface::sphere(0., 10., "AIR", 12.5),
+            ],
+            ..System::default()
+        };
+        let wavelength = template("mach_zehnder").unwrap().sources[0].wavelength;
+        let w0 = 0.1;
+        let rayleigh = PI * w0 * w0 / (wavelength * 1e-6);
+        let w = w0 * (1. + (100. / rayleigh).powi(2)).sqrt();
+        let a = 0.15;
+        // D sits 1 mm past the plate, before the stop's edge diffraction leaves
+        // the band.
+        let power = |aperture: f64| {
+            let bench = through_g(200., None, aperture, 206.);
+            super::field(&bench, &system, &request(Some("beam"), None, 1))
+                .unwrap()
+                .power
+        };
+        let passed = power(a) / power(1.);
+        let expected = 1. - (-2. * a * a / (w * w)).exp();
+        assert!((passed - expected).abs() < 2e-3, "{passed} vs {expected}");
+    }
+
     #[test]
     fn leaving_a_thick_lens_off_axis_is_not_a_refraction() {
         // The chief ray crosses the slab 5 mm off the axis of an f = 100 lens:
@@ -2658,7 +3262,7 @@ mod tests {
         bench.validate().unwrap();
         let trace = bench.trace(&system).unwrap();
         let path = &trace.branches[0].paths[0];
-        let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+        let arm = arm(&bench, &system, &trace, "beam".into(), path).unwrap();
         assert!(
             arm.refractions.is_empty(),
             "{:?}",
@@ -2713,7 +3317,7 @@ mod tests {
         let trace = bench.trace(&system).unwrap();
         let path = &trace.branches[0].paths[0];
         assert!(path.nominal_match, "{:?}", path.interruption);
-        let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+        let arm = arm(&bench, &system, &trace, "beam".into(), path).unwrap();
         let lens_events: Vec<&Event> = arm.events.iter().filter(|e| e.element.id == "L").collect();
         assert_eq!(
             lens_events.iter().map(|e| e.clip_only).collect::<Vec<_>>(),
@@ -2813,7 +3417,7 @@ mod tests {
         let trace = bench.trace(&system).unwrap();
         let path = &trace.branches[0].paths[0];
         assert!(path.nominal_match, "{:?}", path.interruption);
-        let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+        let arm = arm(&bench, &system, &trace, "beam".into(), path).unwrap();
         let event = arm
             .events
             .iter()
@@ -2945,7 +3549,7 @@ mod tests {
             let trace = bench.trace(&system).unwrap();
             let path = &trace.branches[0].paths[0];
             assert!(path.nominal_match, "{normal:?}: {:?}", path.interruption);
-            let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+            let arm = arm(&bench, &system, &trace, "beam".into(), path).unwrap();
             let event = arm
                 .events
                 .iter()
@@ -3119,7 +3723,7 @@ mod tests {
             let trace = bench.trace(&system).unwrap();
             let path = &trace.branches[0].paths[0];
             assert!(path.nominal_match, "{offset:?}: {:?}", path.interruption);
-            let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+            let arm = arm(&bench, &system, &trace, "beam".into(), path).unwrap();
             assert_eq!(arm.refractions.len(), 2, "{offset:?}");
             let n = system
                 .material_index("N-BK7_SCHOTT", arm.wavelength_nm)

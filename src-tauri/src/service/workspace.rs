@@ -696,14 +696,18 @@ impl ToolCaller for Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// target/tmp, which the build cleanup removes with its siblings.
+    pub(super) fn scratch() -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
     fn path(label: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!(
-                "workspace-{label}-{}-{}.json",
-                std::process::id(),
-                fresh_revision().unwrap()
-            ))
+        scratch().join(format!(
+            "workspace-{label}-{}-{}.json",
+            std::process::id(),
+            fresh_revision().unwrap()
+        ))
     }
     fn bad(label: &str, bytes: &[u8]) -> Workspace {
         let p = path(label);
@@ -927,13 +931,11 @@ mod persistence_tests {
     use super::*;
     #[test]
     fn derived_write_failure_keeps_readable_source_in_recovery_until_retry_succeeds() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!(
-                "workspace-write-failure-{}-{}.json",
-                std::process::id(),
-                fresh_revision().unwrap()
-            ));
+        let path = tests::scratch().join(format!(
+            "workspace-write-failure-{}-{}.json",
+            std::process::id(),
+            fresh_revision().unwrap()
+        ));
         let bytes = serde_json::to_vec(&System::default()).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         let pending = path.with_extension("pending");

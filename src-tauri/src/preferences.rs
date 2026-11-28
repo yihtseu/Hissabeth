@@ -383,10 +383,10 @@ mod tests {
     }
     #[test]
     fn preferences_restart_and_damaged_file_loading_preserve_source_bytes() {
-        // Use only the project's existing build directory.
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!("preferences-test-{}.json", std::process::id()));
+        // Under target/tmp, which the build cleanup removes with its siblings.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("preferences-test-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         assert_eq!(load(&path), Snapshot::default());
         let mut current = Snapshot::default();

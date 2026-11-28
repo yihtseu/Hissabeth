@@ -1382,9 +1382,10 @@ mod tests {
         assert_eq!(std::fs::read(&e.path).unwrap(), bytes);
     }
     fn engine(label: &str) -> Engine {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!("{label}-{}.json", std::process::id()));
+        // Under target/tmp, which the build cleanup removes with its siblings.
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{label}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         Engine::open(path).unwrap()
     }

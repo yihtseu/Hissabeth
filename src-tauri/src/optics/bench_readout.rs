@@ -301,7 +301,7 @@ pub(crate) fn readout(
     };
     let arms = select(bench, &trace, &request)?
         .into_iter()
-        .map(|(label, path)| arm(bench, &trace, label, path))
+        .map(|(label, path)| arm(bench, system, &trace, label, path))
         .collect::<Result<Vec<_>, _>>()?;
     let wavelength_nm = arms[0].wavelength_nm;
     let mut warnings = Vec::new();
@@ -801,7 +801,7 @@ fn signals(config: &Readout, ports: &[PortReading]) -> Vec<SignalReading> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{DETECTOR, MIRROR, mount_element, template};
+    use super::super::super::{DETECTOR, LENS, MIRROR, mount_element, template};
     use super::*;
     use crate::optics::bench::{
         BalancedPair, Branch, Connection, CustomMode, FieldProfile, FieldSampling, ModeBasis,
@@ -979,6 +979,63 @@ mod tests {
         let modes = &reading.ports[0].modes;
         assert!((modes[0].fraction - 1.).abs() < 1e-6, "{modes:?}");
         assert!(modes[1..].iter().all(|m| m.fraction < 1e-6), "{modes:?}");
+    }
+
+    #[test]
+    fn a_lens_group_reads_through_its_paraxial_transform() {
+        // A waist of Rayleigh range zR = 3 mm, read in its own fundamental mode
+        // by detector D 8 mm on, through a 5 mm plate prescription as lens group
+        // G from 1 mm: the reduced length is z = 3 + 5/n, and the fundamental
+        // keeps η = 1 / (1 + (z / 2zR)²) of the power — 0.48 here, against 0.36
+        // for 8 mm of air and 0.80 for the 3 mm of air outside the group.
+        let system = System {
+            surfaces: vec![
+                crate::optics::Surface::sphere(0., 5., "1.5168:64.17", 12.5),
+                crate::optics::Surface::sphere(0., 10., "AIR", 12.5),
+            ],
+            ..System::default()
+        };
+        let mut bench = matched(basis(
+            ModeFamily::HermiteGauss,
+            &[[0, 0]],
+            ModeNormalization::Power,
+        ));
+        let wavelength = bench.sources[0].wavelength * 1e-6;
+        let rayleigh = 3.;
+        let waist_um = (rayleigh * wavelength / std::f64::consts::PI).sqrt() * 1e3;
+        let sampling = bench.sources[0].field.as_mut().unwrap();
+        sampling.grid = [128; 2];
+        sampling.pitch_um = 4.;
+        sampling.waist_um = waist_um;
+        let settings = bench.elements[0].readout.as_mut().unwrap();
+        settings.modes.waist_um = waist_um;
+        settings.ports[0].roi = [0., 0., 0.5, 0.5];
+        let source = bench.sources[0].position;
+        let mut group = mount_element("G", LENS, add(source, [1., 0., 0.]), [1., 0., 0.]);
+        group.kind = Kind::LensGroup;
+        group.mount = None;
+        group.aperture = 12.5;
+        bench.elements[0].position = add(source, [8., 0., 0.]);
+        bench.elements.insert(0, group);
+        bench.connections = [("S1", "out", "G"), ("G", "out", "D")]
+            .map(|(from, port, to)| Connection {
+                from: from.into(),
+                port: port.into(),
+                to: to.into(),
+            })
+            .into();
+        let n = system
+            .material_index("1.5168:64.17", bench.sources[0].wavelength)
+            .unwrap();
+        let z = 3. + 5. / n;
+        let expected = 1. / (1. + (z / (2. * rayleigh)).powi(2));
+        let reading = readout(&bench, &system, "D", None).unwrap();
+        assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+        let fraction = reading.ports[0].modes[0].fraction;
+        assert!(
+            (fraction - expected).abs() < 1e-3,
+            "{fraction} vs {expected}"
+        );
     }
 
     #[test]
