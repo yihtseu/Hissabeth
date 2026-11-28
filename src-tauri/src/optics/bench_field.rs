@@ -42,7 +42,7 @@ use super::super::{
     },
     math::{V3, add, dot, norm, scale, sub, unit},
 };
-use super::relay::{Frame, frames_along};
+use super::relay::{Frame, carry, exit_tilt, frames_along};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -331,6 +331,32 @@ struct Event<'a> {
     /// Only the clear aperture acts (a lens's glass entry face; its power is
     /// applied at the exit).
     clip_only: bool,
+    /// Where the arm's own traced ray left the element: the zero of the
+    /// relative ramps, so the field keeps the chief's traced phase.
+    action_at: V3,
+    /// The action tilt the trace turned the arm's chief ray by there (mrad).
+    tilt: [f64; 2],
+    /// Which part of the action this event applies.
+    ramps: Ramps,
+    /// At a glass exit, the chief's exit direction before the action turned
+    /// it: the trace turns each ray from there, which on a face tilted off the
+    /// element plane also changes the ray's component along the normal.
+    plain: Option<V3>,
+}
+
+/// The trace turns rays by an SLM's segment tilts only where they leave the
+/// element's glass. An SLM on a substrate therefore acts in two events: its
+/// screen (clip, segment phases) on the face the light enters, and the tilt
+/// ramps relative to the chief at the glass exit, each exit sample looked up
+/// where its ray entered.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ramps {
+    /// The whole action at once.
+    All,
+    /// Everything but the segment tilt ramps.
+    Deferred,
+    /// Only the segment tilt ramps, at the glass exit.
+    AtExit,
 }
 
 /// The index (0 front, 1 back) and slab face of an element's substrate nearest
@@ -363,6 +389,9 @@ struct Arm<'a> {
     vector: [C; 3],
     /// (step, tangential axis, stretch) of each oblique refraction.
     refractions: Vec<(usize, [f64; 2], f64)>,
+    /// (step, map) of each action tilt: transverse coordinates about the
+    /// untilted exit ray to those about the tilted one, through the element plane.
+    turns: Vec<(usize, M2)>,
     end: Frame,
     end_point: V3,
     end_index: f64,
@@ -390,8 +419,9 @@ pub struct ArmReading {
     /// Phase of the arm's field projected on the reference arm's polarization.
     pub phase_rad: f64,
     pub opl_mm: f64,
-    /// Deflection predicted by the tip-tilt actions [u, v] (mrad); null when a
-    /// lens or curved mirror follows a tip-tilt.
+    /// Deflection predicted by the tip-tilt actions [u, v] (mrad), already
+    /// carried by the traced chief ray and so by `direction`; null when a lens or
+    /// curved mirror follows a tip-tilt.
     pub geometric_tilt_mrad: Option<[f64; 2]>,
 }
 
@@ -654,14 +684,32 @@ fn arm<'a>(
             piston += reflection_phase(e, &f.from_port);
         }
     }
+    // Where an action tilt turns the ray, the frame it reached before the turn
+    // (the untilted exit ray, transported as the element alone would).
+    let untilted = |step: usize| -> Option<Frame> {
+        let (e, [ty, tz]) = exit_tilt(bench, trace, &chain, step)?;
+        let Frame {
+            reflections,
+            direction,
+            basis,
+        } = frames[step];
+        let plain = bench::deflect(direction, e.rotation(), [-ty, -tz])?;
+        let basis = basis.map(|b| carry(direction, plain, b));
+        Some(Frame {
+            reflections,
+            direction: plain,
+            basis,
+        })
+    };
     let mut refractions = Vec::new();
     for step in 1..chain.len() {
         let (f, before) = (flight(step), flight(step - 1));
-        let (a, b) = (frames[step - 1], frames[step]);
-        // Leaving a lens's glass, the exit face alone refracts; the lens power
-        // that also turns the traced ray is the lens event's.
+        let a = frames[step - 1];
+        let b = untilted(step).unwrap_or(frames[step]);
+        // Leaving an element's glass, the exit face alone refracts; a lens's
+        // power or an action's tilt that also turns the traced ray is the event's.
         let exit = element(bench, &f.from_element)
-            .filter(|e| e.kind == Kind::Lens && f.from_element == before.from_element)
+            .filter(|e| f.from_element == before.from_element && e.substrate.is_some())
             .and_then(|e| lens_face(e, trace.segments[chain[step - 1]].to))
             .and_then(|face| bench::refract(a.direction, face.normal, before.index / f.index));
         if a.reflections == b.reflections
@@ -679,6 +727,7 @@ fn arm<'a>(
         }
     }
     let mut events = Vec::new();
+    let mut turns = Vec::new();
     let mut geometric_tilt = Some([0.; 2]);
     let mut tilted = false;
     for step in 1..chain.len() {
@@ -728,6 +777,13 @@ fn arm<'a>(
                 index: before.index,
                 surface: lens_face(e, hit).map(|face| face.normal),
                 clip_only: true,
+                action_at: trace.segments[chain[step]].from,
+                tilt: trace.segments[chain[step]]
+                    .flight
+                    .as_ref()
+                    .map_or([0.; 2], |f| f.tilt_mrad),
+                ramps: Ramps::All,
+                plain: None,
             });
             Event {
                 step: last,
@@ -739,6 +795,13 @@ fn arm<'a>(
                 // Sampled on the exit face, which a wedge tilts off the element plane.
                 surface: lens_face(e, trace.segments[chain[last - 1]].to).map(|face| face.normal),
                 clip_only: false,
+                action_at: trace.segments[chain[last]].from,
+                tilt: trace.segments[chain[last]]
+                    .flight
+                    .as_ref()
+                    .map_or([0.; 2], |f| f.tilt_mrad),
+                ramps: Ramps::All,
+                plain: None,
             }
         } else if !e.regions.is_empty()
             && last > step
@@ -755,20 +818,82 @@ fn arm<'a>(
                 index: flight(last).index,
                 surface: None,
                 clip_only: false,
+                action_at: trace.segments[chain[last]].from,
+                tilt: trace.segments[chain[last]]
+                    .flight
+                    .as_ref()
+                    .map_or([0.; 2], |f| f.tilt_mrad),
+                ramps: Ramps::All,
+                plain: None,
             }
         } else {
+            let hit = trace.segments[chain[step - 1]].to;
             Event {
                 step,
                 element: e,
                 port: flight(last).from_port.clone(),
-                hit: trace.segments[chain[step - 1]].to,
+                hit,
                 incoming: frames[step - 1],
                 index: before.index,
-                surface: None,
+                // Light entering glass meets the element where the trace looks it
+                // up: on the face it entered, which a wedge tilts off the plane.
+                surface: (last > step)
+                    .then(|| lens_face(e, hit))
+                    .flatten()
+                    .map(|face| face.normal),
                 clip_only: false,
+                // The tilt was looked up where the light met the element plane: the
+                // entry hit, or a probe's region centre, where its flights start.
+                action_at: trace.segments[chain[step]].from,
+                tilt: trace.segments[chain[last]]
+                    .flight
+                    .as_ref()
+                    .map_or([0.; 2], |f| f.tilt_mrad),
+                ramps: Ramps::All,
+                plain: None,
             }
         };
-        events.push(event);
+        // The trace turns the ray where it leaves the element (its glass exit
+        // face, else the element plane): the beam footprint there, seen along the
+        // untilted exit ray, maps to the tilted ray's transverse plane.
+        if !event.clip_only
+            && let Some(plain) = untilted(last)
+        {
+            let exit = trace.segments[chain[last - 1]].to;
+            let n = (last > step)
+                .then(|| lens_face(e, exit).map(|face| face.normal))
+                .flatten()
+                .unwrap_or_else(|| rotate([1., 0., 0.], e.rotation()));
+            let [u, v] = frames[last].basis;
+            let d = plain.direction;
+            let foot = |b: V3| sub(b, scale(d, dot(b, n) / dot(d, n)));
+            let [fu, fv] = plain.basis.map(foot);
+            turns.push((last, [[dot(fu, u), dot(fv, u)], [dot(fu, v), dot(fv, v)]]));
+        }
+        let deferred = event.step == step
+            && last > step
+            && !event.clip_only
+            && matches!(&e.action, Some(Action::Slm { tilts_mrad, .. }) if !tilts_mrad.is_empty());
+        if deferred {
+            let exit = trace.segments[chain[last - 1]].to;
+            let at_exit = Event {
+                step: last,
+                hit: exit,
+                incoming: frames[last - 1],
+                index: flight(last).index,
+                surface: lens_face(e, exit).map(|face| face.normal),
+                ramps: Ramps::AtExit,
+                plain: Some(untilted(last).map_or(frames[last].direction, |f| f.direction)),
+                ..event.clone()
+            };
+            events.push(Event {
+                ramps: Ramps::Deferred,
+                ..event
+            });
+            events.push(at_exit);
+        } else {
+            events.push(event);
+        }
     }
     let last = flight(chain.len() - 1);
     Ok(Arm {
@@ -785,6 +910,7 @@ fn arm<'a>(
         end_index: last.index,
         geometric_tilt,
         refractions,
+        turns,
         events,
         chain,
     })
@@ -914,39 +1040,130 @@ fn interact(
         .flatten();
     let focal = matches!(e.kind, Kind::Lens | Kind::CurvedMirror)
         .then_some(e.focal_length)
-        .filter(|f| *f != 0. && !event.clip_only);
-    let to_local = |[x, y]: [f64; 2]| {
+        .filter(|f| *f != 0. && !event.clip_only && event.ramps != Ramps::AtExit);
+    let on_surface = |[x, y]: [f64; 2]| {
         let offset = add(scale(bu, x), scale(bv, y));
-        let point = sub(add(event.hit, offset), scale(d, dot(offset, normal) / cos));
-        let l = local(sub(point, e.position), r);
+        sub(add(event.hit, offset), scale(d, dot(offset, normal) / cos))
+    };
+    let to_local = |p: [f64; 2]| {
+        let l = local(sub(on_surface(p), e.position), r);
         [l[1], l[2]]
     };
     // Smooth phase ramps must advance less than π per sample, or the grid would
     // alias them into a different direction. Check them before sampling.
-    let origin = to_local(apply(g, [0., 0.]));
-    let steps = [[grid.pitch, 0.], [0., grid.pitch]].map(|s| {
-        let p = to_local(apply(g, s));
-        [p[0] - origin[0], p[1] - origin[1]]
-    });
+    let origin = on_surface(apply(g, [0., 0.]));
+    let steps = [[grid.pitch, 0.], [0., grid.pitch]]
+        .map(|s| local(sub(on_surface(apply(g, s)), origin), r));
     // Local-gradient shift (cycles per sample along each grid axis).
-    let shift = |[gy, gz]: [f64; 2]| steps.map(|[sy, sz]| (gy * sy + gz * sz) / TAU);
+    let shift = |gradient: V3| steps.map(|step| dot(gradient, step) / TAU);
     let mut shifts = Vec::new();
     if let Some(f) = focal {
         // The lens gradient k·r/f spans ± its clear-aperture edge value.
         let edge = k * e.aperture / f.abs();
-        for g in [[edge, 0.], [-edge, 0.], [0., edge], [0., -edge]] {
+        for g in [
+            [0., edge, 0.],
+            [0., -edge, 0.],
+            [0., 0., edge],
+            [0., 0., -edge],
+        ] {
             shifts.push(shift(g));
         }
     }
-    match e.action.as_ref().filter(|_| !event.clip_only) {
-        Some(Action::TipTilt {
-            tilt_mrad: [ty, tz],
-        }) => shifts.push(shift([k * 1e-3 * ty, k * 1e-3 * tz])),
-        Some(Action::Slm { tilts_mrad, .. }) => {
+    // The traced chief ray already turned by the tilt at its own hit, and the
+    // field travels in its frame: only ramps relative to that tilt remain.
+    let at = local(sub(event.action_at, e.position), r);
+    // How a tilt turns a ray, in local coordinates: on the element plane only
+    // its in-plane components count; at a tilted glass exit the trace turns the
+    // untilted exit ray, which also changes the component along the normal.
+    let turn = |tilt: [f64; 2]| -> Result<V3, String> {
+        match event.plain {
+            Some(plain) if tilt != [0.; 2] => {
+                let turned = bench::deflect(plain, r, tilt).ok_or_else(|| {
+                    format!("{} tilt {tilt:?} mrad turns the light past grazing", e.id)
+                })?;
+                Ok(sub(local(turned, r), local(plain, r)))
+            }
+            _ => Ok([0., 1e-3 * tilt[0], 1e-3 * tilt[1]]),
+        }
+    };
+    let chief = turn(event.tilt)?;
+    let turns = match &e.action {
+        Some(Action::Slm { tilts_mrad, .. }) => tilts_mrad
+            .iter()
+            .map(|&t| turn(t))
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(Action::TipTilt { tilt_mrad }) => vec![turn(*tilt_mrad)?],
+        _ => Vec::new(),
+    };
+    // At a glass exit the ramps act on the exit footprint, carried rigidly to
+    // the chief's reference point: the chief walked from `at` to `hit` in the
+    // glass. Which segment a sample takes is where its own ray entered, as the
+    // trace looks it up: traced back along the glass ray to the entry face,
+    // through glass whose wedge stretches the footprint.
+    let walk = match event.ramps {
+        Ramps::AtExit => sub(at, hit),
+        _ => [0.; 3],
+    };
+    let point = |p: [f64; 2]| add(local(sub(on_surface(p), e.position), r), walk);
+    let entry_face = lens_face(e, event.action_at).map_or(rotate([1., 0., 0.], r), |f| f.normal);
+    if event.ramps == Ramps::AtExit && dot(d, entry_face).abs() < 1e-9 {
+        return Err(format!("Field crosses {} glass parallel to its face", e.id));
+    }
+    let lookup = |p: [f64; 2]| match event.ramps {
+        Ramps::AtExit => {
+            let point = on_surface(p);
+            let back = dot(sub(point, event.action_at), entry_face) / dot(d, entry_face);
+            let l = local(sub(sub(point, scale(d, back)), e.position), r);
+            [l[1], l[2]]
+        }
+        _ => to_local(p),
+    };
+    // Phase of the tilt ramps at local point `p`, relative to the chief's
+    // traced tilt, in the segment the light entered at `seg`: each segment's
+    // ramp is zero at its centre, the chief's at its own reference point.
+    let tilt_phase = |[sy, sz]: [f64; 2], p: V3| {
+        let own = match &e.action {
+            Some(Action::Slm {
+                segments: [columns, rows],
+                size_mm: [w, h],
+                ..
+            }) if sy.abs() <= w / 2. && sz.abs() <= h / 2. => {
+                let col = (((sy + w / 2.) / w * *columns as f64) as usize).min(columns - 1);
+                let row = (((h / 2. - sz) / h * *rows as f64) as usize).min(rows - 1);
+                turns.get(row * columns + col).map_or(0., |turn| {
+                    let yc = -w / 2. + (col as f64 + 0.5) * w / *columns as f64;
+                    let zc = h / 2. - (row as f64 + 0.5) * h / *rows as f64;
+                    dot(*turn, sub(p, [at[0], yc, zc]))
+                })
+            }
+            Some(Action::TipTilt { .. }) => dot(turns[0], sub(p, [at[0], 0., 0.])),
+            _ => 0.,
+        };
+        k * (own - dot(chief, sub(p, at)))
+    };
+    match e
+        .action
+        .as_ref()
+        .filter(|_| !event.clip_only && event.ramps != Ramps::Deferred)
+    {
+        Some(Action::TipTilt { .. }) => {}
+        Some(Action::Slm {
+            size_mm: [w, h], ..
+        }) => {
+            // Samples off the panel keep no ramp, i.e. −(chief tilt) relative to
+            // the chief; the panel is a rectangle, so the grid corners decide.
+            let [nu, nv] = grid.n.map(|n| n - 1);
+            let off_panel = [0, nu, nv * grid.n[0], nv * grid.n[0] + nu]
+                .iter()
+                .any(|&i| {
+                    let [ly, lz] = lookup(apply(g, grid.coords(i)));
+                    ly.abs() > w / 2. || lz.abs() > h / 2.
+                });
             shifts.extend(
-                tilts_mrad
+                turns
                     .iter()
-                    .map(|[ty, tz]| shift([k * 1e-3 * ty, k * 1e-3 * tz])),
+                    .chain(off_panel.then_some(&[0.; 3]))
+                    .map(|turn| shift(scale(sub(*turn, chief), k))),
             );
         }
         _ => {}
@@ -964,7 +1181,13 @@ fn interact(
         if *v == C::ZERO {
             continue;
         }
-        let [ly, lz] = to_local(apply(g, grid.coords(i)));
+        if event.ramps == Ramps::AtExit {
+            let p = apply(g, grid.coords(i));
+            *v = *v * C::cis(tilt_phase(lookup(p), point(p)));
+            continue;
+        }
+        let p = apply(g, grid.coords(i));
+        let [ly, lz] = to_local(p);
         let open = match region {
             Some(region) => region.shape.contains(ly, lz),
             None => ly.hypot(lz) <= e.aperture,
@@ -1015,25 +1238,19 @@ fn interact(
                 segments: [columns, rows],
                 size_mm: [w, h],
                 phases_rad,
-                tilts_mrad,
+                ..
             }) => {
                 if ly.abs() <= w / 2. && lz.abs() <= h / 2. {
                     let col = (((ly + w / 2.) / w * *columns as f64) as usize).min(columns - 1);
                     let row = (((h / 2. - lz) / h * *rows as f64) as usize).min(rows - 1);
-                    let index = row * columns + col;
-                    phase += phases_rad[index];
-                    if let Some([ty, tz]) = tilts_mrad.get(index) {
-                        let yc = -w / 2. + (col as f64 + 0.5) * w / *columns as f64;
-                        let zc = h / 2. - (row as f64 + 0.5) * h / *rows as f64;
-                        phase += k * 1e-3 * (ty * (ly - yc) + tz * (lz - zc));
-                    }
+                    phase += phases_rad[row * columns + col];
                 }
             }
-            Some(Action::TipTilt {
-                tilt_mrad: [ty, tz],
-            }) => phase += k * 1e-3 * (ty * ly + tz * lz),
             Some(Action::Rgg { .. }) => phase += screen.map_or(0., |s| s.at([ly, lz])),
-            Some(Action::Nd { .. } | Action::Mask { .. }) | None => {}
+            Some(Action::TipTilt { .. } | Action::Nd { .. } | Action::Mask { .. }) | None => {}
+        }
+        if event.ramps == Ramps::All {
+            phase += tilt_phase([ly, lz], point(p));
         }
         *v = *v * C::cis(phase).scale(transmittance.sqrt());
     }
@@ -1112,6 +1329,7 @@ fn compute(
     let mut g = IDENTITY;
     let mut events = arm.events.iter().peekable();
     let mut refractions = arm.refractions.iter().peekable();
+    let mut turns = arm.turns.iter().peekable();
     for (step, &index) in arm.chain.iter().enumerate() {
         while let Some(event) = events.next_if(|e| e.step == step) {
             let k = TAU * event.index / (arm.wavelength_nm * 1e-6);
@@ -1126,6 +1344,11 @@ fn compute(
             ];
             g = product(stretch, g);
             let gain = 1. / m.sqrt();
+            a.iter_mut().for_each(|c| *c = c.scale(gain));
+        }
+        while let Some(&(_, m)) = turns.next_if(|t| t.0 == step) {
+            g = product(m, g);
+            let gain = 1. / (m[0][0] * m[1][1] - m[0][1] * m[1][0]).abs().sqrt();
             a.iter_mut().for_each(|c| *c = c.scale(gain));
         }
         let f = trace.segments[index]
@@ -2017,6 +2240,313 @@ mod tests {
     }
 
     #[test]
+    fn a_tilt_leaving_a_substrate_is_no_refraction() {
+        // Normal incidence through a flat plate refracts nowhere; the 100 mrad
+        // tip-tilt that turns the exit ray must not read as an anamorphic stretch.
+        let system = System::default();
+        let mut bench = fold(None, 1., sampling(64, 40., FieldProfile::Gaussian, 300.));
+        let mut plate = mount_element("T", MASK, [110., 200., 75.], [1., 0., 0.]);
+        plate.substrate = Some(Substrate {
+            material: "N-BK7_SCHOTT".into(),
+            thickness_mm: 5.,
+            wedge_deg: None,
+            coated_face: None,
+        });
+        plate.action = Some(Action::TipTilt {
+            tilt_mrad: [100., 0.],
+        });
+        bench.sources[0].position = [100., 200., 75.];
+        bench.elements = vec![
+            plate,
+            mount_element("D", DETECTOR, [130., 200., 75.], [1., 0., 0.]),
+        ];
+        bench.connections = [("S1", "out", "T"), ("T", "out", "D")]
+            .map(|(from, port, to)| Connection {
+                from: from.into(),
+                port: port.into(),
+                to: to.into(),
+            })
+            .into();
+        bench.validate().unwrap();
+        let trace = bench.trace(&system).unwrap();
+        let path = &trace.branches[0].paths[0];
+        assert!(path.interruption.is_none(), "{:?}", path.interruption);
+        assert_eq!(path.glass.len(), 1);
+        let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+        assert!(
+            arm.refractions.is_empty(),
+            "{:?}",
+            arm.refractions.iter().map(|r| r.2).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_tilt_leaving_glass_lays_the_field_where_its_exit_footprint_leaves() {
+        // A partial mask with an off-centre hole shifts the beam's centroid ahead
+        // of a plate: tilted 30° with a flat back, or square-on with a 20° wedge
+        // that the light leaves through (element facing away from the source,
+        // exit at the back face) or enters through (facing the detector).
+        // The untilted reading fixes the exit offset; a tilt turns every ray from
+        // its own point on the exit face, so the tilted centroid is that offset's
+        // exit-face footprint seen across the turned ray.
+        let system = System::default();
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let read = |normal: V3, wedge: Option<f64>, tilt: Option<[f64; 2]>| {
+            let mut bench = fold(None, 1., sampling(256, 25., FieldProfile::Gaussian, 1500.));
+            let mut mask = mount_element("A", MASK, [105., 200., 75.], [1., 0., 0.]);
+            mask.action = Some(Action::Mask {
+                shape: Some(bench::RegionShape::Circle {
+                    center: [0.9, 0.6],
+                    radius: 0.7,
+                }),
+                matrix: None,
+                pitch_um: None,
+                inside: 1.,
+                outside: 0.3,
+            });
+            let mut plate = mount_element("T", MASK, [120., 200., 75.], normal);
+            plate.substrate = Some(Substrate {
+                material: "N-BK7_SCHOTT".into(),
+                thickness_mm: 5.,
+                wedge_deg: wedge,
+                coated_face: None,
+            });
+            plate.action = tilt.map(|tilt_mrad| Action::TipTilt { tilt_mrad });
+            // The front face lies on the element plane, the glass behind it: light
+            // heading along the element normal enters the back face.
+            let faces = slab_faces(&plate, plate.substrate.as_ref().unwrap());
+            let exit = faces[usize::from(normal[0] < 0.)].normal;
+            let mut detector = mount_element("D", DETECTOR, [160., 200., 75.], [1., 0., 0.]);
+            detector.aperture = 15.;
+            detector.body_radius = 16.;
+            bench.sources[0].position = [100., 200., 75.];
+            bench.elements = vec![mask, plate, detector];
+            bench.connections = [("S1", "out", "A"), ("A", "out", "T"), ("T", "out", "D")]
+                .map(|(from, port, to)| Connection {
+                    from: from.into(),
+                    port: port.into(),
+                    to: to.into(),
+                })
+                .into();
+            bench.validate().unwrap();
+            let reading = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap();
+            (reading, exit)
+        };
+        for (normal, wedge) in [
+            ([c, s, 0.], None),
+            ([1., 0., 0.], Some(20.)),
+            ([-1., 0., 0.], Some(20.)),
+        ] {
+            let (flat, n) = read(normal, wedge, None);
+            let [u, v] = flat.basis;
+            let offset = add(scale(u, flat.centroid_mm[0]), scale(v, flat.centroid_mm[1]));
+            assert!(norm(offset) > 0.1, "{:?}", flat.centroid_mm);
+            let r = flat.direction;
+            let foot = sub(offset, scale(r, dot(offset, n) / dot(r, n)));
+            for tilt in [[100., 0.], [0., 100.]] {
+                let (tilted, _) = read(normal, wedge, Some(tilt));
+                let expected = tilted.basis.map(|b| dot(foot, b));
+                for axis in 0..2 {
+                    assert!(
+                        (tilted.centroid_mm[axis] - expected[axis]).abs() < 5e-5,
+                        "{wedge:?} {tilt:?}: {:?} vs {expected:?}",
+                        tilted.centroid_mm
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_slm_on_glass_turns_the_field_by_the_segment_the_light_entered() {
+        // A plate turned 30° carries a two-column SLM on its front face; the beam
+        // crosses the glass obliquely (in through either face), shifted so that it
+        // enters on one side of the column edge and leaves on the other. The
+        // trace turns the ray by the column it landed on, and the field must take
+        // that same tilt: a small beam inside one column reads as a plain tip-tilt
+        // of that column's tilt (or none), phase included. The tip-tilt's ramp is
+        // zero where the chief met the element plane, so it adds k·θ·y_entry to
+        // the untilted field besides the traced path's own change.
+        let system = System::default();
+        let wrapped = |x: f64| {
+            (x + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+        };
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let read = |normal: V3, shift: f64, action: Option<Action>| {
+            let mut bench = fold(None, 1., sampling(256, 10., FieldProfile::Gaussian, 200.));
+            let mut plate = mount_element("T", MASK, [120., 200., 75.], normal);
+            plate.position = add(
+                plate.position,
+                scale(rotate([0., 1., 0.], plate.rotation()), shift),
+            );
+            plate.substrate = Some(Substrate {
+                material: "N-BK7_SCHOTT".into(),
+                thickness_mm: 5.,
+                wedge_deg: None,
+                coated_face: None,
+            });
+            plate.action = action;
+            let mut detector = mount_element("D", DETECTOR, [160., 200., 75.], [1., 0., 0.]);
+            detector.aperture = 15.;
+            detector.body_radius = 16.;
+            bench.sources[0].position = [100., 200., 75.];
+            bench.elements = vec![plate, detector];
+            bench.connections = [("S1", "out", "T"), ("T", "out", "D")]
+                .map(|(from, port, to)| Connection {
+                    from: from.into(),
+                    port: port.into(),
+                    to: to.into(),
+                })
+                .into();
+            bench.validate().unwrap();
+            let trace = bench.trace(&system).unwrap();
+            let e = &bench.elements[0];
+            let lit: Vec<_> = trace
+                .segments
+                .iter()
+                .filter(|g| g.flight.as_ref().is_some_and(|f| f.from_element == "T"))
+                .collect();
+            let [entry, exit] = [lit[0].from, lit[lit.len() - 1].from]
+                .map(|p| local(sub(p, e.position), e.rotation())[1]);
+            let tilt = lit[lit.len() - 1].flight.as_ref().unwrap().tilt_mrad;
+            let reading = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap();
+            let path_phase = trace.branches[0].paths[0].phase_rad;
+            (reading, entry, exit, tilt, path_phase)
+        };
+        for normal in [[c, s, 0.], [-c, -s, 0.]] {
+            let (_, entry, exit, ..) = read(normal, 0., None);
+            let shift = (entry + exit) / 2.;
+            for tilts_mrad in [vec![[1., 0.], [0., 0.]], vec![[0., 0.], [1., 0.]]] {
+                let slm = Action::Slm {
+                    segments: [2, 1],
+                    size_mm: [10., 10.],
+                    phases_rad: vec![0.; 2],
+                    tilts_mrad,
+                };
+                let (got, entry, exit, tilt, _) = read(normal, shift, Some(slm.clone()));
+                assert!(
+                    entry * exit < 0. && entry.abs() > 0.6 && exit.abs() > 0.6,
+                    "{entry} {exit}"
+                );
+                assert_eq!(Some(tilt), slm.tilt_mrad_at(entry, 0.));
+                let plain = (tilt != [0.; 2]).then_some(Action::TipTilt { tilt_mrad: tilt });
+                let (expected, _, _, _, path_phase) = read(normal, shift, plain);
+                let close =
+                    |a: f64, b: f64, tol: f64| assert!((a - b).abs() < tol, "{shift}: {a} vs {b}");
+                for axis in 0..2 {
+                    close(got.direction[axis], expected.direction[axis], 1e-12);
+                    close(got.centroid_mm[axis], expected.centroid_mm[axis], 1e-6);
+                    close(
+                        got.far_field_centroid_mrad[axis],
+                        expected.far_field_centroid_mrad[axis],
+                        1e-3,
+                    );
+                }
+                // An SLM column's ramp is centred on the column (y = ±2.5 mm), a
+                // tip-tilt's on the element: the same tilt differs by that piston.
+                let k = std::f64::consts::TAU / (got.wavelength_nm * 1e-6);
+                let piston = -k * 1e-3 * tilt[0] * 2.5 * entry.signum();
+                close(
+                    wrapped(got.mean_phase_rad - expected.mean_phase_rad - piston),
+                    0.,
+                    1e-3,
+                );
+                let (none, .., untilted_phase) = read(normal, shift, None);
+                close(
+                    wrapped(
+                        expected.mean_phase_rad
+                            - none.mean_phase_rad
+                            - k * 1e-3 * tilt[0] * entry
+                            - (path_phase - untilted_phase),
+                    ),
+                    0.,
+                    1e-3,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_slm_on_glass_turns_its_other_segments_where_the_light_leaves_the_glass() {
+        // The chief lands 0.305 mm inside an untilted SLM column (off the 10 µm
+        // grid's lines); the beam also lights the next column, tilted 3 mrad.
+        // The trace turns rays only where
+        // they leave the 20 mm plate, so the field matches the plain plate
+        // followed by the same SLM just past its exit, not a beam that already
+        // walks inside the glass. Light enters through either face.
+        let system = System::default();
+        let slm = Action::Slm {
+            segments: [2, 1],
+            size_mm: [10., 10.],
+            phases_rad: vec![0.; 2],
+            tilts_mrad: vec![[0., 0.], [3., 0.]],
+        };
+        let read = |normal: V3, on_glass: bool| {
+            let mut bench = fold(None, 1., sampling(256, 10., FieldProfile::Gaussian, 500.));
+            let mut plate = mount_element("T", MASK, [120., 200., 75.], normal);
+            let lateral = rotate([0., 1., 0.], plate.rotation());
+            plate.position = add(plate.position, scale(lateral, 0.305));
+            plate.substrate = Some(Substrate {
+                material: "N-BK7_SCHOTT".into(),
+                thickness_mm: 20.,
+                wedge_deg: None,
+                coated_face: None,
+            });
+            // The glass lies behind the element plane, against its normal.
+            let exit = if normal[0] > 0. { 120. } else { 140. };
+            let mut thin = mount_element("P", MASK, [exit + 0.01, 200., 75.], normal);
+            thin.position = add(thin.position, scale(lateral, 0.305));
+            thin.action = Some(slm.clone());
+            if on_glass {
+                plate.action = Some(slm.clone());
+            }
+            let mut detector = mount_element("D", DETECTOR, [160., 200., 75.], [1., 0., 0.]);
+            detector.aperture = 15.;
+            detector.body_radius = 16.;
+            bench.sources[0].position = [70., 200., 75.];
+            let mut elements = vec![plate, detector];
+            let mut hops = vec![("S1", "out", "T"), ("T", "out", "D")];
+            if !on_glass {
+                elements.push(thin);
+                hops = vec![("S1", "out", "T"), ("T", "out", "P"), ("P", "out", "D")];
+            }
+            bench.elements = elements;
+            bench.connections = hops
+                .into_iter()
+                .map(|(from, port, to)| Connection {
+                    from: from.into(),
+                    port: port.into(),
+                    to: to.into(),
+                })
+                .collect();
+            bench.validate().unwrap();
+            super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap()
+        };
+        for normal in [[1., 0., 0.], [-1., 0., 0.]] {
+            let (got, expected) = (read(normal, true), read(normal, false));
+            for axis in 0..2 {
+                assert!(
+                    (got.centroid_mm[axis] - expected.centroid_mm[axis]).abs() < 1e-3,
+                    "{normal:?}: {:?} vs {:?}",
+                    got.centroid_mm,
+                    expected.centroid_mm
+                );
+                assert!(
+                    (got.far_field_centroid_mrad[axis] - expected.far_field_centroid_mrad[axis])
+                        .abs()
+                        < 1e-3,
+                    "{normal:?}: {:?} vs {:?}",
+                    got.far_field_centroid_mrad,
+                    expected.far_field_centroid_mrad
+                );
+            }
+            assert!(
+                got.far_field_centroid_mrad[0].abs() + got.far_field_centroid_mrad[1].abs() > 0.2
+            );
+        }
+    }
+
+    #[test]
     fn a_lens_substrate_is_propagated_before_the_lens_power() {
         // S1 heads +x from x = 100 to a detector at x = 300 through an f = 150 lens
         // at x = 200. Glass 10 mm thick ahead of a thin lens must give the field a
@@ -2338,6 +2868,212 @@ mod tests {
     }
 
     #[test]
+    fn an_slm_on_a_wedge_picks_each_sample_segment_where_its_ray_entered() {
+        // A 30° N-BK7 plate wedged 20°, carrying a two-column SLM split at y = 0
+        // (columns 0 and 3 mrad), the chief entering 0.305 mm into the flat
+        // column through either face.
+        // The wedge's thickness varies across the beam, so exit samples do not
+        // map back to the entry face by the chief's walk alone: each sample's
+        // ramp comes from the column its own glass ray entered, the same column
+        // whose piston it took on entering. Across the tilted exit face the ramp
+        // turns the light as the trace turns a ray entering that column.
+        let system = System::default();
+        let (c, s) = (30_f64.to_radians().cos(), 30_f64.to_radians().sin());
+        let mut stretched = false;
+        let build = |normal: V3, shift: f64| {
+            let mut bench = fold(None, 1., sampling(32, 10., FieldProfile::Gaussian, 500.));
+            let mut plate = mount_element("T", MASK, [120., 200., 75.], normal);
+            let lateral = rotate([0., 1., 0.], plate.rotation());
+            plate.position = add(plate.position, scale(lateral, shift));
+            plate.substrate = Some(Substrate {
+                material: "N-BK7_SCHOTT".into(),
+                thickness_mm: 5.,
+                wedge_deg: Some(20.),
+                coated_face: None,
+            });
+            plate.action = Some(Action::Slm {
+                segments: [2, 1],
+                size_mm: [10., 10.],
+                phases_rad: vec![0., 1.],
+                tilts_mrad: vec![[0., 0.], [3., 0.]],
+            });
+            let mut detector = mount_element("D", DETECTOR, [170., 200., 75.], [1., 0., 0.]);
+            detector.aperture = 30.;
+            detector.body_radius = 31.;
+            bench.sources[0].position = [70., 200., 75.];
+            bench.elements = vec![plate, detector];
+            bench.connections = [("S1", "out", "T"), ("T", "out", "D")]
+                .map(|(from, port, to)| Connection {
+                    from: from.into(),
+                    port: port.into(),
+                    to: to.into(),
+                })
+                .into();
+            bench.validate().unwrap();
+            bench
+        };
+        for normal in [[c, s, 0.], [-c, -s, 0.]] {
+            // The entry moves linearly as the plate slides along its face.
+            let entry = |shift: f64| {
+                let bench = build(normal, shift);
+                let plate = &bench.elements[0];
+                let trace = bench.trace(&system).unwrap();
+                let segment = trace
+                    .segments
+                    .iter()
+                    .find(|segment| segment.from[0] > 100. && segment.from[0] < 140.)
+                    .unwrap();
+                local(sub(segment.from, plate.position), plate.rotation())[1]
+            };
+            let (y0, y1) = (entry(0.), entry(1.));
+            let place = |y: f64| (y - y0) / (y1 - y0);
+            // The trace's own turn: its exit ray with the chief entering the
+            // 3 mrad column, against the untilted one entering the flat column.
+            let exit_ray = |bench: &Bench| {
+                let trace = bench.trace(&system).unwrap();
+                let inside = trace
+                    .segments
+                    .iter()
+                    .position(|segment| segment.from[0] > 100. && segment.from[0] < 140.)
+                    .unwrap();
+                let out = &trace.segments[inside + 1];
+                let d = sub(out.to, out.from);
+                scale(d, 1. / norm(d))
+            };
+            let bench = build(normal, place(-0.305));
+            let traced = sub(exit_ray(&build(normal, place(0.305))), exit_ray(&bench));
+            let trace = bench.trace(&system).unwrap();
+            let path = &trace.branches[0].paths[0];
+            assert!(path.nominal_match, "{normal:?}: {:?}", path.interruption);
+            let arm = arm(&bench, &trace, "beam".into(), path).unwrap();
+            let event = arm
+                .events
+                .iter()
+                .find(|e| e.element.id == "T" && e.ramps == Ramps::AtExit)
+                .expect("the SLM's ramps wait for the glass exit");
+            let e = event.element;
+            let r = e.rotation();
+            // On entry: the piston of the column each sample's ray meets on the
+            // face it enters, the face the trace looks the tilt up on.
+            let entering = arm
+                .events
+                .iter()
+                .find(|e| e.element.id == "T" && e.ramps == Ramps::Deferred)
+                .unwrap();
+            let faces = slab_faces(e, e.substrate.as_ref().unwrap());
+            let face = faces
+                .iter()
+                .find(|f| dot(sub(entering.hit, f.point), f.normal).abs() < 1e-9)
+                .expect("the chief enters through a face");
+            let grid = Grid {
+                n: [64, 64],
+                pitch: 0.02,
+            };
+            let mut a = vec![C::new(1., 0.); grid.len()];
+            let k = TAU * entering.index / (arm.wavelength_nm * 1e-6);
+            interact(&mut a, grid, IDENTITY, entering, k, None).unwrap();
+            let din = entering.incoming.direction;
+            let mut pistons = [false; 2];
+            for (i, v) in a.iter().enumerate() {
+                let [x, y] = grid.coords(i);
+                let offset = add(
+                    scale(entering.incoming.basis[0], x),
+                    scale(entering.incoming.basis[1], y),
+                );
+                let start = add(entering.hit, offset);
+                let on_face = sub(
+                    start,
+                    scale(
+                        din,
+                        dot(sub(start, face.point), face.normal) / dot(din, face.normal),
+                    ),
+                );
+                let column = usize::from(local(sub(on_face, e.position), r)[1] > 0.);
+                pistons[column] = true;
+                let expected = [0., 1.][column];
+                let error = (v.arg() - expected).rem_euclid(TAU);
+                assert!(
+                    error.min(TAU - error) < 1e-9,
+                    "{normal:?} entry sample {i}: {} vs {expected}",
+                    v.arg()
+                );
+            }
+            assert_eq!(pistons, [true; 2]);
+            let k = TAU * event.index / (arm.wavelength_nm * 1e-6);
+            let grid = Grid {
+                n: [64, 64],
+                pitch: 0.02,
+            };
+            let mut a = vec![C::new(1., 0.); grid.len()];
+            interact(&mut a, grid, IDENTITY, event, k, None).unwrap();
+            // Independently: each sample sits on the exit face along the glass
+            // ray; it entered where that ray, run backwards, meets the entry face.
+            let d = event.incoming.direction;
+            let exit_normal = event.surface.unwrap();
+            // The trace looked the tilt up where the chief entered the glass.
+            let at = event.action_at;
+            let faces = slab_faces(e, e.substrate.as_ref().unwrap());
+            let front = faces
+                .iter()
+                .find(|f| dot(sub(at, f.point), f.normal).abs() < 1e-9)
+                .expect("the chief enters through a face")
+                .normal;
+            let hit = local(sub(event.hit, e.position), r);
+            let at_local = local(sub(at, e.position), r);
+            assert_eq!(event.tilt, [0.; 2], "the chief enters the flat column");
+            let mut columns = Vec::new();
+            for i in 0..grid.len() {
+                let [x, y] = grid.coords(i);
+                let offset = add(
+                    scale(event.incoming.basis[0], x),
+                    scale(event.incoming.basis[1], y),
+                );
+                let on_exit = sub(
+                    add(event.hit, offset),
+                    scale(d, dot(offset, exit_normal) / dot(d, exit_normal)),
+                );
+                let entry = sub(
+                    on_exit,
+                    scale(d, dot(sub(on_exit, at), front) / dot(d, front)),
+                );
+                let entry_y = local(sub(entry, e.position), r)[1];
+                // By the chief's walk alone the sample would sit in the other column.
+                let walked = local(sub(on_exit, e.position), r)[1] + at_local[1] - hit[1];
+                stretched |= (walked > 0.) != (entry_y > 0.);
+                columns.push((usize::from(entry_y > 0.), on_exit));
+            }
+            // Neighbours in one column differ by the phase of that column's turn
+            // across the exit face between them: none in the chief's flat column.
+            let mut lit = [false; 2];
+            for i in 0..grid.len() {
+                for j in [i + 1, i + grid.n[0]] {
+                    if j >= grid.len() || (j == i + 1 && j % grid.n[0] == 0) {
+                        continue;
+                    }
+                    let ((ci, pi), (cj, pj)) = (columns[i], columns[j]);
+                    if ci != cj {
+                        continue;
+                    }
+                    lit[ci] = true;
+                    let expected = [0., k * dot(traced, sub(pj, pi))][ci];
+                    let error = (a[j].arg() - a[i].arg() - expected).rem_euclid(TAU);
+                    assert!(
+                        error.min(TAU - error) < 1e-6,
+                        "{normal:?} samples {i}→{j} in column {ci}: {} vs {expected}",
+                        a[j].arg() - a[i].arg()
+                    );
+                }
+            }
+            assert_eq!(lit, [true; 2], "{normal:?}: the beam lights both columns");
+            assert!((local(sub(at, e.position), r)[1] + 0.305).abs() < 1e-9);
+        }
+        assert!(
+            stretched,
+            "the wedge moves some samples across the column edge"
+        );
+    }
+
+    #[test]
     fn an_oblique_thick_lens_stretches_in_and_back_out_of_its_glass() {
         // A 10 mm slab lens tilted 30° about z, met off its axis in plane (y) and
         // out of plane (z, so the lens turns the ray out of the refraction plane):
@@ -2422,7 +3158,7 @@ mod tests {
     }
 
     #[test]
-    fn tip_tilt_moves_the_far_field_by_the_geometric_deflection() {
+    fn tip_tilt_turns_the_traced_chief_ray_and_leaves_the_field_on_it() {
         let system = System::default();
         let [ty, tz] = [0.8, -0.5];
         let read = |action| {
@@ -2443,31 +3179,334 @@ mod tests {
         // local z = +z. The exit ray keeps the in-plane phase gradient t and stays
         // transverse: δ = t + n·ty = (−√2·ty, 0, tz).
         let world = [-std::f64::consts::SQRT_2 * ty, 0., tz];
+        let turned = sub(reading.direction, flat.direction);
+        for axis in 0..3 {
+            assert!(
+                (turned[axis] * 1e3 - world[axis]).abs() < 1e-3,
+                "{turned:?} {world:?}"
+            );
+        }
+        // The chief lands 100 mm on by the deflection, carrying the field with it.
+        let walk = sub(reading.center, flat.center);
+        for axis in 0..3 {
+            assert!((walk[axis] - world[axis] * 0.1).abs() < 1e-4, "{walk:?}");
+        }
         let expected = reading.basis.map(|b| dot(world, b));
         let geometric = reading.arms[0].geometric_tilt_mrad.unwrap();
         for axis in 0..2 {
             assert!(
-                (geometric[axis] - expected[axis]).abs() < 1e-9,
+                (geometric[axis] - expected[axis]).abs() < 5e-3,
                 "{geometric:?} {expected:?}"
             );
+            // About the turned chief ray the far field and the spot stay put.
             let moved = reading.far_field_centroid_mrad[axis] - flat.far_field_centroid_mrad[axis];
-            assert!(
-                (moved - expected[axis]).abs() < 0.01,
-                "{:?} vs {expected:?}",
-                reading.far_field_centroid_mrad
-            );
-            // The near-field spot walks by the deflection over the 100 mm flight.
-            let walk = reading.centroid_mm[axis] - flat.centroid_mm[axis];
-            assert!(
-                (walk - expected[axis] * 0.1).abs() < 2e-3,
-                "{walk} {expected:?}"
-            );
+            assert!(moved.abs() < 0.01, "{:?}", reading.far_field_centroid_mrad);
+            let shift = reading.centroid_mm[axis] - flat.centroid_mm[axis];
+            assert!(shift.abs() < 2e-3, "{:?}", reading.centroid_mm);
         }
         assert!(
             reading.sampling.warnings.is_empty(),
             "{:?}",
             reading.sampling.warnings
         );
+    }
+
+    /// Direction of the traced ray leaving M towards D.
+    fn exit_direction(bench: &Bench) -> V3 {
+        let trace = bench.trace(&System::default()).unwrap();
+        let segment = trace
+            .segments
+            .iter()
+            .find(|s| s.flight.as_ref().is_some_and(|f| f.from_element == "M"))
+            .unwrap();
+        unit(sub(segment.to, segment.from)).unwrap()
+    }
+
+    #[test]
+    fn tip_tilt_and_slm_segments_turn_the_traced_ray() {
+        let field = || sampling(64, 40., FieldProfile::Gaussian, 300.);
+        let flat = exit_direction(&fold(None, 100., field()));
+        // M's local y is (−1, −1, 0)/√2: an in-plane tilt ty turns the reflected
+        // +y ray by (−√2·ty, 0, 0), an out-of-plane tz by (0, 0, tz).
+        let check = |action: Action, shift: f64, expected: V3| {
+            let mut bench = fold(Some(action), 100., field());
+            let mirror = &mut bench.elements[0];
+            // Slide M within its own plane: the ray meets the same world point,
+            // now at local y = −shift.
+            let along = scale([-1., -1., 0.], shift / std::f64::consts::SQRT_2);
+            mirror.position = add(mirror.position, along);
+            let turned = sub(exit_direction(&bench), flat);
+            for axis in 0..3 {
+                assert!(
+                    (turned[axis] - expected[axis] * 1e-3).abs() < 1e-5,
+                    "{turned:?} {expected:?}"
+                );
+            }
+        };
+        let s2 = std::f64::consts::SQRT_2;
+        check(
+            Action::TipTilt {
+                tilt_mrad: [0.8, -0.5],
+            },
+            0.,
+            [-s2 * 0.8, 0., -0.5],
+        );
+        // Each SLM column turns the ray landing on it by its own tilt; off the
+        // panel the ray goes straight.
+        let slm = Action::Slm {
+            segments: [2, 1],
+            size_mm: [10., 10.],
+            phases_rad: vec![0.; 2],
+            tilts_mrad: vec![[2., 0.], [0., -3.]],
+        };
+        check(slm.clone(), 2., [-s2 * 2., 0., 0.]);
+        check(slm.clone(), -2., [0., 0., -3.]);
+        check(slm, 8., [0.; 3]);
+    }
+
+    #[test]
+    fn a_tilted_mirror_carries_the_plane_mirror_frame_onto_the_turned_ray() {
+        // The mirror reflects the field's axes about its own normal; the tilt then
+        // turns the ray without twisting them, so the end frame is the plane-mirror
+        // frame carried by the smallest rotation onto the turned ray.
+        let system = System::default();
+        let read = |action| {
+            let bench = fold(action, 10., sampling(64, 40., FieldProfile::Gaussian, 300.));
+            super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap()
+        };
+        let flat = read(None);
+        for tilt in [[0., 100.], [100., 0.], [-60., 80.]] {
+            let tilted = read(Some(Action::TipTilt { tilt_mrad: tilt }));
+            let (a, b) = (flat.direction, tilted.direction);
+            let k = cross(a, b);
+            let (s2, c) = (dot(k, k), dot(a, b));
+            for (axis, x) in flat.basis.iter().enumerate() {
+                let kx = cross(k, *x);
+                let expected: V3 =
+                    std::array::from_fn(|i| x[i] * c + kx[i] + k[i] * dot(k, *x) * (1. - c) / s2);
+                let got = tilted.basis[axis];
+                assert!(
+                    norm(sub(got, expected)) < 1e-9,
+                    "{tilt:?} axis {axis}: {got:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_tilted_facet_reflects_the_frame_about_the_facet_it_left() {
+        // The fold's only region F carries its own facet normal. A tilt that brings
+        // the ray back towards the plane mirror's reflection must still reflect
+        // the frame about F and carry it from there.
+        let system = System::default();
+        let read = |action| {
+            let mut bench = fold(action, 10., sampling(64, 40., FieldProfile::Gaussian, 300.));
+            let mirror = bench.elements.iter_mut().find(|e| e.id == "M").unwrap();
+            mirror.regions = vec![bench::Region {
+                port: "F".into(),
+                shape: bench::RegionShape::Circle {
+                    center: [0., 0.],
+                    radius: 5.,
+                },
+                transmittance: 1.,
+                normal: Some([1., 0.01, 0.]),
+            }];
+            bench.connections[1].port = "F".into();
+            bench.validate().unwrap();
+            super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap()
+        };
+        let flat = read(None);
+        for tilt in [[-30., 60.], [30., 60.], [-15., 0.]] {
+            let tilted = read(Some(Action::TipTilt { tilt_mrad: tilt }));
+            let (a, b) = (flat.direction, tilted.direction);
+            let k = cross(a, b);
+            let (s2, c) = (dot(k, k), dot(a, b));
+            for (axis, x) in flat.basis.iter().enumerate() {
+                let kx = cross(k, *x);
+                let expected: V3 =
+                    std::array::from_fn(|i| x[i] * c + kx[i] + k[i] * dot(k, *x) * (1. - c) / s2);
+                let got = tilted.basis[axis];
+                assert!(
+                    norm(sub(got, expected)) < 1e-9,
+                    "{tilt:?} axis {axis}: {got:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_tilt_across_a_grazing_facet_still_reads_as_its_reflection() {
+        // A facet 50 mrad off grazing turns the +x ray by 100 mrad. A tip-tilt of
+        // the same size brings it back across the facet plane: the light was still
+        // reflected there, so the frame keeps the facet's handedness and is carried
+        // from the reflected ray onto the turned one.
+        let system = System::default();
+        let local = [0.05, 0.9975f64.sqrt(), 0.];
+        let read = |action| {
+            let mut bench = fold(None, 30., sampling(64, 40., FieldProfile::Gaussian, 300.));
+            let mut mirror = mount_element("M", MIRROR, [200., 200., 75.], [-1., 0., 0.]);
+            mirror.action = action;
+            mirror.regions = vec![bench::Region {
+                port: "F".into(),
+                shape: bench::RegionShape::Circle {
+                    center: [0., 0.],
+                    radius: 5.,
+                },
+                transmittance: 1.,
+                normal: Some(local),
+            }];
+            let n = rotate(local, mirror.rotation());
+            let out = sub([1., 0., 0.], scale(n, 2. * n[0]));
+            let detector =
+                mount_element("D", DETECTOR, add([200., 200., 75.], scale(out, 30.)), out);
+            bench.elements = vec![mirror, detector];
+            bench.connections[1].port = "F".into();
+            bench.validate().unwrap();
+            let reading = super::field(&bench, &system, &request(Some("beam"), None, 1));
+            (reading, n)
+        };
+        let (flat, n) = read(None);
+        let flat = flat.unwrap();
+        assert!(dot(flat.direction, n) > 0.04, "{:?}", flat.direction);
+        let mut crossed = 0;
+        for tilt in [[100., 0.], [-100., 0.], [0., 100.], [0., -100.]] {
+            let Ok(tilted) = read(Some(Action::TipTilt { tilt_mrad: tilt })).0 else {
+                continue;
+            };
+            crossed += usize::from(dot(tilted.direction, n) < 0.);
+            let (a, b) = (flat.direction, tilted.direction);
+            let k = cross(a, b);
+            let (s2, c) = (dot(k, k), dot(a, b));
+            for (axis, x) in flat.basis.iter().enumerate() {
+                let kx = cross(k, *x);
+                let expected: V3 =
+                    std::array::from_fn(|i| x[i] * c + kx[i] + k[i] * dot(k, *x) * (1. - c) / s2);
+                let got = tilted.basis[axis];
+                assert!(
+                    norm(sub(got, expected)) < 1e-9,
+                    "{tilt:?} axis {axis}: {got:?} vs {expected:?}"
+                );
+            }
+        }
+        assert_eq!(crossed, 1);
+    }
+
+    #[test]
+    fn a_tilted_mirror_lays_the_field_where_its_footprint_leaves_on_the_turned_ray() {
+        // A partial mask with an off-centre hole ahead of the fold shifts the beam's
+        // centroid. The untilted reading fixes that offset; a tilt turns every ray
+        // from its own point on the mirror, so the tilted centroid is the offset's
+        // mirror footprint seen across the turned ray.
+        let system = System::default();
+        let read = |action| {
+            let mut bench = fold(
+                action,
+                10.,
+                sampling(256, 25., FieldProfile::Gaussian, 1500.),
+            );
+            let mut mask = mount_element("A", MASK, [150., 200., 75.], [1., 0., 0.]);
+            mask.action = Some(Action::Mask {
+                shape: Some(bench::RegionShape::Circle {
+                    center: [0.9, 0.6],
+                    radius: 0.7,
+                }),
+                matrix: None,
+                pitch_um: None,
+                inside: 1.,
+                outside: 0.3,
+            });
+            bench.elements.push(mask);
+            bench.connections = [
+                ("S1", "out", "A"),
+                ("A", "out", "M"),
+                ("M", "reflected", "D"),
+            ]
+            .map(|(from, port, to)| Connection {
+                from: from.into(),
+                port: port.into(),
+                to: to.into(),
+            })
+            .into();
+            bench.validate().unwrap();
+            let mirror = bench.elements.iter().find(|e| e.id == "M").unwrap();
+            let n = rotate([1., 0., 0.], mirror.rotation());
+            let reading = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap();
+            (reading, n)
+        };
+        let (flat, n) = read(None);
+        let [u, v] = flat.basis;
+        let offset = add(scale(u, flat.centroid_mm[0]), scale(v, flat.centroid_mm[1]));
+        assert!(norm(offset) > 0.1, "{:?}", flat.centroid_mm);
+        let r = flat.direction;
+        let foot = sub(offset, scale(r, dot(offset, n) / dot(r, n)));
+        for tilt in [[100., 0.], [0., 100.], [-60., 80.]] {
+            let (tilted, _) = read(Some(Action::TipTilt { tilt_mrad: tilt }));
+            let expected = tilted.basis.map(|b| dot(foot, b));
+            for axis in 0..2 {
+                assert!(
+                    (tilted.centroid_mm[axis] - expected[axis]).abs() < 2e-3,
+                    "{tilt:?}: {:?} vs {expected:?}",
+                    tilted.centroid_mm
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_region_arm_measures_ramps_from_the_tilt_its_own_ray_took() {
+        // Three SLM columns over the three-hole mask: R (y = −10), the shared
+        // incoming chief's C (y = 0) and L (y = +10) tilt −T, T and 0. L's probe
+        // leaves untilted, so its field keeps ramps of 0, T and −T: inside the
+        // grid's band. Measured from the chief's T they would reach 2T and alias.
+        let system = System::default();
+        let read = |tilt: f64| {
+            let mut bench = template("three_arm").unwrap();
+            bench.assertions.clear();
+            bench.sources[0].field = Some(sampling(256, 120., FieldProfile::Gaussian, 14000.));
+            let limit = 0.5 * bench.sources[0].wavelength * 1e-6 / 0.12 * 1e3;
+            let mask = bench.elements.iter_mut().find(|e| e.id == "AP").unwrap();
+            mask.action = Some(Action::Slm {
+                segments: [3, 1],
+                size_mm: [30., 30.],
+                phases_rad: vec![0.; 3],
+                tilts_mrad: [-tilt, tilt, 0.].map(|t| [t * limit, 0.]).into(),
+            });
+            bench.branches = vec![Branch {
+                id: "L".into(),
+                from: Port::new("AP", "L"),
+                to: Port::new("D_L", "in"),
+                via: vec![],
+                style: None,
+            }];
+            super::field(&bench, &system, &request(Some("L"), None, 1))
+        };
+        read(0.7).unwrap();
+        let err = read(1.2).unwrap_err();
+        assert!(err.contains("AP phase ramp"), "{err}");
+    }
+
+    #[test]
+    fn a_tilt_past_grazing_stops_the_traced_ray() {
+        // M meets the beam 80° off its normal: the reflected ray's in-plane
+        // direction cosine is sin 80° = 0.985, and 100 mrad one way pushes it past 1.
+        let stops = [1., -1.].map(|sign| {
+            let mut bench = fold(
+                Some(Action::TipTilt {
+                    tilt_mrad: [sign * 100., 0.],
+                }),
+                100.,
+                sampling(64, 40., FieldProfile::Gaussian, 300.),
+            );
+            // Normal (cos 100°, sin 100°, 0): the +x beam meets it 80° off normal.
+            bench.elements[0].rotation = Some([0., 0., 100.]);
+            let trace = bench.trace(&System::default()).unwrap();
+            trace
+                .terminations
+                .iter()
+                .filter(|t| t.reason == "grazing" && t.element.as_deref() == Some("M"))
+                .count()
+        });
+        assert_eq!(stops.iter().filter(|&&n| n > 0).count(), 1, "{stops:?}");
     }
 
     #[test]
@@ -2805,7 +3844,24 @@ mod tests {
     #[test]
     fn rejects_phase_ramps_the_grid_would_alias() {
         let system = System::default();
+        // A three-column SLM whose middle column, under the chief ray, is flat: the
+        // traced ray goes straight, and the outer column's ramp stays on the grid.
+        let slm = |tilt: f64| Action::Slm {
+            segments: [3, 1],
+            size_mm: [0.6, 10.],
+            phases_rad: vec![0.; 3],
+            tilts_mrad: vec![[tilt, 0.], [0., 0.], [0., 0.]],
+        };
         // λ/p = 13.3 mrad at 40 µm: every sample would get the same phase.
+        let bench = fold(
+            Some(slm(13.3)),
+            100.,
+            sampling(64, 40., FieldProfile::Gaussian, 300.),
+        );
+        let err = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap_err();
+        assert!(err.contains("would alias"), "{err}");
+        // A uniform tip-tilt of the same size turns the traced ray instead and
+        // leaves nothing on the grid.
         let bench = fold(
             Some(Action::TipTilt {
                 tilt_mrad: [13.3, 0.],
@@ -2813,16 +3869,31 @@ mod tests {
             100.,
             sampling(64, 40., FieldProfile::Gaussian, 300.),
         );
-        let err = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap_err();
+        super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap();
+        // So does an SLM tilting every column alike over the whole grid, but the
+        // same panel leaving part of the grid untilted keeps that edge on it.
+        let uniform = |width: f64| {
+            fold(
+                Some(Action::Slm {
+                    segments: [3, 1],
+                    size_mm: [width, 10.],
+                    phases_rad: vec![0.; 3],
+                    tilts_mrad: vec![[13.3, 0.]; 3],
+                }),
+                100.,
+                sampling(64, 40., FieldProfile::Gaussian, 300.),
+            )
+        };
+        super::field(&uniform(10.), &system, &request(Some("beam"), None, 1)).unwrap();
+        let err =
+            super::field(&uniform(0.6), &system, &request(Some("beam"), None, 1)).unwrap_err();
         assert!(err.contains("would alias"), "{err}");
-        // Two apertures each tilting 0.3125 cycles per sample at normal incidence pass
+        // Two panels each tilting 0.3125 cycles per sample at normal incidence pass
         // alone, but together reach 0.625 > ½ and would read as −4.99 mrad.
         let tilt = 0.532 / 40. * 1e3 * 0.3125;
         let mut bench = fold(None, 1., sampling(64, 40., FieldProfile::Gaussian, 300.));
         let mut first = mount_element("T1", MASK, [101., 200., 75.], [1., 0., 0.]);
-        first.action = Some(Action::TipTilt {
-            tilt_mrad: [tilt, 0.],
-        });
+        first.action = Some(slm(tilt));
         let mut second = first.clone();
         second.id = "T2".into();
         second.position = [102., 200., 75.];
@@ -2841,7 +3912,7 @@ mod tests {
             .into();
         let err = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap_err();
         assert!(err.contains("T2 phase ramp"), "{err}");
-        // One of them alone is fine and deflects by its own tilt.
+        // One of them alone is fine.
         bench.elements.remove(1);
         bench.connections = [("S1", "out", "T1"), ("T1", "out", "D")]
             .map(|(from, port, to)| Connection {
@@ -2850,16 +3921,11 @@ mod tests {
                 to: to.into(),
             })
             .into();
-        let reading = super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap();
-        assert!(
-            (reading.far_field_centroid_mrad[0].abs() - tilt).abs() < 0.05 * tilt,
-            "{:?}",
-            reading.far_field_centroid_mrad
-        );
+        super::field(&bench, &system, &request(Some("beam"), None, 1)).unwrap();
     }
 
     #[test]
-    fn carrier_check_uses_the_mapped_frequency_of_a_mirrored_arm() {
+    fn carrier_check_sees_a_tilt_turn_one_arm_across_the_other() {
         let system = System::default();
         let wavelength = 532e-6;
         let theta = (0.3125 * wavelength / 0.04f64).asin();
@@ -2924,12 +3990,12 @@ mod tests {
             )
         };
         let results = [run(1.), run(-1.)];
-        // One sign adds the tilt to the carrier (0.625 cycles per sample, rejected),
-        // the other cancels it; comparing axes without the mirror flip would pick wrongly.
+        // The tilt turns the traced S2 ray: one sign doubles its crossing with S1
+        // (0.625 cycles per sample, rejected), the other makes the arms parallel.
         let (ok, err): (Vec<_>, Vec<_>) = results.into_iter().partition(Result::is_ok);
         assert_eq!((ok.len(), err.len()), (1, 1), "{err:?}");
         assert!(
-            err[0].as_ref().unwrap_err().contains("cycles per sample"),
+            err[0].as_ref().unwrap_err().contains("too steeply"),
             "{err:?}"
         );
         let reading = ok.into_iter().next().unwrap().unwrap();

@@ -3,7 +3,8 @@
 use super::super::{
     System,
     bench::{
-        Bench, BranchPath, BranchReport, Kind, PathBreak, Port, Relay, RelayCheckKind, Trace, cross,
+        Bench, BranchPath, BranchReport, Element, Kind, PathBreak, Port, Relay, RelayCheckKind,
+        Trace, cross,
     },
     math::{Matrix, V3, dot, scale, sub, unit},
 };
@@ -54,8 +55,30 @@ fn reflect(v: V3, n: V3) -> V3 {
     sub(v, scale(n, 2. * dot(v, n)))
 }
 
+/// The element and the nonzero tip-tilt or SLM tilt (mrad) the trace turned
+/// chain flight `i` by as it left that element, after any glass passage. The
+/// trace records the tilt it applied, so no other point on the element (a
+/// glass exit in another SLM segment) is asked again.
+pub(crate) fn exit_tilt<'b>(
+    bench: &'b Bench,
+    trace: &Trace,
+    chain: &[usize],
+    i: usize,
+) -> Option<(&'b Element, [f64; 2])> {
+    let flight = trace.segments[chain[i]].flight.as_ref()?;
+    let tilt = flight.tilt_mrad;
+    if tilt == [0.; 2] {
+        return None;
+    }
+    let e = bench
+        .elements
+        .iter()
+        .find(|e| e.id == flight.from_element)?;
+    Some((e, tilt))
+}
+
 /// Smallest rotation taking unit `a` to unit `b`, applied to `x`.
-fn carry(a: V3, b: V3, x: V3) -> V3 {
+pub(crate) fn carry(a: V3, b: V3, x: V3) -> V3 {
     let k = cross(a, b);
     let s2 = dot(k, k);
     let c = dot(a, b);
@@ -104,7 +127,7 @@ pub(crate) fn frames_along(
     let mut v = cross(d, u);
     let mut reflections = 0;
     let mut frames = Vec::with_capacity(indices.len());
-    for &index in indices {
+    for (i, &index) in indices.iter().enumerate() {
         let Some(next) = direction(trace, index) else {
             // A zero-length flight keeps the frame, so frames stay aligned with `indices`.
             frames.push(Frame {
@@ -121,15 +144,23 @@ pub(crate) fn frames_along(
             .find(|e| e.id == flight.from_element)
             .map(|e| e.surface_normals(&flight.from_port))
             .unwrap_or_default();
-        if is_reflection(d, next, &normals) {
-            let n = unit(sub(next, d)).ok()?;
+        // An action tilt turns the ray after the element's own reflection or
+        // refraction: transport onto the untilted ray, then carry onto the tilt.
+        let tilted = exit_tilt(bench, trace, indices, i);
+        let plain = tilted
+            .and_then(|(e, [ty, tz])| super::super::bench::deflect(next, e.rotation(), [-ty, -tz]))
+            .unwrap_or(next);
+        if is_reflection(d, plain, &normals) {
+            let n = unit(sub(plain, d)).ok()?;
             u = reflect(u, n);
             v = reflect(v, n);
             reflections += 1;
         } else {
-            u = carry(d, next, u);
-            v = carry(d, next, v);
+            u = carry(d, plain, u);
+            v = carry(d, plain, v);
         }
+        u = carry(plain, next, u);
+        v = carry(plain, next, v);
         d = next;
         // Re-orthonormalise against drift, keeping v's side.
         u = unit(sub(u, scale(d, dot(u, d)))).ok()?;

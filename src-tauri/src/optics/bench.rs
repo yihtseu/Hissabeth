@@ -706,8 +706,9 @@ impl PhasePlate {
 }
 /// Parametric action on the transverse field leaving an aperture plate or plane
 /// mirror, in element-local in-plane coordinates `[y, z]` (mm) about the element
-/// centre. `nd` also scales the traced power; the spatial actions (`mask`, `slm`,
-/// `tip_tilt`, `rgg`) act on bench_field only and leave the geometric trace unchanged.
+/// centre. `nd` also scales the traced power, and `tip_tilt` and the `slm` segment
+/// tilts turn each traced ray by the tilt where it lands; otherwise the spatial
+/// actions (`mask`, `slm` pistons, `rgg`) act on bench_field only.
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
@@ -738,7 +739,8 @@ pub enum Action {
     /// Segmented SLM over a `size_mm` rectangle split into `segments` [columns
     /// along +y, rows from +z downward]: each segment adds its piston
     /// (`phases_rad`, row-major) and an optional linear ramp (`tilts_mrad`,
-    /// [y, z] about the segment centre). Light outside the panel passes unchanged.
+    /// [y, z] about the segment centre), which also turns a traced ray landing on
+    /// that segment. Light outside the panel passes unchanged.
     Slm {
         #[schemars(inner(range(min = 1, max = 64)))]
         segments: [usize; 2],
@@ -748,8 +750,8 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tilts_mrad: Vec<[f64; 2]>,
     },
-    /// Tip-tilt: linear phase k·(θy·y + θz·z), deflecting the field by the
-    /// small angles [θy, θz] (mrad) about the element plane.
+    /// Tip-tilt: linear phase k·(θy·y + θz·z), deflecting the traced rays and
+    /// the field by the small angles [θy, θz] (mrad) about the element plane.
     TipTilt {
         #[schemars(inner(range(min = -100.0, max = 100.0)))]
         tilt_mrad: [f64; 2],
@@ -767,6 +769,24 @@ pub enum Action {
     },
 }
 impl Action {
+    /// Linear-ramp tilt [θy, θz] (mrad) acting at local (y, z) on the element
+    /// plane: a tip-tilt's everywhere, an SLM segment's within the panel.
+    pub(crate) fn tilt_mrad_at(&self, y: f64, z: f64) -> Option<[f64; 2]> {
+        match self {
+            Self::TipTilt { tilt_mrad } => Some(*tilt_mrad),
+            Self::Slm {
+                segments: [columns, rows],
+                size_mm: [w, h],
+                tilts_mrad,
+                ..
+            } if y.abs() <= w / 2. && z.abs() <= h / 2. => {
+                let col = (((y + w / 2.) / w * *columns as f64) as usize).min(columns - 1);
+                let row = (((h / 2. - z) / h * *rows as f64) as usize).min(rows - 1);
+                tilts_mrad.get(row * columns + col).copied()
+            }
+            _ => None,
+        }
+    }
     pub(crate) fn valid(&self) -> bool {
         let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
         match self {
@@ -1466,6 +1486,15 @@ pub(crate) fn cross(a: V3, b: V3) -> V3 {
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
+}
+/// Turns `d` leaving an element plane with rotation `angles` by the linear phase
+/// ramp `tilt_mrad`: the in-plane direction cosines gain the tilt and the
+/// normal component keeps its side. None when the ramp turns the ray past grazing.
+pub(crate) fn deflect(d: V3, angles: V3, [ty, tz]: [f64; 2]) -> Option<V3> {
+    let l = local(d, angles);
+    let (y, z) = (l[1] + 1e-3 * ty, l[2] + 1e-3 * tz);
+    let x2 = 1. - y * y - z * z;
+    (x2 > 0.).then(|| rotate([x2.sqrt().copysign(l[0]), y, z], angles))
 }
 /// Output direction of a region: straight through an aperture plate, or the
 /// mirror reflection off the region's facet normal.
@@ -2369,6 +2398,7 @@ impl Packet {
                 arrival: Some(run.arrival),
                 nominal: self.departure.nominal,
                 phase: 0.,
+                tilt: [0.; 2],
             };
             let flight = departure.flight(
                 Port::new(run.element, "substrate"),
@@ -2846,6 +2876,7 @@ impl Bench {
                 arrival: Some(arrival),
                 nominal: ray.departure.nominal && main,
                 phase: 0.,
+                tilt: [0.; 2],
             };
             for point in path.points.iter().skip(1) {
                 let end = world(point.point);
@@ -3087,6 +3118,7 @@ impl Bench {
                                 || !self.branches.is_empty()
                                 || !self.folds.is_empty()),
                         phase: 0.,
+                        tilt: [0.; 2],
                     },
                     air,
                     wavelength: s.wavelength,
@@ -3298,6 +3330,7 @@ impl Bench {
                                 .as_ref()
                                 .filter(|_| e.kind != Kind::Mirror)
                                 .map_or(0., |plate| plate.radians_at(ray.wavelength)),
+                            tilt: [0.; 2],
                         },
                         air: ray.air,
                         wavelength: ray.wavelength,
@@ -3341,6 +3374,21 @@ impl Bench {
                                 paths.stop(
                                     &probe.departure,
                                     PathBreak::new(&e.id, &region.port, reason),
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(tilt) = e.action.as_ref().and_then(|a| a.tilt_mrad_at(y, z)) {
+                        match deflect(probe.d, e.rotation(), tilt) {
+                            Some(d) => {
+                                probe.d = d;
+                                probe.departure.tilt = tilt;
+                            }
+                            None => {
+                                paths.stop(
+                                    &probe.departure,
+                                    PathBreak::new(&e.id, &region.port, "grazing"),
                                 );
                                 continue;
                             }
@@ -3418,6 +3466,7 @@ impl Bench {
                     arrival: Some(arrival),
                     nominal: ray.departure.nominal,
                     phase: 0.,
+                    tilt: [0.; 2],
                 };
                 if let Some(path) = &traced {
                     let internal = path
@@ -3748,6 +3797,7 @@ impl Bench {
                                 arrival: Some(arrival),
                                 nominal: ray.departure.nominal,
                                 phase: 0.,
+                                tilt: [0.; 2],
                             };
                             paths.stop(&departure, PathBreak::new(&e.id, port, reason));
                             if !ray.probe {
@@ -3767,6 +3817,39 @@ impl Bench {
                     }
                 }
                 let (hit, d, previous) = start;
+                // A tip-tilt or SLM ramp turns the ray where it leaves the element,
+                // by the tilt acting at its place on the element plane.
+                let tilt = e.action.as_ref().and_then(|a| a.tilt_mrad_at(m[1], m[2]));
+                let d = match tilt {
+                    Some(tilt) => match deflect(d, e.rotation(), tilt) {
+                        Some(d) => d,
+                        None => {
+                            let departure = Departure {
+                                port: Port::new(&e.id, port),
+                                previous: Some(previous),
+                                arrival: Some(arrival),
+                                nominal: ray.departure.nominal,
+                                phase: 0.,
+                                tilt: [0.; 2],
+                            };
+                            paths.stop(&departure, PathBreak::new(&e.id, port, "grazing"));
+                            if !ray.probe {
+                                out.power.blocked += ray.power * fraction;
+                                out.terminations.push(Termination {
+                                    source: ray.source.clone(),
+                                    branch: child_branch,
+                                    element: Some(e.id.clone()),
+                                    position: hit,
+                                    power: ray.power * fraction,
+                                    reason: "grazing".into(),
+                                    last_segment: Some(previous),
+                                });
+                            }
+                            continue;
+                        }
+                    },
+                    None => d,
+                };
                 let phase = e
                     .phase
                     .as_ref()
@@ -3801,6 +3884,7 @@ impl Bench {
                                     arrival: Some(arrival),
                                     nominal: false,
                                     phase: 0.,
+                                    tilt: [0.; 2],
                                 },
                                 air: ray.air,
                                 wavelength: ray.wavelength,
@@ -3849,6 +3933,7 @@ impl Bench {
                             arrival: Some(arrival),
                             nominal: ray.departure.nominal,
                             phase,
+                            tilt: tilt.unwrap_or([0.; 2]),
                         },
                         air: ray.air,
                         wavelength: ray.wavelength,
@@ -4878,6 +4963,107 @@ mod tests {
             assert!((b - a - extra).abs() < 1e-9, "{arm}: {a} {b} {extra}");
         }
     }
+    #[test]
+    fn a_tip_tilt_turns_lit_and_probed_region_arms_alike() {
+        // The three-hole mask with R moved off the beam, tilted 5 mrad out of the
+        // table plane: every arm, the unlit probe's included, leaves along
+        // (√(1 − θ²), ·, θ) and reaches its detector plane at x_D after
+        // (x_D − x_AP)/√(1 − θ²).
+        let system = System::default();
+        let theta = 5e-3;
+        let lengths = |action: Option<Action>| {
+            let mut bench = super::super::bench_lab::template("three_arm").unwrap();
+            let mask = bench.elements.iter_mut().find(|e| e.id == "AP").unwrap();
+            mask.aperture = 25.;
+            mask.action = action;
+            let r = mask.regions.iter_mut().find(|r| r.port == "R").unwrap();
+            r.shape = RegionShape::Circle {
+                center: [-17., 0.],
+                radius: 2.5,
+            };
+            bench
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "D_R")
+                .unwrap()
+                .position[1] = 183.;
+            bench.branches = ["L", "C", "R"]
+                .map(|arm| Branch {
+                    id: arm.into(),
+                    from: Port::new("AP", arm),
+                    to: Port::new(&format!("D_{arm}"), "in"),
+                    via: vec![],
+                    style: None,
+                })
+                .into();
+            let trace = bench.trace(&system).unwrap();
+            accounted(&trace);
+            ["L", "C", "R"].map(|arm| {
+                let report = trace.branches.iter().find(|b| b.id == arm).unwrap();
+                let path = &report.paths[0];
+                let reason = path.interruption.as_ref().map(|b| b.reason.as_str());
+                assert_eq!(reason, (arm == "R").then_some("not_illuminated"), "{arm}");
+                let detector = bench
+                    .elements
+                    .iter()
+                    .find(|e| e.id == format!("D_{arm}"))
+                    .unwrap();
+                (path.length_mm, detector.position[0] - 200.)
+            })
+        };
+        let flat = lengths(None);
+        let tilted = lengths(Some(Action::TipTilt {
+            tilt_mrad: [0., theta * 1e3],
+        }));
+        for (arm, ((a, run), (b, _))) in ["L", "C", "R"].iter().zip(flat.into_iter().zip(tilted)) {
+            let extra = run * (1. / (1. - theta * theta).sqrt() - 1.);
+            assert!(extra > 1e-3);
+            assert!((b - a - extra).abs() < 1e-9, "{arm}: {a} {b} {extra}");
+        }
+    }
+    #[test]
+    fn a_region_probe_stops_where_its_tilt_passes_grazing() {
+        // A 2 mm beam meets the mask 70° off its normal, so light leaves it with
+        // the in-plane direction cosine −sin 70° = −0.94 along local y; a −100 mrad
+        // tilt pushes that past 1. R sits far off the beam footprint and is only probed: its
+        // probe must stop there like the lit arms, not run on undeflected.
+        let system = System::default();
+        let reasons = [1., -1.].map(|sign| {
+            let mut bench = super::super::bench_lab::template("three_arm").unwrap();
+            bench.sources[0].beam_radius = 2.;
+            bench.sources[0].waist = Some(2.);
+            let mask = bench.elements.iter_mut().find(|e| e.id == "AP").unwrap();
+            mask.rotation = Some([0., 0., 70.]);
+            mask.aperture = 25.;
+            mask.action = Some(Action::TipTilt {
+                tilt_mrad: [sign * 100., 0.],
+            });
+            let r = mask.regions.iter_mut().find(|r| r.port == "R").unwrap();
+            r.shape = RegionShape::Circle {
+                center: [-17., 0.],
+                radius: 2.5,
+            };
+            bench.branches = vec![Branch {
+                id: "R".into(),
+                from: Port::new("AP", "R"),
+                to: Port::new("D_R", "in"),
+                via: vec![],
+                style: None,
+            }];
+            let trace = bench.trace(&system).unwrap();
+            accounted(&trace);
+            let path = &trace.branches[0].paths[0];
+            path.interruption
+                .as_ref()
+                .map(|b| (b.element.clone(), b.port.clone(), b.reason.clone()))
+        });
+        assert_eq!(
+            reasons[1],
+            Some(("AP".into(), "R".into(), "grazing".into())),
+            "{reasons:?}"
+        );
+        assert_ne!(reasons[0].as_ref().map(|r| r.2.as_str()), Some("grazing"));
+    }
     fn coated_three_arm(rename: Option<&str>) -> Bench {
         let mut bench = super::super::bench_lab::template("three_arm").unwrap();
         let wavelength = bench.sources[0].wavelength;
@@ -5862,8 +6048,8 @@ mod tests {
         assert_eq!(before.segments.len(), after.segments.len());
         for (a, b) in before.segments.iter().zip(&after.segments) {
             close(norm(sub(a.to, a.from)), norm(sub(b.to, b.from)));
-            for i in 0..3 {
-                close(add(rotate(a.to, angle), offset)[i], b.to[i]);
+            for (moved, to) in add(rotate(a.to, angle), offset).into_iter().zip(b.to) {
+                close(moved, to);
             }
         }
     }

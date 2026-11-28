@@ -445,6 +445,10 @@ pub struct Flight {
     /// Scalar phase picked up when leaving `from_port` (phase plates), radians.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub phase_rad: f64,
+    /// Action tilt (tip-tilt, SLM segment) that turned the ray on leaving
+    /// `from_port`, in element-local (y, z) mrad.
+    #[serde(default, skip_serializing_if = "is_untilted")]
+    pub tilt_mrad: [f64; 2],
 }
 
 impl Flight {
@@ -459,6 +463,10 @@ fn is_zero(value: &f64) -> bool {
     *value == 0.
 }
 
+fn is_untilted(value: &[f64; 2]) -> bool {
+    *value == [0.; 2]
+}
+
 #[derive(Clone)]
 pub(super) struct Departure {
     pub port: Port,
@@ -468,6 +476,8 @@ pub(super) struct Departure {
     pub nominal: bool,
     /// Phase-plate phase added on leaving `port` (radians).
     pub phase: f64,
+    /// Tip-tilt or SLM tilt that turned the ray on leaving `port` (mrad).
+    pub tilt: [f64; 2],
 }
 
 impl Departure {
@@ -491,6 +501,7 @@ impl Departure {
             wavelength_nm,
             previous_segment: self.previous,
             phase_rad: self.phase,
+            tilt_mrad: self.tilt,
         }
     }
 }
