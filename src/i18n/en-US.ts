@@ -110,6 +110,15 @@ export default {
         figureLocate: 'Locate on bench',
         figureRevision: 'Revision {revision}',
         figureDraft: 'Draft on revision {revision}',
+        stale: 'Stale: {parts} changed',
+        stalePart: {
+            physical: 'physical inputs',
+            targets: 'assertion targets',
+            budget: 'computation budget',
+        },
+        staleJoin: ', ',
+        staleTitle:
+            'The project changed since this result was computed; run the tool again for current values.',
         figureLoading: 'Loading {name} ({size})…',
         figureLoadFailed: 'Drawing {name} could not be read: {error}',
         checksPassed: 'Lab check passed',

@@ -35,9 +35,22 @@ pub struct CommandSpec {
 }
 
 impl CommandSpec {
-    pub(super) fn call(&self, target: Target<'_>, args: Value) -> Result<Value, String> {
+    pub(super) fn call(&self, target: Target<'_>, mut args: Value) -> Result<Value, String> {
         self.validate(&args)?;
-        (self.handler)(target, args)
+        let Some(id) = super::ops::take(&mut args)? else {
+            return (self.handler)(target, args);
+        };
+        let log = target.ops()?;
+        let request = super::ops::request(self.name, &args);
+        let begun = log.lock().map_err(|e| e.to_string())?.begin(&id, request)?;
+        if let super::ops::Begin::Replay(result) = begun {
+            return Ok(result);
+        }
+        let result = (self.handler)(target, args);
+        log.lock()
+            .map_err(|e| e.to_string())?
+            .finish(&id, result.as_ref().ok());
+        result
     }
 
     fn validate(&self, args: &Value) -> Result<(), String> {
@@ -68,7 +81,11 @@ fn command<P: DeserializeOwned + JsonSchema + 'static, R: Serialize + JsonSchema
         access,
         meta: false,
         files,
-        params_schema: schema::derived::<P>(),
+        params_schema: if access == Access::Mutate {
+            schema::with_op_id(schema::derived::<P>())
+        } else {
+            schema::derived::<P>()
+        },
         result_schema: schema::result::<R>,
         handler: Box::new(move |target, args| {
             let params = serde_json::from_value(args).map_err(|e| e.to_string())?;
@@ -156,6 +173,19 @@ impl Target<'_> {
             Self::Shared(shared, _) => f(shared.read().map_err(|e| e.to_string())?.engine()?),
             Self::Workspace(w) => f(w.engine()?),
             Self::Engine(e) => f(e),
+        }
+    }
+
+    /// The session's log of `op_id` operations. Steps inside a batch share
+    /// the batch's fate, so only the batch itself carries an id.
+    fn ops(&self) -> Result<super::ops::Shared, String> {
+        match self {
+            Self::Shared(shared, _) => Ok(shared.read().map_err(|e| e.to_string())?.ops()),
+            Self::Workspace(w) => Ok(w.ops()),
+            Self::Engine(e) if e.batch.is_some() => {
+                Err("op_id belongs on the batch, not on its steps".into())
+            }
+            Self::Engine(e) => Ok(e.ops.clone()),
         }
     }
 
@@ -335,6 +365,12 @@ pub fn registry() -> &'static [CommandSpec] {
                 Read,
                 None,
                 "Export the bench at one wavelength as a linear optical network: the complex transfer matrix T[out][in] in sqrt(W) amplitude from each source's H and V launch polarization to each polarized spatial mode on the detector faces. The bench is traced with every source launched H and then V; every chief ray detected on a detector is one path, phased by 2 pi OPL / lambda, plate and reflection phases and its traced Jones vector and power. Beams on one detector whose Gaussian overlap is 1 share a mode and add; distinct modes are separate outputs. Returns the stated conventions (time factor, phase sign, bases, reference planes, reflection phase model, mode identity), rounding resolution, inputs, outputs, the matrix, per-path ports, OPL, group delay and Jones blocks, pairwise OPL and delay differences of paths into one output, the coherent phase basis, and a SHA-256 hash of the document. Without a single wavelength, or with a cavity, budget-cut light, partial mode overlap, an element behind an output plane, or paths into one output differing in thin elements whose phase is not modelled, complete is false, issues names the cause and elements, and no matrix is given."
+            ),
+            tool!(
+                result_freshness,
+                Read,
+                None,
+                "Check whether a bench report or artifact still matches the project: pass the `input_hashes` it returned (and the draft bench it was computed from, if any). Reports which parts changed: physical inputs, assertion targets or computation budget."
             ),
             tool!(
                 bench_alignment_guide,

@@ -5,6 +5,7 @@ import { errorMessage } from '../api';
 import { tr } from '../i18n';
 import type { AgentInfo } from '../types';
 import type { AgentTarget } from '../preferences';
+import type { InputHashes } from '../bench';
 
 export type ChatProvider = AgentTarget | 'chatgpt';
 export const chatProviderNames: Record<ChatProvider, string> = {
@@ -38,6 +39,7 @@ export interface ChatFigure {
     omitted?: 'too_large';
     revision?: number;
     saved?: boolean;
+    inputHashes?: InputHashes;
 }
 /** One failed assertion, interrupted branch or lab issue. */
 export interface ChatCheckItem {
@@ -73,6 +75,7 @@ export interface ChatChecks {
     readingsMore?: number;
     revision?: number;
     saved?: boolean;
+    inputHashes?: InputHashes;
 }
 /** Where a chat review card points on the bench. */
 export interface BenchTarget {

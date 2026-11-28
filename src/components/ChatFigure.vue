@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { Download, Expand, LocateFixed, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import { tr } from '../i18n';
+import { useFreshness, useStaleLabel } from '../composables/useFreshness';
 import type { ChatFigure } from '../stores/chat';
 
 const props = defineProps<{ figure: ChatFigure; tool?: string }>();
@@ -41,6 +42,7 @@ const source = computed(() => {
         ? `data:${mime};base64,${data.value}`
         : '';
 });
+const stale = useStaleLabel(useFreshness(computed(() => props.figure)));
 const origin = computed(() => {
     const { revision, saved } = props.figure;
     if (revision === undefined) return '';
@@ -115,6 +117,13 @@ const transform = computed(
         <div v-if="source" class="chat-figure-toolbar">
             <span class="chat-figure-name" :title="figure.filename">{{ figure.filename }}</span>
             <span v-if="origin" class="chat-figure-origin">{{ origin }}</span>
+            <span
+                v-if="stale"
+                class="chat-figure-stale"
+                role="status"
+                :title="tr('chat.staleTitle')"
+                >{{ stale }}</span
+            >
             <button
                 v-if="tool"
                 type="button"
@@ -290,6 +299,16 @@ const transform = computed(
     white-space: nowrap;
     font-size: 11px;
     color: var(--muted);
+}
+.chat-figure-stale {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--warning);
 }
 .chat-figure-view {
     height: 240px;

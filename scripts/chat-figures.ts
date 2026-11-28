@@ -34,6 +34,26 @@ export interface ChatFigure {
      * saved bench (false: a draft passed to the tool). */
     revision?: number;
     saved?: boolean;
+    /** Content hashes of the inputs, checked with result_freshness. */
+    inputHashes?: InputHashes;
+}
+
+/** Content hashes of what a bench report or artifact was computed from. */
+export interface InputHashes {
+    physical: string;
+    targets: string;
+    budget: string;
+}
+
+const HASH = /^[0-9a-f]{16}$/;
+
+/** The input hashes a tool result reports, if well formed. */
+export function hashesOf(value: unknown): InputHashes | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const { physical, targets, budget } = value as Record<string, unknown>;
+    return [physical, targets, budget].every((h) => typeof h === 'string' && HASH.test(h))
+        ? ({ physical, targets, budget } as InputHashes)
+        : undefined;
 }
 
 /** One failed or undecided assertion, interrupted branch or lab issue, with
@@ -74,6 +94,7 @@ export interface ChatChecks {
     readingsMore?: number;
     revision?: number;
     saved?: boolean;
+    inputHashes?: InputHashes;
 }
 
 /** Image types the panel shows inline; anything else (PDF, DXF) stays in
@@ -141,17 +162,20 @@ const encode = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 export function figureOf(result: unknown): ChatFigure | undefined {
     const content = blocks(result);
     let filename: unknown;
-    let origin: Pick<ChatFigure, 'revision' | 'saved'> = {};
+    let origin: Pick<ChatFigure, 'revision' | 'saved' | 'inputHashes'> = {};
     const stamp = (found: ChatFigure) => ({ ...found, ...origin });
     for (const block of content) {
         const meta = block.type === 'text' ? parse(block.text) : undefined;
         if (!meta) continue;
         filename ??= meta.filename;
-        if (origin.revision === undefined && typeof meta.revision === 'number')
+        if (origin.revision === undefined && typeof meta.revision === 'number') {
+            const inputHashes = hashesOf(meta.input_hashes);
             origin = {
                 revision: meta.revision,
                 ...(typeof meta.saved === 'boolean' ? { saved: meta.saved } : {}),
+                ...(inputHashes ? { inputHashes } : {}),
             };
+        }
         // A direct export: the drawing itself, as text or base64.
         if (typeof meta.content === 'string' && typeof meta.mime === 'string') {
             const data = meta.encoding === 'base64' ? meta.content : encode(meta.content);
@@ -212,6 +236,7 @@ interface LabReport {
     readiness_score?: unknown;
     revision?: unknown;
     saved?: unknown;
+    input_hashes?: unknown;
     counts?: { errors?: unknown; warnings?: unknown };
     assertions: {
         assertion?: unknown;
@@ -422,6 +447,7 @@ export function checksOf(result: unknown): ChatChecks | undefined {
     }
     items.sort((a, b) => Number(a.severity === 'warning') - Number(b.severity === 'warning'));
     const readings = readingsOf(report);
+    const inputHashes = hashesOf(report.input_hashes);
     return {
         passed: !!report.passed,
         readiness: Number(report.readiness_score) || 0,
@@ -438,6 +464,7 @@ export function checksOf(result: unknown): ChatChecks | undefined {
             : {}),
         ...(typeof report.revision === 'number' ? { revision: report.revision } : {}),
         ...(typeof report.saved === 'boolean' ? { saved: report.saved } : {}),
+        ...(inputHashes ? { inputHashes } : {}),
     };
 }
 

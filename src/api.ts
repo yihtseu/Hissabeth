@@ -167,6 +167,11 @@ interface ToolMap {
         args: { bench?: import('./bench').BenchInput; detector: string; realizations?: number };
         result: import('./bench').BenchReadoutReading;
     };
+    /** Whether a report or artifact with these input hashes still matches the project. */
+    result_freshness: {
+        args: { input_hashes: import('./bench').InputHashes; bench?: import('./bench').BenchInput };
+        result: import('./bench').ResultFreshness;
+    };
     bench_alignment_guide: {
         args: { bench?: import('./bench').BenchInput };
         result: import('./bench').BenchAlignmentGuide;

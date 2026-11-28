@@ -59,7 +59,7 @@ const CONVENTIONS: Conventions = Conventions {
     mode_identity: "beams on one detector are one mode when their flat-face Gaussian overlap |eta|^2 >= 1 - 1e-6 (beam parameter, hit offset and tilt in the detector-local y, z axes) and distinct modes when it is <= 1e-6; anything between is a partial_overlap issue",
     group_delay: "sum over flights of n_g L / c with n_g = n - lambda dn/dlambda of the flight medium, plus phase-plate delays (dispersion-free)",
     classical: "classical-limit self-check of a complete export: per source and detector, sum over the detector's outputs of |T J|^2 (J the declared launch Jones vector in the input basis; an unpolarized source averages the H and V columns) against the coherent power of the same source's detected chief-ray Gaussian beams over the whole face with exact pairwise overlaps; per source, the incoherent power of the exported paths (|Jones J|^2) + detected scatter + absorbed + blocked + escaped + truncated = launched, the coherent outputs minus the path power reported as interference and not judged; powers as fractions of the source power",
-    hash: "SHA-256 (hex) of the returned document without its saved and revision fields and with hash set to the empty string, serialised as compact JSON with every object's keys sorted and numbers as printed in the response",
+    hash: "SHA-256 (hex) of the returned document without its saved, revision and input_hashes fields and with hash set to the empty string, serialised as compact JSON with every object's keys sorted and numbers as printed in the response",
 };
 
 #[derive(Serialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]

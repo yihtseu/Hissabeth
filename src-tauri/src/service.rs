@@ -14,8 +14,10 @@ mod artifacts;
 mod batch;
 mod broker;
 mod commands;
+mod freshness;
 pub mod glass_catalogs;
 mod history;
+mod ops;
 mod params;
 pub mod registry;
 mod schema;
@@ -42,6 +44,8 @@ pub struct Engine {
     history: history::History,
     projects: ProjectFiles,
     batch: Option<batch::Transaction>,
+    /// Recent `op_id` operations of a bare engine (no workspace session).
+    ops: ops::Shared,
 }
 
 pub fn field_argument(s: &System, args: &Value) -> Result<Field, String> {
@@ -182,6 +186,7 @@ impl Engine {
             path,
             _lease: lease,
             batch: None,
+            ops: Default::default(),
             projects,
         }
     }
@@ -545,11 +550,13 @@ mod tests {
         assert_eq!(net["network"]["inputs"][0]["id"], "S1:H");
         assert_eq!(net["network"]["outputs"].as_array().unwrap().len(), 4);
         assert_eq!(net["hash"].as_str().unwrap().len(), 64);
-        // The hash covers the returned JSON, keys sorted, without saved/revision.
+        // The hash covers the returned JSON, keys sorted, without the report
+        // envelope (saved, revision, input_hashes).
         let mut canonical = net.clone();
         let object = canonical.as_object_mut().unwrap();
         object.remove("saved");
         object.remove("revision");
+        object.remove("input_hashes");
         object.insert("hash".into(), json!(""));
         assert_eq!(
             crate::optics::bench_lab::field::network::digest(&canonical),
@@ -2033,5 +2040,113 @@ mod tests {
             .is_err()
         );
         std::fs::remove_file(&e.path).unwrap();
+    }
+
+    #[test]
+    fn a_retried_operation_returns_its_recorded_result() {
+        let (_dir, w) = shared_workspace();
+        let call = |name: &str, args: Value| dispatch(&Caller::Gui, &w, name, args, None);
+        let revision = call("system_get", json!({})).unwrap()["revision"].clone();
+        let apply = json!({"name":"delay_line","apply":true,"revision":revision,"op_id":"apply-1"});
+        let first = call("bench_template", apply.clone()).unwrap();
+        let after = call("system_get", json!({})).unwrap()["revision"].clone();
+        assert_eq!(first["revision"], after);
+        // The response was lost: the same request is not applied again (which
+        // would fail on the stale revision) but answered from the record.
+        assert_eq!(call("bench_template", apply.clone()).unwrap(), first);
+        assert_eq!(call("system_get", json!({})).unwrap()["revision"], after);
+        // The same request written with its keys in another order is the
+        // same operation and is replayed too.
+        let reordered: Value = serde_json::from_str(&format!(
+            r#"{{"op_id":"apply-1","revision":{revision},"apply":true,"name":"delay_line"}}"#
+        ))
+        .unwrap();
+        assert_eq!(call("bench_template", reordered).unwrap(), first);
+        assert_eq!(call("system_get", json!({})).unwrap()["revision"], after);
+        let mut other = apply.clone();
+        other["name"] = json!("michelson");
+        assert!(
+            call("bench_template", other)
+                .unwrap_err()
+                .contains("different request")
+        );
+        // A failed operation is not recorded, so a retry runs it again.
+        let failing =
+            json!({"op_id":"apply-2","revision":revision,"apply":true,"name":"michelson"});
+        assert!(call("bench_template", failing.clone()).is_err());
+        let mut retried = failing.clone();
+        retried["revision"] = after.clone();
+        assert!(call("bench_template", retried).is_ok());
+        assert!(
+            call(
+                "bench_template",
+                json!({"name":"michelson","op_id":"bad id"})
+            )
+            .unwrap_err()
+            .contains("op_id")
+        );
+        // Reads take no op_id, and a batch takes one only as a whole.
+        assert!(call("system_get", json!({"op_id":"r"})).is_err());
+        let now = call("system_get", json!({})).unwrap()["revision"].clone();
+        let step = json!({"command":"bench_template","args":{"name":"delay_line","apply":true,"op_id":"s"}});
+        let report = call("batch", json!({"revision":now,"steps":[step]})).unwrap();
+        assert!(
+            report["failed"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("op_id belongs on the batch")
+        );
+        let step = json!({"command":"bench_template","args":{"name":"delay_line","apply":true}});
+        let batch = json!({"revision":now,"steps":[step],"op_id":"batch-1"});
+        let report = call("batch", batch.clone()).unwrap();
+        assert_eq!(call("batch", batch).unwrap(), report);
+    }
+
+    #[test]
+    fn bench_reports_say_whether_they_are_still_current() {
+        let (_dir, w) = shared_workspace();
+        let call = |name: &str, args: Value| dispatch(&Caller::Gui, &w, name, args, None);
+        let revision = call("system_get", json!({})).unwrap()["revision"].clone();
+        call(
+            "bench_template",
+            json!({"name":"delay_line","apply":true,"revision":revision}),
+        )
+        .unwrap();
+        let check = call("bench_lab_check", json!({})).unwrap();
+        let hashes = check["input_hashes"].clone();
+        let fresh = call("result_freshness", json!({"input_hashes":hashes})).unwrap();
+        assert_eq!(fresh["current"], true);
+        assert_eq!(fresh["changed"], json!([]));
+        assert_eq!(fresh["input_hashes"], hashes);
+        // Every bench report carries the same stamp for the same bench.
+        let guide = call("bench_alignment_guide", json!({})).unwrap();
+        assert_eq!(guide["input_hashes"], hashes);
+
+        let snapshot = call("bench_get", json!({})).unwrap();
+        let mut bench = snapshot["bench"].clone();
+        bench["assertions"][0]["tolerance"] = json!(0.5);
+        let stale = call(
+            "result_freshness",
+            json!({"input_hashes":hashes,"bench":bench}),
+        )
+        .unwrap();
+        assert_eq!(
+            (stale["current"].clone(), stale["saved"].clone()),
+            (json!(false), json!(false))
+        );
+        assert_eq!(stale["changed"], json!(["targets"]));
+        let revision = call("system_get", json!({})).unwrap()["revision"].clone();
+        bench["elements"][0]["position"][0] = json!(1.0);
+        bench["max_interactions"] = json!(77);
+        call("bench_set", json!({"bench":bench,"revision":revision})).unwrap();
+        let stale = call("result_freshness", json!({"input_hashes":hashes})).unwrap();
+        assert_eq!(stale["changed"], json!(["physical", "targets", "budget"]));
+        assert!(
+            call(
+                "result_freshness",
+                json!({"input_hashes":{"physical":"x","targets":"y","budget":"z"}})
+            )
+            .is_err()
+        );
     }
 }

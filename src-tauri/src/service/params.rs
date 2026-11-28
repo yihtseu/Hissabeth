@@ -51,6 +51,15 @@ pub(super) struct BenchDraft {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ResultFreshness {
+    pub input_hashes: super::freshness::Inputs,
+    #[schemars(default, with = "bench::Bench")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bench: Option<bench::Bench>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BenchCheck {
     #[schemars(default, with = "bench::Bench")]
     pub bench: Option<bench::Bench>,

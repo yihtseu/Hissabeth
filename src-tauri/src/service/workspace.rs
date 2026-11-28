@@ -384,6 +384,8 @@ pub struct Workspace {
     session: Vec<PathBuf>,
     /// Background deliverables of this session. Never persisted.
     artifacts: super::artifacts::Shared,
+    /// Recent operations sent with an `op_id`. Never persisted.
+    ops: super::ops::Shared,
 }
 #[derive(schemars::JsonSchema, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -403,6 +405,9 @@ impl Drop for Pending {
 impl Workspace {
     pub(super) fn file(&self) -> &Path {
         &self.path
+    }
+    pub(super) fn ops(&self) -> super::ops::Shared {
+        self.ops.clone()
     }
     pub(super) fn artifacts(&self) -> super::artifacts::Shared {
         self.artifacts.clone()
@@ -482,6 +487,7 @@ impl Workspace {
             state,
             session: Vec::new(),
             artifacts: Default::default(),
+            ops: Default::default(),
         })
     }
     fn recovery_artifact(path: &std::path::Path) -> Option<PathBuf> {

@@ -12,6 +12,9 @@ pub(super) struct Revisioned<T> {
 #[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct BenchReport<T> {
     saved: bool,
+    /// Content hashes of what the report was computed from; pass them to
+    /// `result_freshness` to learn whether it still matches the project.
+    input_hashes: freshness::Inputs,
     #[serde(flatten)]
     snapshot: Revisioned<T>,
 }
@@ -57,13 +60,31 @@ fn bench_report<T>(
     run: impl FnOnce(&bench::Bench, &System, u64) -> Result<T, String>,
 ) -> Result<BenchReport<T>, String> {
     target.system(|system, revision| {
+        let bench = selected(system, &draft)?;
+        let glasses = freshness::Glasses::now();
+        let data = run(bench, system, revision)?;
+        glasses.unchanged()?;
         Ok(BenchReport {
             saved: draft.is_none(),
-            snapshot: Revisioned {
-                revision,
-                data: run(selected(system, &draft)?, system, revision)?,
-            },
+            input_hashes: freshness::stamp(bench, system, &glasses)?,
+            snapshot: Revisioned { revision, data },
         })
+    })
+}
+
+pub(super) fn result_freshness(
+    target: &Target<'_>,
+    args: p::ResultFreshness,
+) -> Result<freshness::Freshness, String> {
+    let saved = args.bench.is_none();
+    target.system(|system, revision| {
+        freshness::compare(
+            &args.input_hashes,
+            selected(system, &args.bench)?,
+            system,
+            revision,
+            saved,
+        )
     })
 }
 
@@ -441,6 +462,8 @@ pub(super) fn artifact_start(
     let saved = draft.is_none();
     let (bench, system, revision) =
         target.system(|s, revision| Ok((selected(s, &draft)?.clone(), s.clone(), revision)))?;
+    let glasses = freshness::Glasses::now();
+    let inputs = freshness::stamp(&bench, &system, &glasses)?;
     let format = args.format.clone();
     let px_per_mm = args.params.px_per_mm;
     let layout3d = args.params.layout3d;
@@ -450,6 +473,7 @@ pub(super) fn artifact_start(
         &args.format,
         revision,
         saved,
+        Some(inputs),
         move || {
             let drawing = bench_lab::export_blueprint_file(
                 &bench,
@@ -459,6 +483,8 @@ pub(super) fn artifact_start(
                 layout3d.requested(),
                 Some(bench_lab::BlueprintRevision { revision, saved }),
             )?;
+            // The job runs later; a catalog change since the stamp fails it.
+            glasses.unchanged()?;
             let (filename, mime, bytes) = drawing.into_file();
             Ok(artifacts::Output {
                 filename,

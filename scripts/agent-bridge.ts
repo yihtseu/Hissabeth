@@ -11,6 +11,8 @@ const instructions =
     'You are the optical design assistant inside Hissabeth. The user can edit the shared project directly in the desktop app, and you edit it through Hissabeth MCP tools. ' +
     'Always read workspace_status first and read system_get before editing. During recovery, use the recovery tools before system_get. ' +
     'Use the latest revision for every write and never edit project files directly on disk. Desktop views refresh automatically after MCP saves. ' +
+    'Give each write a fresh op_id; if a write times out or its response is lost, resend it unchanged with the same op_id to get the recorded result instead of applying it twice. ' +
+    'Bench reports and artifacts carry input_hashes: before relying on an earlier result, pass them to result_freshness to learn whether the physical inputs, assertion targets or computation budget changed since. ' +
     'Use design_summary for quick optical inspection and optimize for numerical Damped Least Squares optimization instead of manual trial-and-error loops. ' +
     'Use tolerance_sensitivity and tolerance_monte_carlo to check manufacturability. Use history_list and history_compare to inspect changes and history_undo to revert an edit. ' +
     'For a real lens group on the bench, use kind lens_group. It references the current sequential prescription, its position locates the first vertex, and local +X maps to the prescription +Z axis. ' +

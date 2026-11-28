@@ -44,6 +44,7 @@ struct Job {
     format: String,
     revision: u64,
     saved: bool,
+    inputs: Option<super::freshness::Inputs>,
     state: State,
     error: Option<String>,
     output: Option<Output>,
@@ -78,6 +79,9 @@ pub(super) struct Status {
     revision: u64,
     /// False when it was generated from an unsaved draft.
     saved: bool,
+    /// Content hashes of the bench it was generated from (`result_freshness`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_hashes: Option<super::freshness::Inputs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,6 +107,8 @@ pub(super) struct Fetched {
     bytes: usize,
     revision: u64,
     saved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_hashes: Option<super::freshness::Inputs>,
     /// Always "base64".
     encoding: &'static str,
     data: String,
@@ -157,6 +163,7 @@ impl Artifacts {
             state: job.state,
             revision: job.revision,
             saved: job.saved,
+            input_hashes: job.inputs.clone(),
             progress: (job.state == State::Done).then_some(1.0),
             error: job.error.clone(),
             filename: output.map(|o| o.filename.clone()),
@@ -188,6 +195,7 @@ impl Artifacts {
             bytes: output.bytes.len(),
             revision: job.revision,
             saved: job.saved,
+            input_hashes: job.inputs.clone(),
             encoding: "base64",
             data: base64(&output.bytes),
         })
@@ -247,6 +255,7 @@ impl Artifacts {
         format: &str,
         revision: u64,
         saved: bool,
+        inputs: Option<super::freshness::Inputs>,
     ) -> Result<u64, String> {
         if self.active >= self.active_limit {
             return Err(format!(
@@ -264,6 +273,7 @@ impl Artifacts {
                 format: format.to_owned(),
                 revision,
                 saved,
+                inputs,
                 state: State::Queued,
                 error: None,
                 output: None,
@@ -345,12 +355,13 @@ pub(super) fn start(
     format: &str,
     revision: u64,
     saved: bool,
+    inputs: Option<super::freshness::Inputs>,
     work: impl FnOnce() -> Result<Output, String> + Send + 'static,
 ) -> Result<Started, String> {
     let number = store
         .lock()
         .map_err(|e| e.to_string())?
-        .insert(kind, format, revision, saved)?;
+        .insert(kind, format, revision, saved, inputs)?;
     spawn(store, number, work)?;
     Ok(Started {
         id: format!("artifact-{number}"),
@@ -433,7 +444,7 @@ pub(super) mod tests {
         let store: Shared = Arc::new(Mutex::new(Artifacts::with_limits(40, 100)));
         let ids: Vec<_> = (0..3)
             .map(|_| {
-                let id = start(&store, "test", "bin", 1, true, || Ok(output(40)))
+                let id = start(&store, "test", "bin", 1, true, None, || Ok(output(40)))
                     .unwrap()
                     .id;
                 assert_eq!(settle(&store, &id).state, State::Done);
@@ -454,7 +465,7 @@ pub(super) mod tests {
     #[test]
     fn an_artifact_over_the_item_limit_fails() {
         let store: Shared = Arc::new(Mutex::new(Artifacts::with_limits(40, 100)));
-        let id = start(&store, "test", "bin", 1, true, || Ok(output(41)))
+        let id = start(&store, "test", "bin", 1, true, None, || Ok(output(41)))
             .unwrap()
             .id;
         let status = settle(&store, &id);
@@ -484,7 +495,7 @@ pub(super) mod tests {
         let store: Shared = Arc::default();
         let (entered, running) = std::sync::mpsc::channel::<()>();
         let (release, gate) = std::sync::mpsc::channel::<()>();
-        let id = start(&store, "test", "bin", 1, true, move || {
+        let id = start(&store, "test", "bin", 1, true, None, move || {
             entered.send(()).unwrap();
             gate.recv().unwrap();
             Ok(output(3))
@@ -523,7 +534,7 @@ pub(super) mod tests {
         let number = store
             .lock()
             .unwrap()
-            .insert("test", "bin", 1, true)
+            .insert("test", "bin", 1, true, None)
             .unwrap();
         let id = format!("artifact-{number}");
         assert_eq!(
@@ -554,7 +565,7 @@ pub(super) mod tests {
         let ids: Vec<_> = (0..ACTIVE_LIMIT)
             .map(|_| {
                 let (gate, entered) = (gate.clone(), entered.clone());
-                start(&store, "test", "bin", 1, true, move || {
+                start(&store, "test", "bin", 1, true, None, move || {
                     entered.send(()).unwrap();
                     gate.lock().unwrap().recv().unwrap();
                     Ok(output(1))
@@ -572,19 +583,19 @@ pub(super) mod tests {
             State::Running
         );
         store.lock().unwrap().cancel(&ids[0]).unwrap();
-        let error = start(&store, "test", "bin", 1, true, || Ok(output(1))).unwrap_err();
+        let error = start(&store, "test", "bin", 1, true, None, || Ok(output(1))).unwrap_err();
         assert!(error.contains("already being generated"), "{error}");
         for _ in 0..ACTIVE_LIMIT {
             release.send(()).unwrap();
         }
         drain(&store);
-        let id = start(&store, "test", "bin", 1, true, || Ok(output(1)))
+        let id = start(&store, "test", "bin", 1, true, None, || Ok(output(1)))
             .unwrap()
             .id;
         assert_eq!(settle(&store, &id).state, State::Done);
         // Finished records stay within the record limit.
         for _ in 0..RECORD_LIMIT + 10 {
-            let id = start(&store, "test", "bin", 1, true, || Ok(output(1)))
+            let id = start(&store, "test", "bin", 1, true, None, || Ok(output(1)))
                 .unwrap()
                 .id;
             settle(&store, &id);
@@ -596,9 +607,11 @@ pub(super) mod tests {
     #[test]
     fn a_failing_generator_reports_its_error() {
         let store: Shared = Arc::default();
-        let id = start(&store, "test", "bin", 1, true, || Err("no stages".into()))
-            .unwrap()
-            .id;
+        let id = start(&store, "test", "bin", 1, true, None, || {
+            Err("no stages".into())
+        })
+        .unwrap()
+        .id;
         let status = settle(&store, &id);
         assert_eq!(
             (status.state, status.error.as_deref()),
@@ -731,6 +744,12 @@ pub(super) mod tests {
             let fetched = mcp(&w, "artifact_fetch", json!({"id": id}));
             let meta = ok(&fetched);
             assert_eq!(meta["filename"], status["filename"]);
+            // Both carry the stamp of the bench the drawing was made from.
+            assert_eq!(meta["input_hashes"], status["input_hashes"]);
+            assert_eq!(
+                meta["input_hashes"],
+                ok(&mcp(&w, "bench_lab_check", json!({})))["input_hashes"]
+            );
             assert!(
                 meta.get("data").is_none(),
                 "the bytes travel in the second content item only"
@@ -1038,7 +1057,7 @@ pub(super) mod tests {
             let bytes = png(3, 2, [255, 0, 0, 255]);
             let store = w.read().unwrap().artifacts();
             let expected = bytes.clone();
-            let id = start(&store, "blueprint", "png", 0, true, move || {
+            let id = start(&store, "blueprint", "png", 0, true, None, move || {
                 Ok(Output {
                     filename: "bench.png".into(),
                     mime: "image/png".into(),
@@ -1056,7 +1075,7 @@ pub(super) mod tests {
             );
             assert_eq!(ok(&fetched)["bytes"], expected.len());
             // Binary data that is not an image is a base64 blob resource.
-            let id = start(&store, "blueprint", "bin", 0, true, || {
+            let id = start(&store, "blueprint", "bin", 0, true, None, || {
                 Ok(Output {
                     filename: "a.bin".into(),
                     mime: "application/octet-stream".into(),

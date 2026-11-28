@@ -139,7 +139,7 @@ test('cancellation reaches both SDKs', async () => {
 
 test('tool results carry their drawing as a chat figure from either SDK', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
-    const exported = { content: [{ type: 'text', text: JSON.stringify({ revision: 3, saved: true, format: 'layout3d', filename: 'hissabeth-layout3d.svg', mime: 'image/svg+xml', content: svg }) }] };
+    const exported = { content: [{ type: 'text', text: JSON.stringify({ revision: 3, saved: true, input_hashes: { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff' }, format: 'layout3d', filename: 'hissabeth-layout3d.svg', mime: 'image/svg+xml', content: svg }) }] };
     const events: Record<string, any>[] = [];
     class Codex {
         startThread() { return { runStreamed: async () => ({ events: (async function* () {
@@ -153,7 +153,7 @@ test('tool results carry their drawing as a chat figure from either SDK', async 
     await runTurn({ ...request, workspace }, new AbortController().signal, event => events.push(event), { Codex } as unknown as Sdk);
     assert.equal(events[0]!.figure, undefined);
     const { file, ...shown } = events[1]!.figure;
-    assert.deepEqual(shown, { mime: 'image/svg+xml', filename: 'hissabeth-layout3d.svg', bytes: svg.length, data: Buffer.from(svg).toString('base64'), revision: 3, saved: true });
+    assert.deepEqual(shown, { mime: 'image/svg+xml', filename: 'hissabeth-layout3d.svg', bytes: svg.length, data: Buffer.from(svg).toString('base64'), revision: 3, saved: true, inputHashes: { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff' } });
     // The stored copy is named by its content hash.
     assert.match(file, /^[0-9a-f]{32}\.svg$/);
     assert.equal(readFileSync(join(workspace, 'chat-figures', file), 'utf8'), svg);
@@ -197,7 +197,7 @@ test('large drawings are stored, not inlined, and lab checks become an assertion
         assert.equal(storeFigure(big, join(workspace, 'missing\0dir')).omitted, 'too_large');
     } finally { rmSync(workspace, { recursive: true, force: true }); }
     const report = {
-        saved: false, revision: 7, readiness_score: 60, passed: false, counts: { errors: 3, warnings: 1, info: 2 },
+        saved: false, revision: 7, input_hashes: { physical: 'not-a-hash', targets: 'x', budget: 'y' }, readiness_score: 60, passed: false, counts: { errors: 3, warnings: 1, info: 2 },
         assertions: [
             { assertion: 'equal_arms', kind: 'opl_difference', branches: ['arm_a', 'arm_b'], at: { element: 'bs2', port: 'in' }, unit: 'mm', target: 0, tolerance: 0.01, residual: 0.42, status: 'fail' },
             { assertion: 'combiner_angle', kind: 'angle', branches: ['arm_a', 'arm_b'], at: { element: 'bs2', port: 'in' }, unit: 'mrad', target: 0, tolerance: 1, residual: null, status: 'unreachable', break: { element: 'm3', port: 'in', reason: 'clipped', detail: 'outside clear aperture' } },

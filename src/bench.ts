@@ -570,9 +570,25 @@ export interface BenchBranchReport {
     }[];
     break?: BenchPathBreak;
 }
+/** Content hashes of what a bench report or artifact was computed from. */
+export interface InputHashes {
+    physical: string;
+    targets: string;
+    budget: string;
+}
+export type FreshnessPart = 'physical' | 'targets' | 'budget';
+export interface ResultFreshness {
+    current: boolean;
+    changed: FreshnessPart[];
+    revision: number;
+    saved: boolean;
+    input_hashes: InputHashes;
+}
 export interface BenchTrace {
     revision: number;
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     segments: BenchSegment[];
     branches: BenchBranchReport[];
     folds?: BenchBranchReport[];
@@ -600,6 +616,8 @@ export interface BenchTrace {
 export interface BenchAssembly {
     revision: number;
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     name: string;
     warnings: string[];
     items: {
@@ -806,6 +824,8 @@ export interface BenchFoldReading {
 export interface BenchLabCheck {
     revision: number;
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     readiness_score: number;
     passed: boolean;
     counts: { errors: number; warnings: number; info: number };
@@ -850,6 +870,8 @@ export interface BenchLabCheck {
 }
 export interface BenchAlignmentGuide {
     revision?: number;
+    saved?: boolean;
+    input_hashes?: InputHashes;
     steps: {
         step: number;
         id: string;
@@ -905,6 +927,8 @@ export interface Layout3dOptions {
 export interface BenchBlueprintExport {
     revision: number;
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     format: BlueprintFormat;
     filename: string;
     mime: string;
@@ -922,6 +946,8 @@ export interface ArtifactStatus {
     /** Project revision the artifact was generated from. */
     revision: number;
     saved: boolean;
+    /** Absent for artifacts started before input hashes were recorded. */
+    input_hashes?: InputHashes;
     progress?: number;
     error?: string;
     filename?: string;
@@ -935,6 +961,8 @@ export interface ArtifactFetch {
     bytes: number;
     revision: number;
     saved: boolean;
+    /** Absent for artifacts started before input hashes were recorded. */
+    input_hashes?: InputHashes;
     encoding: 'base64';
     data: string;
 }
@@ -1252,6 +1280,8 @@ export type BenchLabelKind =
 export interface BenchDrawing {
     revision: number;
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     origin: BenchPoint2;
     size: BenchPoint2;
     hole_pitch: number;
@@ -1314,6 +1344,8 @@ export interface BenchDrawing {
 }
 export interface BenchReadoutReading {
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     revision: number;
     detector: string;
     wavelength_nm: number;
@@ -1344,6 +1376,8 @@ export type BenchComplex = [number, number];
 /** bench_network: the bench at one wavelength as a complex transfer matrix. */
 export interface BenchNetworkExport {
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     revision: number;
     wavelength_nm: number | null;
     complete: boolean;
@@ -1424,6 +1458,8 @@ export interface BenchNetworkExport {
 }
 export interface BenchFieldReading {
     saved: boolean;
+    /** Pass to result_freshness to learn whether the report still matches the project. */
+    input_hashes: InputHashes;
     revision: number;
     branch?: string;
     port?: BenchPort;

@@ -15,6 +15,22 @@ pub(super) fn derived<T: JsonSchema>() -> Value {
     schema.to_value()
 }
 
+/// Adds the optional `op_id` every mutation accepts.
+pub(super) fn with_op_id(mut schema: Value) -> Value {
+    if let Some(properties) = schema["properties"].as_object_mut() {
+        properties.insert(
+            "op_id".into(),
+            serde_json::json!({
+                "type": "string",
+                "minLength": 1,
+                "maxLength": super::ops::OP_ID_MAX,
+                "description": "Optional idempotency key. Sending the same op_id with the same request again in this session returns the recorded result without executing it; the same op_id with a different request is refused."
+            }),
+        );
+    }
+    schema
+}
+
 pub(super) fn result<T: JsonSchema>() -> Value {
     schema_for::<T>(SchemaSettings::default().for_serialize()).to_value()
 }

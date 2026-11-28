@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { CircleCheck, CircleX, LocateFixed } from 'lucide-vue-next';
 import { tr } from '../i18n';
+import { useFreshness, useStaleLabel } from '../composables/useFreshness';
 import type { BenchTarget, ChatChecks } from '../stores/chat';
 
 const props = defineProps<{ checks: ChatChecks }>();
@@ -15,6 +16,7 @@ const target = (item: { element?: string; branch?: string }): BenchTarget => ({
 const first = computed(() =>
     target(props.checks.items.find((item) => item.element || item.branch) ?? {}),
 );
+const stale = useStaleLabel(useFreshness(computed(() => props.checks)));
 const origin = computed(() => {
     const { revision, saved } = props.checks;
     if (revision === undefined) return '';
@@ -44,6 +46,13 @@ const origin = computed(() => {
                 })
             }}</span>
             <span v-if="origin" class="chat-checks-origin">{{ origin }}</span>
+            <span
+                v-if="stale"
+                class="chat-checks-stale"
+                role="status"
+                :title="tr('chat.staleTitle')"
+                >{{ stale }}</span
+            >
             <button type="button" class="small chat-checks-locate" @click="emit('locate', first)">
                 <LocateFixed :size="12" /> {{ tr('chat.figureLocate') }}
             </button>
@@ -154,6 +163,16 @@ const origin = computed(() => {
 }
 .chat-checks-origin {
     font-size: 11px;
+}
+.chat-checks-stale {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--warning);
 }
 .chat-checks-counts {
     order: 3;
