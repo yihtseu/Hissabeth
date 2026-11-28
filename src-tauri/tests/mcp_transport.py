@@ -72,26 +72,41 @@ def tool(name, args=None, error=False):
     return result if error else json.loads(result["content"][0]["text"])
 
 
+def refusal(name, args) -> dict:
+    """The structured error of a refused call; its message is only required to
+    be present and to be the text shown to the model."""
+    result: dict = tool(name, args, error=True)
+    content: dict = result["content"][0]
+    error: dict = result["structuredContent"]["error"]
+    assert content["type"] == "text" and error["message"] and content["text"] == error["message"], (name, result)
+    return error
+
+
 def malformed_parameters() -> None:
     before: dict = tool("system_get")
     revision: int = before["revision"]
-    cases: list[tuple[str, object, str]] = [
-        ("system_get", False, "Invalid type"),
-        ("paraxial", {"wavelength": 20_001}, "Value outside range"),
-        ("paraxial", {"wavelength": "NaN"}, "Invalid type"),
-        ("paraxial", {"wavelength": "Infinity"}, "Invalid type"),
-        ("batch", {"steps": [None] * 100_001}, "Invalid array length"),
-        ("project_save_as", {"path": "", "revision": revision}, "Project path is required"),
+    outside_save = str(DATA.parent / "outside-scope")
+    outside_open = str(DATA.parent / "outside-scope.hissabeth.json")
+    # (tool, arguments, code, the named fields expected beside the message)
+    cases: list[tuple[str, object, str, dict]] = [
+        ("system_get", False, "invalid_arguments", {"problem": "invalid_type", "path": "arguments"}),
+        ("paraxial", {"wavelength": 20_001}, "invalid_arguments", {"problem": "out_of_range", "path": "arguments.wavelength", "value": 20_001}),
+        ("paraxial", {"wavelength": "NaN"}, "invalid_arguments", {"problem": "invalid_type", "path": "arguments.wavelength"}),
+        ("paraxial", {"wavelength": "Infinity"}, "invalid_arguments", {"problem": "invalid_type", "path": "arguments.wavelength"}),
+        ("batch", {"steps": [None] * 100_001}, "invalid_arguments", {"problem": "invalid_length", "path": "arguments.steps"}),
+        ("project_save_as", {"path": "", "revision": revision}, "rejected", {}),
         # The relay holds agents to the data directory by default.
-        ("project_save_as", {"path": str(DATA.parent / "outside-scope"), "revision": revision}, "File access denied"),
-        ("project_open", {"path": str(DATA.parent / "outside-scope.hissabeth.json"), "revision": revision}, "File access denied"),
-        ("project_new", {"revision": revision + 1}, "System changed"),
+        ("project_save_as", {"path": outside_save, "revision": revision}, "file_access_denied", {"path": outside_save}),
+        ("project_open", {"path": outside_open, "revision": revision}, "file_access_denied", {"path": outside_open, "missing_parent": False}),
+        ("project_new", {"revision": revision + 1}, "revision_conflict", {"expected": revision + 1, "current": revision}),
     ]
-    for name, args, expected in cases:
-        result: dict = tool(name, args, error=True)
-        content: dict = result["content"][0]
-        assert content["type"] == "text" and expected in content["text"], (name, content)
-        assert tool("system_get") == before, (name, expected)
+    for name, args, code, fields in cases:
+        error: dict = refusal(name, args)
+        assert error["code"] == code, (name, error)
+        assert {key: error.get(key) for key in fields} == fields, (name, error)
+        if code == "file_access_denied":
+            assert isinstance(error["resolved"], str), error
+        assert tool("system_get") == before, (name, code)
 
     deep: str = "[" * 1000 + "0" + "]" * 1000
     prefix: str = '{"jsonrpc":"2.0","id":1000,"method":"tools/call","params":'
@@ -109,9 +124,12 @@ def malformed_parameters() -> None:
         ],
     })
     assert report["ok"] is False and report["revision"] == revision, report
-    assert report["failed"] == {
-        "index": 1, "command": "paraxial", "error": "Invalid type at arguments.wavelength",
-    }
+    failed: dict = dict(report["failed"])
+    assert failed.pop("error"), report
+    assert failed == {
+        "index": 1, "command": "paraxial", "code": "invalid_arguments",
+        "details": {"problem": "invalid_type", "path": "arguments.wavelength"},
+    }, report
     assert tool("system_get") == before
     print("PASS: real MCP tool errors, parser rejection, broker liveness, and batch rollback")
 
@@ -130,8 +148,9 @@ def artifacts() -> None:
     assert result["isError"] is False and json.loads(meta["text"])["bytes"] == status["bytes"], meta
     assert resource["type"] == "resource" and resource["resource"]["mimeType"] == "image/svg+xml", resource
     assert "<svg" in resource["resource"]["text"][:200], resource["resource"]["text"][:200]
-    denied: dict = tool("artifact_export", {"id": started["id"], "path": str(DATA.parent / "outside-scope.svg")}, error=True)
-    assert "File access denied" in denied["content"][0]["text"], denied
+    outside = str(DATA.parent / "outside-scope.svg")
+    denied: dict = refusal("artifact_export", {"id": started["id"], "path": outside})
+    assert denied["code"] == "file_access_denied" and denied["path"] == outside, denied
     exported: dict = tool("artifact_export", {"id": started["id"], "path": "transport.svg"})
     assert (DATA / "projects" / "transport.svg").stat().st_size == status["bytes"], exported
     print("PASS: artifact start, status, fetch as MCP resource, and scoped export")

@@ -266,8 +266,12 @@ pub(crate) struct RelayCheckResult {
     /// B (mm) for conjugate, A for magnification, C (1/mm) for afocal, the
     /// largest spacing deviation (mm) for strict_4f.
     pub value: Option<f64>,
+    /// Unit of `value`, `target`, `tolerance`, `allowed_range` and `residual`.
+    pub unit: RelayUnit,
     pub target: f64,
     pub tolerance: f64,
+    /// [target − tolerance, target + tolerance].
+    pub allowed_range: [f64; 2],
     pub residual: Option<f64>,
     pub passed: bool,
     /// strict_4f: object→first − f1, first→second − (f1 + f2), second→image − f2.
@@ -279,6 +283,26 @@ pub(crate) struct RelayCheckResult {
     pub basis: Basis,
     #[serde(rename = "break", skip_serializing_if = "Option::is_none")]
     pub interruption: Option<PathBreak>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RelayUnit {
+    Mm,
+    /// Dimensionless (magnification).
+    Ratio,
+    /// 1/mm (optical power).
+    PerMm,
+}
+
+impl RelayUnit {
+    fn of(kind: RelayCheckKind) -> Self {
+        match kind {
+            RelayCheckKind::Conjugate | RelayCheckKind::Strict4f => Self::Mm,
+            RelayCheckKind::Magnification => Self::Ratio,
+            RelayCheckKind::Afocal => Self::PerMm,
+        }
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -539,8 +563,13 @@ fn reading(
                     .map(|check| RelayCheckResult {
                         kind: check.kind,
                         value: None,
+                        unit: RelayUnit::of(check.kind),
                         target: check.target,
                         tolerance: check.tolerance,
+                        allowed_range: [
+                            check.target - check.tolerance,
+                            check.target + check.tolerance,
+                        ],
                         residual: None,
                         passed: false,
                         deviations_mm: None,
@@ -615,8 +644,13 @@ fn reading(
             RelayCheckResult {
                 kind: check.kind,
                 value,
+                unit: RelayUnit::of(check.kind),
                 target: check.target,
                 tolerance: check.tolerance,
+                allowed_range: [
+                    check.target - check.tolerance,
+                    check.target + check.tolerance,
+                ],
                 residual,
                 passed: residual.is_some_and(|r| r.abs() <= check.tolerance),
                 deviations_mm: deviations,

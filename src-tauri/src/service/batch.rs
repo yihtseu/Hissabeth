@@ -55,7 +55,14 @@ enum StepResult {
 struct Failure {
     index: usize,
     command: String,
+    /// What kind of failure; branch on this, not on `error`.
+    code: ErrorCode,
     error: String,
+    /// Named facts of the failure, by `code`: the tool, the argument error,
+    /// the revisions, or the whole lab check report.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
+    details: Value,
 }
 
 pub(super) struct Transaction {
@@ -68,10 +75,14 @@ impl Engine {
         &mut self,
         command: &str,
         mut args: serde_json::Map<String, Value>,
-    ) -> Result<Value, String> {
-        let spec = registry::lookup(command)?;
+    ) -> Result<Value, ToolError> {
+        let spec = registry::find(command)?;
         if spec.meta {
-            return Err(format!("{command} is not allowed inside a batch"));
+            return Err(ToolError::new(
+                ErrorCode::NotInBatch,
+                format!("{command} is not allowed inside a batch"),
+                json!({ "tool": command }),
+            ));
         }
         if spec.access == registry::Access::Mutate {
             args.entry("revision")
@@ -80,9 +91,9 @@ impl Engine {
         spec.call(registry::Target::Engine(self), Value::Object(args))
     }
 
-    pub(super) fn run_batch(&mut self, request: Request) -> Result<Report, String> {
+    pub(super) fn run_batch(&mut self, request: Request) -> Result<Report, ToolError> {
         if let Some(expected) = request.revision {
-            self.check_revision(expected)?;
+            revision_matches(self.revision, expected)?;
         }
         let revision = self.revision;
         let checkpoint = request
@@ -111,7 +122,9 @@ impl Engine {
                     let failure = Failure {
                         index,
                         command,
-                        error,
+                        code: error.code,
+                        error: error.message,
+                        details: error.details,
                     };
                     results.push(StepResult::Error {
                         ok: false,
@@ -248,15 +261,26 @@ mod tests {
         assert_eq!(report["ok"], false);
         assert_eq!(report["revision"], before["revision"]);
         assert_eq!(report["results"].as_array().unwrap().len(), 5);
+        // The code and fields decide; the sentence is only present and shared.
+        let without_message = |entry: &Value| {
+            assert!(entry["error"].as_str().is_some_and(|e| !e.is_empty()));
+            let mut entry = entry.clone();
+            entry.as_object_mut().unwrap().remove("error");
+            entry
+        };
         assert_eq!(
-            report["results"][4],
-            json!({"index":4,"command":"bench_template",
-            "ok":false,"error":"Unknown value at arguments.name"})
+            without_message(&report["results"][4]),
+            json!({"index":4,"command":"bench_template","ok":false,
+            "code":"invalid_arguments",
+            "details":{"problem":"unknown_value","path":"arguments.name","value":"invalid",
+                "allowed":["mach_zehnder","delay_line","michelson","polarized_beam_combiner",
+                    "beam_expander_focus","periscope_routing","three_arm","modal_hybrid"]}})
         );
+        assert_eq!(report["failed"]["error"], report["results"][4]["error"]);
         assert_eq!(
-            report["failed"],
-            json!({"index":4,"command":"bench_template",
-            "error":"Unknown value at arguments.name"})
+            without_message(&report["failed"]),
+            json!({"index":4,"command":"bench_template","code":"invalid_arguments",
+            "details":report["results"][4]["details"]})
         );
         assert_eq!(get(&w, "system_get"), before);
         assert_eq!(get(&w, "project_list"), projects);
@@ -322,10 +346,13 @@ mod tests {
                 None,
             )
             .unwrap();
+            let mut failed = result["failed"].clone();
+            assert!(failed["error"].as_str().is_some_and(|e| !e.is_empty()));
+            failed.as_object_mut().unwrap().remove("error");
             assert_eq!(
-                result["failed"],
-                json!({"index":0,"command":command,
-                "error":format!("{command} is not allowed inside a batch")})
+                failed,
+                json!({"index":0,"command":command,"code":"not_in_batch",
+                "details":{"tool":command}})
             );
         }
     }
@@ -334,16 +361,19 @@ mod tests {
     fn batch_checks_the_starting_revision_before_any_step() {
         let (dir, w) = workspace();
         let before = get(&w, "system_get");
-        let error = dispatch(
+        let revision = before["revision"].as_u64().unwrap();
+        let error = crate::service::dispatch_checked(
             &Caller::Gui,
             &w,
             "batch",
-            json!({"revision":before["revision"].as_u64().unwrap()+1,
+            json!({"revision":revision+1,
             "rollback":false, "steps":[{"command":"project_save_as","args":{"path":"never"}}]}),
             None,
         )
         .unwrap_err();
-        assert_eq!(error, "System changed; read it again before editing");
+        assert_eq!(error.code, super::super::error::ErrorCode::RevisionConflict);
+        assert_eq!(error.details["expected"], revision + 1);
+        assert_eq!(error.details["current"], revision);
         assert_eq!(get(&w, "system_get"), before);
         assert!(!dir.path().join("projects/never.hissabeth.json").exists());
     }

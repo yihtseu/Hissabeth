@@ -84,7 +84,28 @@ For example, a client with an `mcpServers` configuration can use:
 
 Set the same `HISSABETH_DATA_DIR` in both processes to choose a workspace.
 From MCP, call `workspace_status` first and `system_get` before editing.
-Use the latest revision for every write.
+Use the latest revision for every write. A refused call also returns
+`structuredContent.error`: a stable `code` (`invalid_arguments`,
+`revision_conflict`, `file_access_denied`, `lab_check_failed`, …) with the
+facts as named fields beside the message.
+
+#### Scripts in CI
+
+`hissabeth --engine --run script.json` runs a `batch` script (`{"steps": [...]}`,
+as in `src-tauri/tests/scripts/bench_smoke.json`), prints the report as JSON and
+exits by its `outcome`. The report lists every assertion, relay check and lab
+issue of each `bench_lab_check` step under `verdicts`, with its value, unit,
+target, tolerance, `allowed_range`, branch and break point.
+
+| Exit | `outcome`        | Meaning                                                                                                                                            |
+| ---- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `pass`           | Every step ran and every lab check passed.                                                                                                         |
+| 1    | `fail`           | An assertion, relay check or lab issue failed.                                                                                                     |
+| 2    | `indeterminate`  | Nothing failed, but an assertion's basis cannot decide its target.                                                                                 |
+| 3    | `incomplete`     | Nothing failed, but a value was not computed (unreachable, truncated or a pending input).                                                          |
+| 64   | `usage_error`    | Missing, unreadable or invalid script; bad `--allow-path`; unknown tool; invalid or conflicting arguments; stale revision; path outside the scope. |
+| 65   | `unsimulatable`  | A step refused its input or could not compute it.                                                                                                  |
+| 70   | `internal_error` | The workspace could not be opened.                                                                                                                 |
 
 ### Build the desktop application
 

@@ -28,8 +28,8 @@ pub(super) struct Preview<T> {
     data: T,
 }
 
-pub(super) fn batch(target: Target<'_>, args: batch::Request) -> Result<batch::Report, String> {
-    target.write(|store| store.engine()?.run_batch(args))
+pub(super) fn batch(target: Target<'_>, args: batch::Request) -> Result<batch::Report, ToolError> {
+    target.write_with(|store| store.engine()?.run_batch(args))
 }
 
 fn analysis<T>(
@@ -369,17 +369,22 @@ pub(super) fn bench_assembly(
     })
 }
 
+/// With `require_pass`, a check that does not pass is a `lab_check_failed`
+/// error whose details are the whole report, so callers keep every reading.
 pub(super) fn bench_lab_check(
     target: &Target<'_>,
     args: p::BenchCheck,
-) -> Result<BenchReport<bench_lab::LabCheck>, String> {
-    bench_report(target, args.bench, |bench, system, _| {
-        let report = bench_lab::check(bench, system)?;
-        if args.require_pass {
-            report.require_pass()?;
-        }
-        Ok(report)
-    })
+) -> Result<BenchReport<bench_lab::LabCheck>, ToolError> {
+    let report = bench_report(target, args.bench, |bench, system, _| {
+        bench_lab::check(bench, system)
+    })?;
+    if args.require_pass
+        && let Err(message) = report.snapshot.data.require_pass()
+    {
+        let details = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        return Err(ToolError::new(ErrorCode::LabCheckFailed, message, details));
+    }
+    Ok(report)
 }
 
 pub(super) fn bench_drawing(

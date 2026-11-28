@@ -718,6 +718,8 @@ export interface BenchAssertionResult {
     unit: BenchAssertionUnit;
     target: number;
     tolerance: number;
+    /** [target − tolerance, target + tolerance] in `unit`; image rotation compares modulo a full turn. */
+    allowed_range: [number, number];
     residual: number | null;
     /** indeterminate: the value's basis can neither prove nor refute the target. */
     status: 'pass' | 'fail' | 'indeterminate' | 'unreachable';
@@ -752,8 +754,11 @@ export interface BenchRelayReading {
     checks: {
         kind: BenchRelayCheckKind;
         value: number | null;
+        /** Unit of value, target, tolerance, allowed_range and residual. */
+        unit: 'mm' | 'ratio' | 'per_mm';
         target: number;
         tolerance: number;
+        allowed_range: [number, number];
         residual: number | null;
         passed: boolean;
         deviations_mm?: [number, number, number];

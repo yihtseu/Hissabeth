@@ -688,14 +688,24 @@ impl Workspace {
         name: &str,
         args: Value,
     ) -> Result<Value, String> {
-        registry::validate_args(name, &args)?;
+        Ok(self.call_checked(scope, name, args)?)
+    }
+
+    /// Like `call_scoped`, with the refusal's code and details kept.
+    pub fn call_checked(
+        &mut self,
+        scope: &super::Scope,
+        name: &str,
+        args: Value,
+    ) -> Result<Value, ToolError> {
+        registry::check_args(name, &args)?;
         scope.check(&self.path, &self.session, name, &args)?;
-        self.call(name, args)
+        registry::find(name)?.call(registry::Target::Workspace(self), args)
     }
 }
 impl ToolCaller for Workspace {
-    fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, String> {
-        self.call(name, args)
+    fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, ToolError> {
+        registry::find(name)?.call(registry::Target::Workspace(self), args)
     }
 }
 

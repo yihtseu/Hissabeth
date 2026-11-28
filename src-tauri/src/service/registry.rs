@@ -21,7 +21,7 @@ pub enum FileAccess {
     Steps,
 }
 
-type Handler = dyn Fn(Target<'_>, Value) -> Result<Value, String> + Send + Sync;
+type Handler = dyn Fn(Target<'_>, Value) -> Result<Value, ToolError> + Send + Sync;
 
 pub struct CommandSpec {
     pub name: &'static str,
@@ -35,9 +35,10 @@ pub struct CommandSpec {
 }
 
 impl CommandSpec {
-    pub(super) fn call(&self, target: Target<'_>, mut args: Value) -> Result<Value, String> {
+    pub(super) fn call(&self, target: Target<'_>, mut args: Value) -> Result<Value, ToolError> {
         self.validate(&args)?;
         let Some(id) = super::ops::take(&mut args)? else {
+            self.check_revision(&target, &args)?;
             return (self.handler)(target, args);
         };
         let log = target.ops()?;
@@ -46,34 +47,62 @@ impl CommandSpec {
         if let super::ops::Begin::Replay(result) = begun {
             return Ok(result);
         }
-        let result = (self.handler)(target, args);
+        let result = self
+            .check_revision(&target, &args)
+            .and_then(|()| (self.handler)(target, args));
         log.lock()
             .map_err(|e| e.to_string())?
             .finish(&id, result.as_ref().ok());
         result
     }
 
-    fn validate(&self, args: &Value) -> Result<(), String> {
-        if args.get("field_index").is_some()
-            && (args.get("field").is_some() || args.get("field_x").is_some())
-        {
-            return Err("Choose a stored field_index or explicit field coordinates".into());
+    /// A `revision_conflict` naming both revisions when an edit names a
+    /// revision other than the current one. Previews (`apply` false or left
+    /// out where the tool has it) do not edit, so their revision is not held.
+    /// The handler checks again under the write lock.
+    fn check_revision(&self, target: &Target<'_>, args: &Value) -> Result<(), ToolError> {
+        let edits =
+            self.params_schema["properties"].get("apply").is_none() || args["apply"] == true;
+        match args["revision"].as_u64() {
+            Some(expected) if self.access == Access::Mutate && edits => {
+                super::revision_matches(target.revision()?, expected)
+            }
+            _ => Ok(()),
         }
-        schema::validate_schema(args, &self.params_schema, "arguments")?;
+    }
+
+    fn validate(&self, args: &Value) -> Result<(), ToolError> {
+        schema::check_schema(args, &self.params_schema, "arguments")?;
+        if args.get("field_index").is_some() {
+            let conflicts: Vec<_> = ["field", "field_x"]
+                .into_iter()
+                .filter(|key| args.get(key).is_some())
+                .map(|key| format!("arguments.{key}"))
+                .collect();
+            if !conflicts.is_empty() {
+                return Err(
+                    schema::ArgError::conflicting("arguments.field_index", conflicts).into(),
+                );
+            }
+        }
         if self.access == Access::Mutate && args["apply"] == true && args.get("revision").is_none()
         {
-            return Err("Missing arguments.revision".into());
+            return Err(schema::ArgError::missing("arguments.revision").into());
         }
         Ok(())
     }
 }
 
-fn command<P: DeserializeOwned + JsonSchema + 'static, R: Serialize + JsonSchema + 'static>(
+fn command<
+    P: DeserializeOwned + JsonSchema + 'static,
+    R: Serialize + JsonSchema + 'static,
+    E: Into<ToolError>,
+>(
     name: &'static str,
     access: Access,
     files: FileAccess,
     description: &'static str,
-    run: impl Fn(Target<'_>, P) -> Result<R, String> + Send + Sync + 'static,
+    run: impl Fn(Target<'_>, P) -> Result<R, E> + Send + Sync + 'static,
 ) -> CommandSpec {
     CommandSpec {
         name,
@@ -89,16 +118,28 @@ fn command<P: DeserializeOwned + JsonSchema + 'static, R: Serialize + JsonSchema
         result_schema: schema::result::<R>,
         handler: Box::new(move |target, args| {
             let params = serde_json::from_value(args).map_err(|e| e.to_string())?;
-            serde_json::to_value(run(target, params)?).map_err(|e| e.to_string())
+            let result = run(target, params).map_err(Into::into)?;
+            Ok(serde_json::to_value(result).map_err(|e| e.to_string())?)
         }),
     }
 }
 
 pub fn lookup(name: &str) -> Result<&'static CommandSpec, String> {
+    find(name).map_err(String::from)
+}
+
+/// The tool named `name`, or an `unknown_tool` error naming it.
+pub(super) fn find(name: &str) -> Result<&'static CommandSpec, ToolError> {
     registry()
         .iter()
         .find(|spec| spec.name == name)
-        .ok_or_else(|| format!("Unknown tool {name}"))
+        .ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::UnknownTool,
+                format!("Unknown tool {name}"),
+                json!({ "tool": name }),
+            )
+        })
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -125,11 +166,15 @@ pub fn tools() -> Value {
 }
 
 pub fn validate_args(name: &str, args: &Value) -> Result<(), String> {
-    lookup(name)?.validate(args)
+    Ok(check_args(name, args)?)
+}
+
+pub(super) fn check_args(name: &str, args: &Value) -> Result<(), ToolError> {
+    find(name)?.validate(args)
 }
 
 pub(super) fn call(target: Target<'_>, name: &str, args: Value) -> Result<Value, String> {
-    lookup(name)?.call(target, args)
+    Ok(find(name)?.call(target, args)?)
 }
 
 pub(super) enum Target<'a> {
@@ -159,6 +204,15 @@ impl<'a> Store<'a> {
 }
 
 impl Target<'_> {
+    /// The workspace revision, in recovery too.
+    pub fn revision(&self) -> Result<u64, String> {
+        Ok(match self {
+            Self::Shared(shared, _) => shared.read().map_err(|e| e.to_string())?.revision(),
+            Self::Workspace(w) => w.revision(),
+            Self::Engine(e) => e.revision,
+        })
+    }
+
     // Shared dispatch permits standalone bench previews even during recovery.
     // Direct Workspace calls have always required a ready engine for optical tools.
     pub fn standalone(&self) -> Result<(), String> {
@@ -221,6 +275,14 @@ impl Target<'_> {
     }
 
     pub fn write<R>(self, f: impl FnOnce(Store<'_>) -> Result<R, String>) -> Result<R, String> {
+        Ok(self.write_with(|store| Ok(f(store)?))?)
+    }
+
+    /// `write` for a closure whose errors carry a code and fields.
+    pub fn write_with<R>(
+        self,
+        f: impl FnOnce(Store<'_>) -> Result<R, ToolError>,
+    ) -> Result<R, ToolError> {
         match self {
             Self::Engine(e) => f(Store::Engine(e)),
             Self::Workspace(w) => f(Store::Workspace(w)),

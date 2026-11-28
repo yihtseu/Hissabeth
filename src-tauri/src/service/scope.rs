@@ -12,7 +12,7 @@
 //! a request is checked against the union of the two. The scope is session
 //! state and is never written to disk.
 use super::{
-    SharedWorkspace, registry,
+    ErrorCode, SharedWorkspace, ToolError, registry,
     workspace::{ProjectFiles, workspace_dir},
 };
 use registry::FileAccess;
@@ -25,6 +25,41 @@ pub enum Caller {
     Gui,
     /// An agent reaching the engine through the loopback broker.
     Broker(Scope),
+}
+
+/// A refused `--allow-path` option, as named fields.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct OptionError {
+    pub option: &'static str,
+    /// The directory given, absent when the option had none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    pub reason: String,
+}
+
+impl OptionError {
+    fn new(value: Option<&str>, reason: impl Into<String>) -> Self {
+        Self {
+            option: "--allow-path",
+            value: value.map(str::to_owned),
+            reason: reason.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for OptionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.value {
+            Some(value) => write!(f, "{} {value}: {}", self.option, self.reason),
+            None => write!(f, "{} {}", self.option, self.reason),
+        }
+    }
+}
+
+impl From<OptionError> for String {
+    fn from(error: OptionError) -> Self {
+        error.to_string()
+    }
 }
 
 /// Directories an agent may reach beyond the app data directory and the
@@ -46,13 +81,13 @@ struct Allowed {
 impl Scope {
     /// Parses `--allow-path DIR` (repeatable, also `--allow-path=DIR`) and
     /// `--allow-any-path` from process arguments.
-    pub fn from_args(args: &[String]) -> Result<Self, String> {
+    pub fn from_args(args: &[String]) -> Result<Self, OptionError> {
         let mut scope = Self::default();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             let given = if arg == "--allow-path" {
                 args.next()
-                    .ok_or("--allow-path requires a directory")?
+                    .ok_or_else(|| OptionError::new(None, "requires a directory"))?
                     .clone()
             } else if let Some(dir) = arg.strip_prefix("--allow-path=") {
                 dir.to_owned()
@@ -62,9 +97,9 @@ impl Scope {
             };
             let root = expand(&given)
                 .canonicalize()
-                .map_err(|e| format!("--allow-path {given}: {e}"))?;
+                .map_err(|e| OptionError::new(Some(&given), e.to_string()))?;
             if !root.is_dir() {
-                return Err(format!("--allow-path {given}: not a directory"));
+                return Err(OptionError::new(Some(&given), "not a directory"));
             }
             scope.allow.push(Allowed { given, root });
         }
@@ -119,27 +154,33 @@ impl Scope {
         session: &[PathBuf],
         name: &str,
         args: &Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), ToolError> {
         if self.any {
             return Ok(());
         }
-        let spec = registry::lookup(name)?;
+        let spec = registry::find(name)?;
         match spec.files {
             FileAccess::None => Ok(()),
-            FileAccess::Steps => {
-                args["steps"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .try_for_each(|step| {
-                        self.check(
-                            workspace_file,
-                            session,
-                            step["command"].as_str().unwrap_or(""),
-                            &step["args"],
-                        )
+            FileAccess::Steps => args["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .try_for_each(|(index, step)| {
+                    self.check(
+                        workspace_file,
+                        session,
+                        step["command"].as_str().unwrap_or(""),
+                        &step["args"],
+                    )
+                    .map_err(|mut error| {
+                        // The outermost step index, for a refusal inside a batch.
+                        if let Some(details) = error.details.as_object_mut() {
+                            details.entry("step").or_insert(index.into());
+                        }
+                        error
                     })
-            }
+                }),
             FileAccess::Read | FileAccess::Write => match args["path"].as_str() {
                 // An empty path is the command's own error.
                 Some(path) if !path.trim().is_empty() => self.check_path(
@@ -167,13 +208,13 @@ impl Scope {
         session: &[PathBuf],
         path: &str,
         save: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ToolError> {
         let data = workspace_dir(workspace_file)
             .canonicalize()
             .map_err(|e| e.to_string())?;
         let located = ProjectFiles::locate(workspace_file, path, save)?;
         let (Some(parent), Some(name)) = (located.parent(), located.file_name()) else {
-            return Err(format!("{path}: not a file path"));
+            return Err(format!("{path}: not a file path").into());
         };
         // The parent as it really is: canonical when it exists; otherwise its
         // nearest existing ancestor, canonical, with the missing rest folded.
@@ -197,11 +238,12 @@ impl Scope {
         };
         self.within(&data, session, path, &located, &resolved)?;
         if missing && save {
-            return Err(format!(
+            let message = format!(
                 "Cannot write {path}: it resolves to {}, whose parent directory {} does not exist. Agents may only create files in existing directories; create the directory first, or start the MCP relay with --allow-any-path.",
                 resolved.display(),
                 resolved.parent().unwrap_or(&resolved).display()
-            ));
+            );
+            return Err(denied(message, path, &resolved, true, None));
         }
         Ok(())
     }
@@ -216,7 +258,7 @@ impl Scope {
         path: &str,
         located: &Path,
         resolved: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), ToolError> {
         let session = session.iter().filter_map(|d| d.canonicalize().ok());
         if std::iter::once(data.to_path_buf())
             .chain(session)
@@ -225,13 +267,15 @@ impl Scope {
         {
             return Ok(());
         }
-        let near = self
+        let rule = self
             .allow
             .iter()
             .find(|a| located.starts_with(&a.root) || located.starts_with(expand(&a.given)))
-            .map(|a| format!(" It lies under --allow-path {} but resolves outside it through a symbolic link or '..'.", a.given))
+            .map(|a| a.given.as_str());
+        let near = rule
+            .map(|given| format!(" It lies under --allow-path {given} but resolves outside it through a symbolic link or '..'."))
             .unwrap_or_default();
-        Err(format!(
+        let message = format!(
             "File access denied: {path} resolves to {}, outside the agent file scope (the app data directory {}, directories opened or saved in the app this session{}).{near} Start the MCP relay with --allow-path <dir> to allow a directory, or --allow-any-path to lift the scope.",
             resolved.display(),
             data.display(),
@@ -239,8 +283,30 @@ impl Scope {
                 .iter()
                 .map(|a| format!(", --allow-path {}", a.given))
                 .collect::<String>(),
-        ))
+        );
+        Err(denied(message, path, resolved, false, rule))
     }
+}
+
+/// A `file_access_denied` error naming the requested and resolved paths and,
+/// as `allow_path`, the `--allow-path` the request lies under when a link or
+/// `..` leads out of it.
+fn denied(
+    message: String,
+    path: &str,
+    resolved: &Path,
+    missing_parent: bool,
+    allow_path: Option<&str>,
+) -> ToolError {
+    let mut details = json!({
+        "path": path,
+        "resolved": resolved.to_string_lossy(),
+        "missing_parent": missing_parent,
+    });
+    if let Some(rule) = allow_path {
+        details["allow_path"] = rule.into();
+    }
+    ToolError::new(ErrorCode::FileAccessDenied, message, details)
 }
 
 /// The fixed location a path-less file command reads or writes.
@@ -321,7 +387,7 @@ fn granted(name: &str, partial: bool, result: &Value, dirs: &mut Vec<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Workspace, dispatch};
+    use super::super::{Workspace, dispatch, dispatch_checked};
     use super::*;
     use std::sync::{Arc, RwLock};
 
@@ -368,15 +434,28 @@ mod tests {
         fn revision(&self) -> u64 {
             dispatch(&Caller::Gui, &self.workspace, "system_get", json!({}), None).unwrap()["revision"].as_u64().unwrap()
         }
-        fn save(&self, caller: &Caller, path: &str) -> Result<String, String> {
+        fn save(&self, caller: &Caller, path: &str) -> Result<String, ToolError> {
             let args = json!({"path": path, "revision": self.revision()});
-            dispatch(caller, &self.workspace, "project_save_as", args, None)
+            dispatch_checked(caller, &self.workspace, "project_save_as", args, None)
                 .map(|r| r["path"].as_str().unwrap().to_owned())
         }
-        fn open(&self, caller: &Caller, path: &str) -> Result<Value, String> {
+        fn open(&self, caller: &Caller, path: &str) -> Result<Value, ToolError> {
             let args = json!({"path": path, "revision": self.revision()});
-            dispatch(caller, &self.workspace, "project_open", args, None)
+            dispatch_checked(caller, &self.workspace, "project_open", args, None)
         }
+    }
+
+    /// The details of a `file_access_denied` refusal; the message is only
+    /// required to be present.
+    fn refused(error: &ToolError) -> &Value {
+        assert_eq!(error.code, ErrorCode::FileAccessDenied, "{}", error.message);
+        assert!(!error.message.is_empty());
+        assert!(error.details["path"].is_string() && error.details["resolved"].is_string());
+        &error.details
+    }
+
+    fn shown(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
     }
 
     fn agent(args: &[&str]) -> Caller {
@@ -410,14 +489,11 @@ mod tests {
         let f = fixture();
         let target = f.outside.join("lens.hissabeth.json");
         let error = f.open(&agent(&[]), target.to_str().unwrap()).unwrap_err();
-        assert!(
-            error.contains("File access denied") && error.contains("--allow-path <dir>"),
-            "{error}"
-        );
-        assert!(
-            error.contains(&target.canonicalize().unwrap().display().to_string()),
-            "{error}"
-        );
+        let details = refused(&error);
+        assert_eq!(details["path"], shown(&target));
+        assert_eq!(details["resolved"], shown(&target.canonicalize().unwrap()));
+        assert_eq!(details["missing_parent"], false);
+        assert!(details.get("allow_path").is_none());
         // Missing files outside are refused, not reported as missing.
         let error = f
             .open(
@@ -428,19 +504,19 @@ mod tests {
                     .unwrap(),
             )
             .unwrap_err();
-        assert!(error.contains("File access denied"), "{error}");
+        refused(&error);
         let error = f
             .save(&agent(&[]), f.outside.join("new").to_str().unwrap())
             .unwrap_err();
-        assert!(error.contains("File access denied"), "{error}");
+        refused(&error);
         assert!(!f.outside.join("new.hissabeth.json").exists());
         // Inside a batch, every step is checked before any runs.
         let steps = json!({"steps": [
             {"command": "project_save_as", "args": {"path": "kept"}},
             {"command": "project_open", "args": {"path": target}},
         ]});
-        let error = dispatch(&agent(&[]), &f.workspace, "batch", steps, None).unwrap_err();
-        assert!(error.contains("File access denied"), "{error}");
+        let error = dispatch_checked(&agent(&[]), &f.workspace, "batch", steps, None).unwrap_err();
+        assert_eq!(refused(&error)["step"], 1);
         assert!(!f.data.join("projects/kept.hissabeth.json").exists());
     }
 
@@ -455,7 +531,7 @@ mod tests {
         let error = f
             .open(&only, "../../outside/lens.hissabeth.json")
             .unwrap_err();
-        assert!(error.contains("File access denied"), "{error}");
+        refused(&error);
         #[cfg(unix)]
         {
             let link = f.data.join("projects");
@@ -467,19 +543,15 @@ mod tests {
             .unwrap();
             // A linked directory out of the data directory.
             let error = f.open(&only, "away/lens.hissabeth.json").unwrap_err();
-            assert!(error.contains("File access denied"), "{error}");
+            refused(&error);
             let error = f.save(&only, "away/written").unwrap_err();
-            assert!(error.contains("File access denied"), "{error}");
+            refused(&error);
             assert!(!f.outside.join("written.hissabeth.json").exists());
             // A linked file under an --allow-path names the rule it seemed to match.
             let error = f
                 .open(&only, allowed.join("lens.hissabeth.json").to_str().unwrap())
                 .unwrap_err();
-            assert!(
-                error.contains("lies under --allow-path")
-                    && error.contains(allowed.to_str().unwrap()),
-                "{error}"
-            );
+            assert_eq!(refused(&error)["allow_path"], allowed.to_str().unwrap());
         }
     }
 
@@ -491,13 +563,10 @@ mod tests {
         let projects = f.data.join("projects");
         std::fs::remove_dir_all(&projects).unwrap();
         std::os::unix::fs::symlink(&f.outside, &projects).unwrap();
-        let error =
-            dispatch(&agent(&[]), &f.workspace, "project_list", json!({}), None).unwrap_err();
-        assert!(
-            error.contains("File access denied")
-                && error.contains(&f.outside.canonicalize().unwrap().display().to_string()),
-            "{error}"
-        );
+        let error = dispatch_checked(&agent(&[]), &f.workspace, "project_list", json!({}), None)
+            .unwrap_err();
+        let resolved = refused(&error)["resolved"].as_str().unwrap();
+        assert!(Path::new(resolved).starts_with(f.outside.canonicalize().unwrap()));
         let listed = dispatch(&Caller::Gui, &f.workspace, "project_list", json!({}), None).unwrap();
         assert!(listed.to_string().contains("lens.hissabeth.json"));
     }
@@ -573,10 +642,7 @@ mod tests {
                 f.outside.join("missing/deeper/new").to_str().unwrap(),
             )
             .unwrap_err();
-        assert!(
-            error.contains("does not exist") && error.contains("create the directory first"),
-            "{error}"
-        );
+        assert_eq!(refused(&error)["missing_parent"], true);
         assert!(!f.outside.join("missing").exists());
         // The data directory is no exception.
         let error = f.save(&agent(&[]), "missing/new").unwrap_err();
@@ -585,16 +651,15 @@ mod tests {
             .canonicalize()
             .unwrap()
             .join("projects/missing/new.hissabeth.json");
-        assert!(
-            error.contains(&target.display().to_string()) && error.contains("--allow-any-path"),
-            "{error}"
-        );
+        let details = refused(&error);
+        assert_eq!(details["resolved"], shown(&target));
+        assert_eq!(details["missing_parent"], true);
         assert!(!f.data.join("projects/missing").exists());
         // A missing subtree that climbs out with `..` is outside the scope.
         let error = f
             .save(&agent(&[]), "missing/../../../outside/new")
             .unwrap_err();
-        assert!(error.contains("File access denied"), "{error}");
+        refused(&error);
         #[cfg(unix)]
         {
             // Below a link out of an --allow-path, the refusal shows the
@@ -614,11 +679,9 @@ mod tests {
                 .canonicalize()
                 .unwrap()
                 .join("missing/new.hissabeth.json");
-            assert!(
-                error.contains(&target.display().to_string())
-                    && error.contains("lies under --allow-path"),
-                "{error}"
-            );
+            let details = refused(&error);
+            assert_eq!(details["resolved"], shown(&target));
+            assert_eq!(details["allow_path"], allowed_dir.to_str().unwrap());
         }
     }
 
@@ -658,8 +721,9 @@ mod tests {
             dispatch(&Caller::Gui, &reopened, "system_get", json!({}), None).unwrap()["revision"]
                 .clone();
         let args = json!({"path": target, "revision": revision});
-        let error = dispatch(&agent(&[]), &reopened, "project_open", args, None).unwrap_err();
-        assert!(error.contains("File access denied"), "{error}");
+        let error =
+            dispatch_checked(&agent(&[]), &reopened, "project_open", args, None).unwrap_err();
+        refused(&error);
     }
 
     #[test]
@@ -676,13 +740,10 @@ mod tests {
             Scope::from_envelope(&Value::Null).unwrap(),
             Scope::default()
         );
-        assert!(Scope::from_args(&["--allow-path".into()]).is_err());
-        assert!(
-            Scope::from_args(&[
-                "--allow-path".into(),
-                dir.path().join("absent").to_str().unwrap().into()
-            ])
-            .is_err()
-        );
+        let bare = Scope::from_args(&["--allow-path".into()]).unwrap_err();
+        assert_eq!((bare.option, bare.value), ("--allow-path", None));
+        let absent = dir.path().join("absent").to_str().unwrap().to_owned();
+        let missing = Scope::from_args(&["--allow-path".into(), absent.clone()]).unwrap_err();
+        assert_eq!(missing.value, Some(absent));
     }
 }

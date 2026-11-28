@@ -1617,6 +1617,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
  "libc",
+ "regex",
  "reqwest",
  "resvg",
  "same-file",

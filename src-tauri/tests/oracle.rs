@@ -349,7 +349,9 @@ fn oracle_headless() {
             .env("HISSABETH_DATA_DIR", dir.path())
             .output()
             .map_err(|error| error.to_string())?;
-        if !output.status.success() {
+        // 0-3: the batch ran (a lab check verdict sets the code); the
+        // corpus compares the report itself.
+        if !matches!(output.status.code(), Some(0..=3)) {
             return Err(format!(
                 "{}: {}",
                 output.status,

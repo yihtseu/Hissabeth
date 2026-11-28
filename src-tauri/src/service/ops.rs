@@ -76,7 +76,7 @@ pub(super) fn request(tool: &str, args: &Value) -> [u8; 32] {
 }
 
 /// Removes `op_id` from the arguments and returns it.
-pub(super) fn take(args: &mut Value) -> Result<Option<String>, String> {
+pub(super) fn take(args: &mut Value) -> Result<Option<String>, Box<super::schema::ArgError>> {
     let Some(id) = args.as_object_mut().and_then(|a| a.remove("op_id")) else {
         return Ok(None);
     };
@@ -89,9 +89,11 @@ pub(super) fn take(args: &mut Value) -> Result<Option<String>, String> {
         {
             Ok(Some(id.to_owned()))
         }
-        _ => Err(format!(
-            "Invalid arguments.op_id: use 1 to {OP_ID_MAX} letters, digits or . _ : -"
-        )),
+        _ => Err(Box::new(super::schema::ArgError::invalid_format(
+            "arguments.op_id",
+            id,
+            &super::schema::op_id_schema(),
+        ))),
     }
 }
 

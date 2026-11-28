@@ -14,8 +14,10 @@ mod artifacts;
 mod batch;
 mod broker;
 mod commands;
+mod error;
 mod freshness;
 pub mod glass_catalogs;
+pub mod headless;
 mod history;
 mod ops;
 mod params;
@@ -25,9 +27,10 @@ pub mod scope;
 mod workspace;
 
 pub use broker::{relay, rpc, rpc_shared, serve, serve_with_notifier};
+pub use error::{ErrorCode, ToolError};
 pub use registry::{tools, validate_args};
 pub use schema::{bench_schema, system_schema};
-pub use scope::{Caller, Scope};
+pub use scope::{Caller, OptionError, Scope};
 pub use workspace::Workspace;
 use workspace::{ProjectFiles, persist_system};
 
@@ -100,11 +103,11 @@ fn fresh_revision() -> Result<u64, String> {
     Ok(u64::from_le_bytes(random) & ((1u64 << 48) - 1))
 }
 pub trait ToolCaller {
-    fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, String>;
+    fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, ToolError>;
 }
 impl ToolCaller for Engine {
-    fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, String> {
-        self.call(name, args)
+    fn call_tool(&mut self, name: &str, args: Value) -> Result<Value, ToolError> {
+        registry::find(name)?.call(registry::Target::Engine(self), args)
     }
 }
 #[derive(serde::Serialize, schemars::JsonSchema)]
@@ -333,9 +336,21 @@ impl Engine {
     }
 }
 
+/// The refusal of an edit made against an old revision.
+pub(crate) const STALE: &str = "System changed; read it again before editing";
+
 fn check_revision(current: u64, expected: u64) -> Result<(), String> {
+    Ok(revision_matches(current, expected)?)
+}
+
+/// A `revision_conflict` error unless `expected` is the current revision.
+fn revision_matches(current: u64, expected: u64) -> Result<(), ToolError> {
     if current != expected {
-        return Err("System changed; read it again before editing".into());
+        return Err(ToolError::new(
+            ErrorCode::RevisionConflict,
+            STALE,
+            json!({ "expected": expected, "current": current }),
+        ));
     }
     Ok(())
 }
@@ -350,13 +365,25 @@ pub fn dispatch(
     args: Value,
     on_change: Option<&ChangeNotifier>,
 ) -> Result<Value, String> {
+    Ok(dispatch_checked(caller, workspace, name, args, on_change)?)
+}
+
+/// Like `dispatch`, with the refusal's code and details kept.
+pub fn dispatch_checked(
+    caller: &Caller,
+    workspace: &SharedWorkspace,
+    name: &str,
+    args: Value,
+    on_change: Option<&ChangeNotifier>,
+) -> Result<Value, ToolError> {
     if let Caller::Broker(scope) = caller {
-        validate_args(name, &args)?;
+        registry::check_args(name, &args)?;
         let workspace = workspace.read().map_err(|e| e.to_string())?;
         scope.check(workspace.file(), workspace.session(), name, &args)?;
     }
     let partial = args["rollback"] == Value::Bool(false);
-    let result = registry::call(registry::Target::Shared(workspace, on_change), name, args)?;
+    let result =
+        registry::find(name)?.call(registry::Target::Shared(workspace, on_change), args)?;
     if let Caller::Gui = caller {
         scope::remember(workspace, name, partial, &result);
     }
@@ -1426,6 +1453,63 @@ mod tests {
         let path = dir.join(format!("{label}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         Engine::open(path).unwrap()
+    }
+    #[test]
+    fn mcp_tool_errors_carry_a_code_and_named_fields() {
+        let mut e = engine("mcp-error-fields");
+        let call = |e: &mut Engine, name: &str, arguments: Value| {
+            let request = json!({"id":1,"method":"tools/call",
+                "params":{"name":name,"arguments":arguments}});
+            let result = rpc(request, e).unwrap()["result"].clone();
+            assert_eq!(result["isError"], true);
+            assert_eq!(
+                result["content"][0]["text"],
+                result["structuredContent"]["error"]["message"]
+            );
+            result["structuredContent"]["error"].clone()
+        };
+        let unknown = call(&mut e, "nope", json!({}));
+        assert_eq!(unknown["code"], "unknown_tool");
+        assert_eq!(unknown["tool"], "nope");
+        let range = call(&mut e, "opd_fan", json!({"samples": 2}));
+        assert_eq!(range["code"], "invalid_arguments");
+        assert_eq!(range["problem"], "out_of_range");
+        assert_eq!(range["path"], "arguments.samples");
+        assert_eq!(range["value"], 2);
+        assert!(range["minimum"].is_number());
+        let format = call(
+            &mut e,
+            "bench_template",
+            json!({"name":"michelson","op_id":"bad id"}),
+        );
+        assert_eq!(format["code"], "invalid_arguments");
+        assert_eq!(format["problem"], "invalid_format");
+        assert_eq!(format["path"], "arguments.op_id");
+        assert_eq!(format["value"], "bad id");
+        assert_eq!(format["min_length"], 1);
+        assert_eq!(format["max_length"], 128);
+        assert_eq!(format["pattern"], "^[A-Za-z0-9._:-]+$");
+        let zero = "0000000000000000";
+        let hashes = call(
+            &mut e,
+            "result_freshness",
+            json!({"input_hashes":{"physical":zero,"targets":zero,"budget":"ABCDEF0123456789"}}),
+        );
+        assert_eq!(hashes["code"], "invalid_arguments");
+        assert_eq!(hashes["problem"], "invalid_format");
+        assert_eq!(hashes["path"], "arguments.input_hashes.budget");
+        assert_eq!(hashes["value"], "ABCDEF0123456789");
+        assert_eq!(hashes["pattern"], "^[0-9a-f]{16}$");
+        let revision = e.revision;
+        let stale = call(
+            &mut e,
+            "solve",
+            json!({"gap":1,"definition":{"kind":"marginal_height","value":0.,"zone":1.5},
+                "revision": revision + 1}),
+        );
+        assert_eq!(stale["code"], "revision_conflict");
+        assert_eq!(stale["expected"], revision + 1);
+        assert_eq!(stale["current"], revision);
     }
     #[test]
     fn mcp_tool_payload_is_one_json_text_document() {

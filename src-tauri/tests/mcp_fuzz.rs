@@ -4,8 +4,6 @@ use hissabeth_lib::service::{
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
 
-const STALE: &str = "System changed; read it again before editing";
-
 fn workspace() -> (tempfile::TempDir, SharedWorkspace) {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(dir.path().join("system.json")).unwrap();
@@ -133,13 +131,33 @@ fn outside_range(schema: &Value) -> Option<Value> {
     None
 }
 
+/// The refusal a malformed call must get: its `code`, and for argument
+/// errors the `problem`, directly or as an alternative of a oneOf/anyOf.
+#[derive(Clone, Copy)]
+struct Expect {
+    code: &'static str,
+    problem: Option<&'static str>,
+}
+
+const fn invalid(problem: &'static str) -> Expect {
+    Expect {
+        code: "invalid_arguments",
+        problem: Some(problem),
+    }
+}
+
+const STALE: Expect = Expect {
+    code: "revision_conflict",
+    problem: None,
+};
+
 fn assert_rejected(
     w: &SharedWorkspace,
     snapshot: &Value,
     command: &str,
     args: Value,
     case: &str,
-    expected: &str,
+    expected: Expect,
 ) {
     let request = json!({
         "jsonrpc":"2.0", "id":1, "method":"tools/call",
@@ -148,12 +166,39 @@ fn assert_rejected(
     let reply = rpc_shared(request, &Caller::Broker(Scope::default()), w, None).unwrap();
     let result = &reply["result"];
     let message = result["content"][0]["text"].as_str().unwrap_or("");
+    let error = &result["structuredContent"]["error"];
     assert!(
         result["isError"] == true
             && result["content"][0]["type"] == "text"
-            && message.contains(expected),
-        "{command} ({case}): expected tool error containing {expected:?}, got {reply}"
+            && !message.is_empty()
+            && error["message"] == message,
+        "{command} ({case}): expected a tool error with its message, got {reply}"
     );
+    assert_eq!(error["code"], expected.code, "{command} ({case}): {error}");
+    if let Some(problem) = expected.problem {
+        let alternatives = error["alternatives"].as_array().into_iter().flatten();
+        assert!(
+            error["problem"] == problem
+                || alternatives.into_iter().any(|a| a["problem"] == problem),
+            "{command} ({case}): expected {problem}, got {error}"
+        );
+        assert!(
+            error["path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("arguments")),
+            "{command} ({case}): {error}"
+        );
+    }
+    if expected.code == "revision_conflict" {
+        assert!(error["expected"].is_u64() && error["current"].is_u64());
+    }
+    if case == "future revision" {
+        assert_eq!(
+            error["expected"].as_u64(),
+            error["current"].as_u64().map(|r| r + 1),
+            "{command} ({case})"
+        );
+    }
     assert_eq!(&get(w, "system_get"), snapshot, "{command} ({case})");
 }
 
@@ -170,22 +215,27 @@ fn registered_tools_reject_malformed_arguments_without_changing_workspace() {
             name,
             json!(false),
             "argument type",
-            "Invalid type",
+            invalid("invalid_type"),
         );
         let deep = (0..1000).fold(Value::Null, |value, _| Value::Array(vec![value]));
-        let error = dispatch(&Caller::Gui, &w, name, deep, None).unwrap_err();
-        assert_eq!(error, "Invalid type at arguments", "{name} (deep nesting)");
-        assert_eq!(get(&w, "system_get"), snapshot, "{name} (deep nesting)");
+        assert_rejected(
+            &w,
+            &snapshot,
+            name,
+            deep,
+            "deep nesting",
+            invalid("invalid_type"),
+        );
         let check =
             |case, args, expected| assert_rejected(&w, &snapshot, name, args, case, expected);
         if let Some(args) = mutate(schema, "", revision, &|s, _| outside_range(s)) {
-            check("range", args, "Value outside range at arguments.");
+            check("range", args, invalid("out_of_range"));
         }
         for token in ["NaN", "Infinity", "-Infinity"] {
             if let Some(args) = mutate(schema, "", revision, &|s, _| {
                 (has_type(s, "number") || has_type(s, "integer")).then(|| json!(token))
             }) {
-                check(token, args, "Invalid type at arguments.");
+                check(token, args, invalid("invalid_type"));
             }
         }
         if let Some(args) = mutate(schema, "", revision, &|s, _| {
@@ -194,16 +244,19 @@ fn registered_tools_reject_malformed_arguments_without_changing_workspace() {
                 Value::Array(vec![Value::Null; limit + 1])
             })
         }) {
-            check(
-                "oversized array",
-                args,
-                "Invalid array length at arguments.",
-            );
+            check("oversized array", args, invalid("invalid_length"));
         }
         if let Some(args) = mutate(schema, "", revision, &|_, field| {
             (field == "path").then(|| json!(""))
         }) {
-            check("empty path", args, "path is required");
+            check(
+                "empty path",
+                args,
+                Expect {
+                    code: "rejected",
+                    problem: None,
+                },
+            );
         }
         if schema["properties"].get("revision").is_some() {
             let mut args = required_object(schema, revision);
@@ -211,12 +264,8 @@ fn registered_tools_reject_malformed_arguments_without_changing_workspace() {
             if schema["properties"].get("apply").is_some() {
                 args["apply"] = json!(true);
             }
-            let expected = if matches!(name, "workspace_retry" | "workspace_recover") {
-                "Workspace is ready; recovery is not active"
-            } else {
-                STALE
-            };
-            check("future revision", args, expected);
+            // Every edit checks its revision first, ahead of its own refusals.
+            check("future revision", args, STALE);
         }
     }
 }
@@ -252,10 +301,14 @@ fn malformed_batch_rolls_back_without_reissuing_discarded_revisions() {
         ]}),
     );
     assert_eq!(report["ok"], false);
+    let mut failed = report["failed"].clone();
+    assert!(failed["error"].as_str().is_some_and(|e| !e.is_empty()));
+    failed.as_object_mut().unwrap().remove("error");
     assert_eq!(
-        report["failed"],
+        failed,
         json!({
-            "index":2, "command":"paraxial", "error":"Invalid type at arguments.wavelength"
+            "index":2, "command":"paraxial", "code":"invalid_arguments",
+            "details":{"problem":"invalid_type","path":"arguments.wavelength"}
         })
     );
     let results = report["results"].as_array().unwrap();

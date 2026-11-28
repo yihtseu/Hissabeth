@@ -2239,6 +2239,9 @@ struct AssertionResult {
     unit: AssertionUnit,
     target: f64,
     tolerance: f64,
+    /// [target − tolerance, target + tolerance] in `unit`; image rotation
+    /// compares modulo a full turn.
+    allowed_range: [f64; 2],
     residual: Option<f64>,
     status: AssertionStatus,
     /// Basis of `value`; absent for a model value with no stated assumption.
@@ -2712,6 +2715,7 @@ fn check_assertions(bench: &Bench, system: &System, trace: &Trace) -> Vec<Assert
             unit: a.unit,
             target: a.target,
             tolerance: a.tolerance,
+            allowed_range: [a.target - a.tolerance, a.target + a.tolerance],
             residual,
             status,
             basis,

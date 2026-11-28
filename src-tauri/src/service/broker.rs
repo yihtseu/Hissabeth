@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Multi-threaded loopback JSON-RPC broker and MCP stdio relay.
 use super::{
-    Caller, ChangeNotifier, Scope, SharedWorkspace, ToolCaller, data_dir, dispatch, tools,
+    Caller, ChangeNotifier, Scope, SharedWorkspace, ToolCaller, ToolError, data_dir,
+    dispatch_checked, tools,
 };
 use serde_json::{Value, json};
 use std::{
@@ -27,13 +28,13 @@ pub fn rpc_shared(
     on_change: Option<&ChangeNotifier>,
 ) -> Option<Value> {
     respond(request, |name, args| {
-        dispatch(caller, workspace, name, args, on_change)
+        dispatch_checked(caller, workspace, name, args, on_change)
     })
 }
 
 fn respond(
     request: Value,
-    mut call_tool: impl FnMut(&str, Value) -> Result<Value, String>,
+    mut call_tool: impl FnMut(&str, Value) -> Result<Value, ToolError>,
 ) -> Option<Value> {
     let id = request.get("id")?.clone();
     let result = match request["method"].as_str().unwrap_or("") {
@@ -53,7 +54,18 @@ fn respond(
                 Ok(v) => {
                     json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})
                 }
-                Err(e) => json!({"content":[{"type":"text","text":e}],"isError":true}),
+                // The sentence for the model, and the code and named facts
+                // for a client that branches on them.
+                Err(e) => {
+                    let mut error = json!({"code": e.code, "message": e.message});
+                    if let (Some(error), Value::Object(details)) =
+                        (error.as_object_mut(), e.details)
+                    {
+                        error.extend(details);
+                    }
+                    json!({"content":[{"type":"text","text":e.message}],
+                        "structuredContent":{"error":error},"isError":true})
+                }
             })
         }
         _ => Err(json!({"code":-32601,"message":"Method not found"})),
