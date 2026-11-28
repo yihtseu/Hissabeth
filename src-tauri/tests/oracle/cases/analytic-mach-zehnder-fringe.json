@@ -1,0 +1,553 @@
+{
+  "name": "Mach–Zehnder fringe",
+  "prescription": {
+    "system": {
+      "bench": {
+        "name": "Mach–Zehnder interferometer",
+        "table_size": [
+          900.0,
+          600.0
+        ],
+        "hole_pitch": 25.0,
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "elements": [
+          {
+            "id": "BS1",
+            "label": "BS1 (BSW10)",
+            "kind": "splitter",
+            "position": [
+              250.0,
+              200.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              135.0
+            ],
+            "aperture": 11.4,
+            "body_radius": 12.7,
+            "focal_length": 0.0,
+            "reflectance": 0.5,
+            "transmittance": 0.5,
+            "mount": {
+              "part": "KM100B",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null,
+            "screw_tpi": 80.0,
+            "lever_arm_mm": 25.4
+          },
+          {
+            "id": "M1",
+            "label": "M1 (KM100)",
+            "kind": "mirror",
+            "position": [
+              250.0,
+              400.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              135.0
+            ],
+            "aperture": 11.4,
+            "body_radius": 12.7,
+            "focal_length": 0.0,
+            "reflectance": 1.0,
+            "transmittance": 0.0,
+            "mount": {
+              "part": "KM100",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null,
+            "screw_tpi": 80.0,
+            "lever_arm_mm": 25.4
+          },
+          {
+            "id": "M2",
+            "label": "M2 (KM100)",
+            "kind": "mirror",
+            "position": [
+              450.0,
+              200.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              135.0
+            ],
+            "aperture": 11.4,
+            "body_radius": 12.7,
+            "focal_length": 0.0,
+            "reflectance": 1.0,
+            "transmittance": 0.0,
+            "mount": {
+              "part": "KM100",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null,
+            "screw_tpi": 80.0,
+            "lever_arm_mm": 25.4
+          },
+          {
+            "id": "BS2",
+            "label": "BS2 (BSW10)",
+            "kind": "splitter",
+            "position": [
+              450.0,
+              400.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              135.0
+            ],
+            "aperture": 11.4,
+            "body_radius": 12.7,
+            "focal_length": 0.0,
+            "reflectance": 0.5,
+            "transmittance": 0.5,
+            "mount": {
+              "part": "KM100B",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null,
+            "screw_tpi": 80.0,
+            "lever_arm_mm": 25.4
+          },
+          {
+            "id": "D1",
+            "label": "D1 (S120C)",
+            "kind": "detector",
+            "position": [
+              650.0,
+              400.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0
+            ],
+            "aperture": 4.75,
+            "body_radius": 18.0,
+            "focal_length": 0.0,
+            "reflectance": 0.0,
+            "transmittance": 0.0,
+            "mount": {
+              "part": "TR50/M + base",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null
+          },
+          {
+            "id": "D2",
+            "label": "D2 (S120C)",
+            "kind": "detector",
+            "position": [
+              450.0,
+              550.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              90.0
+            ],
+            "aperture": 4.75,
+            "body_radius": 18.0,
+            "focal_length": 0.0,
+            "reflectance": 0.0,
+            "transmittance": 0.0,
+            "mount": {
+              "part": "TR50/M + base",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null
+          },
+          {
+            "id": "P",
+            "label": "P (custom)",
+            "kind": "aperture",
+            "position": [
+              350.0,
+              200.0,
+              75.0
+            ],
+            "rotation": [
+              0.0,
+              -0.0,
+              0.0
+            ],
+            "aperture": 15.0,
+            "body_radius": 25.4,
+            "focal_length": 0.0,
+            "reflectance": 0.0,
+            "transmittance": 1.0,
+            "mount": {
+              "part": "LMR2/M",
+              "base_size": [
+                25.0,
+                25.0
+              ],
+              "height_range": [
+                50.0,
+                150.0
+              ]
+            },
+            "index": null,
+            "coating": null,
+            "scatter": null,
+            "ghosts": 0,
+            "pixels": null,
+            "phase": {
+              "radians": 1.0471975511965976,
+              "at_wavelength_nm": 532.0
+            }
+          }
+        ],
+        "sources": [
+          {
+            "id": "S1",
+            "position": [
+              100.0,
+              200.0,
+              75.0
+            ],
+            "direction": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "wavelength": 532.0,
+            "power": 1.0,
+            "beam_radius": 0.7,
+            "rings": 0,
+            "waist": 0.7
+          }
+        ],
+        "connections": [
+          {
+            "from": "S1",
+            "port": "out",
+            "to": "BS1"
+          },
+          {
+            "from": "BS1",
+            "port": "reflected",
+            "to": "M1"
+          },
+          {
+            "from": "BS1",
+            "port": "transmitted",
+            "to": "P"
+          },
+          {
+            "from": "M1",
+            "port": "reflected",
+            "to": "BS2"
+          },
+          {
+            "from": "M2",
+            "port": "reflected",
+            "to": "BS2"
+          },
+          {
+            "from": "BS2",
+            "port": "transmitted",
+            "to": "D1"
+          },
+          {
+            "from": "BS2",
+            "port": "reflected",
+            "to": "D2"
+          },
+          {
+            "from": "P",
+            "port": "out",
+            "to": "M2"
+          }
+        ],
+        "branches": [
+          {
+            "id": "arm_a",
+            "from": {
+              "element": "BS1",
+              "port": "reflected"
+            },
+            "to": {
+              "element": "BS2",
+              "port": "in_a"
+            }
+          },
+          {
+            "id": "arm_b",
+            "from": {
+              "element": "BS1",
+              "port": "transmitted"
+            },
+            "to": {
+              "element": "BS2",
+              "port": "in_b"
+            }
+          }
+        ],
+        "max_interactions": 32,
+        "min_power": 1e-08
+      },
+      "name": "Mach–Zehnder fringe",
+      "note": "Lossless 50:50 splitters and mirrors, equal arms, a π/3 phase plate on arm b: D1 = cos²(π/6) = 0.75 and D2 = sin²(π/6) = 0.25 of each launch polarization.",
+      "surfaces": [
+        {
+          "radius": 40,
+          "conic": 0,
+          "even": [],
+          "odd": [],
+          "aperture": 5,
+          "clear_aperture": true,
+          "semi_diameter": 0,
+          "label": "First",
+          "thickness": 6,
+          "material": "1.5:60",
+          "interaction": "refract",
+          "gap_solve": {
+            "kind": "fixed"
+          }
+        },
+        {
+          "radius": -25,
+          "conic": 0,
+          "even": [],
+          "odd": [],
+          "aperture": 5,
+          "clear_aperture": true,
+          "semi_diameter": 0,
+          "label": "Second",
+          "thickness": 4,
+          "material": "1.6:35",
+          "interaction": "refract",
+          "gap_solve": {
+            "kind": "fixed"
+          }
+        },
+        {
+          "radius": -50,
+          "conic": 0,
+          "even": [],
+          "odd": [],
+          "aperture": 5,
+          "clear_aperture": true,
+          "semi_diameter": 0,
+          "label": "Third",
+          "thickness": 50,
+          "material": "AIR",
+          "interaction": "refract",
+          "gap_solve": {
+            "kind": "fixed"
+          }
+        }
+      ],
+      "fields": [
+        {
+          "x": 0,
+          "y": 0,
+          "weight": 1,
+          "vignetting": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "color": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "wavelengths": [
+        {
+          "value": 587.562,
+          "weight": 1,
+          "color": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "reference_wavelength": 0,
+      "field_type": "angle",
+      "pupil": {
+        "kind": "entrance_pupil_diameter",
+        "value": 4
+      },
+      "pupil_mapping": "real_stop",
+      "object_distance": null,
+      "object_material": "AIR",
+      "object_label": "Object",
+      "image_label": "Image",
+      "object_surface": {
+        "radius": 0,
+        "conic": 0,
+        "even": [],
+        "odd": [],
+        "aperture": 1,
+        "clear_aperture": false,
+        "semi_diameter": 0
+      },
+      "image_surface": {
+        "radius": 0,
+        "conic": 0,
+        "even": [],
+        "odd": [],
+        "aperture": 1,
+        "clear_aperture": false,
+        "semi_diameter": 0
+      },
+      "stop_index": 0,
+      "temperature": 20,
+      "pressure": 101325,
+      "custom_glasses": []
+    }
+  },
+  "checks": [
+    {
+      "quantity": "network_power",
+      "args": {
+        "output": "D1#0:H",
+        "input": "S1:H"
+      },
+      "expected": 0.75,
+      "tolerance": {
+        "class": "tight",
+        "abs": 1e-08
+      },
+      "source": "Born & Wolf, Principles of Optics, §7.5.4: Mach–Zehnder output intensities cos²(φ/2) and sin²(φ/2) for an arm phase difference φ"
+    },
+    {
+      "quantity": "network_power",
+      "args": {
+        "output": "D2#0:H",
+        "input": "S1:H"
+      },
+      "expected": 0.25,
+      "tolerance": {
+        "class": "tight",
+        "abs": 1e-08
+      },
+      "source": "Born & Wolf, Principles of Optics, §7.5.4: Mach–Zehnder output intensities cos²(φ/2) and sin²(φ/2) for an arm phase difference φ"
+    },
+    {
+      "quantity": "network_power",
+      "args": {
+        "output": "D1#0:V",
+        "input": "S1:V"
+      },
+      "expected": 0.75,
+      "tolerance": {
+        "class": "tight",
+        "abs": 1e-08
+      },
+      "source": "Born & Wolf, Principles of Optics, §7.5.4: Mach–Zehnder output intensities cos²(φ/2) and sin²(φ/2) for an arm phase difference φ"
+    },
+    {
+      "quantity": "network_power",
+      "args": {
+        "output": "D1#0:V",
+        "input": "S1:H"
+      },
+      "expected": 0.0,
+      "tolerance": {
+        "class": "tight",
+        "abs": 1e-08
+      },
+      "source": "Born & Wolf, Principles of Optics, §7.5.4: Mach–Zehnder output intensities cos²(φ/2) and sin²(φ/2) for an arm phase difference φ"
+    },
+    {
+      "quantity": "classical_passed",
+      "args": {},
+      "expected": true,
+      "tolerance": {
+        "class": "exact"
+      },
+      "source": "classical-limit self-check of the export"
+    }
+  ]
+}

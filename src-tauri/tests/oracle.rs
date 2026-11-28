@@ -66,6 +66,7 @@ struct Check {
 enum Expected {
     Number(f64),
     Text(String),
+    Flag(bool),
 }
 
 #[derive(Deserialize)]
@@ -115,6 +116,12 @@ impl Check {
                 args.remove("frequency");
                 "geometric_mtf"
             }
+            "network_power" | "hom_coincidence" | "classical_passed" => {
+                for key in ["input", "output", "inputs", "outputs"] {
+                    args.remove(key);
+                }
+                "bench_network"
+            }
             _ => "paraxial",
         };
         json!({"command": command, "args": args})
@@ -129,18 +136,62 @@ impl Check {
         values.get(index)
     }
 
-    fn actual<'a>(&self, result: &'a Value) -> Option<&'a Value> {
+    fn actual(&self, result: &Value) -> Option<Value> {
         match self.quantity.as_str() {
-            "ray_image_y" => result.get("points")?.as_array()?.last()?.get(1),
-            "spot_blocked" => result.get("blocked"),
-            "geometric_mtf" => self.mtf_sample(&result["frequencies"], &result["mtf"]),
-            key => result.get(key),
+            "ray_image_y" => result.get("points")?.as_array()?.last()?.get(1).cloned(),
+            "spot_blocked" => result.get("blocked").cloned(),
+            "geometric_mtf" => self
+                .mtf_sample(&result["frequencies"], &result["mtf"])
+                .cloned(),
+            "network_power" => {
+                let t = self.entry(result, "output", "input")?;
+                Some(json!(t.0 * t.0 + t.1 * t.1))
+            }
+            "hom_coincidence" => {
+                // |T_ca·T_db + T_cb·T_da|²: the permanent of the 2×2 submatrix,
+                // the coincidence probability of one photon in each input.
+                let pick = |key: &str| -> Option<[String; 2]> {
+                    let v = self.args.get(key)?.as_array()?;
+                    Some([v.first()?.as_str()?.into(), v.get(1)?.as_str()?.into()])
+                };
+                let ([a, b], [c, d]) = (pick("inputs")?, pick("outputs")?);
+                let t = |o: &str, i: &str| Self::matrix_entry(result, o, i);
+                let mul =
+                    |x: (f64, f64), y: (f64, f64)| (x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0);
+                let (p, q) = (mul(t(&c, &a)?, t(&d, &b)?), mul(t(&c, &b)?, t(&d, &a)?));
+                let (re, im) = (p.0 + q.0, p.1 + q.1);
+                Some(json!(re * re + im * im))
+            }
+            "classical_passed" => result.get("classical")?.get("passed").cloned(),
+            key => result.get(key).cloned(),
         }
+    }
+
+    fn entry(&self, result: &Value, output: &str, input: &str) -> Option<(f64, f64)> {
+        Self::matrix_entry(
+            result,
+            self.args.get(output)?.as_str()?,
+            self.args.get(input)?.as_str()?,
+        )
+    }
+
+    /// T[output][input] of a bench_network result as (re, im).
+    fn matrix_entry(result: &Value, output: &str, input: &str) -> Option<(f64, f64)> {
+        let network = result.get("network")?;
+        let index = |list: &str, id: &str| {
+            network[list]
+                .as_array()?
+                .iter()
+                .position(|item| item["id"] == id)
+        };
+        let entry = &network["matrix"][index("outputs", output)?][index("inputs", input)?];
+        Some((entry[0].as_f64()?, entry[1].as_f64()?))
     }
 
     fn matches(&self, actual: &Value, limit: f64) -> Option<bool> {
         match &self.expected {
             Expected::Text(expected) => Some(actual.as_str()? == expected),
+            Expected::Flag(expected) => Some(actual.as_bool()? == *expected),
             Expected::Number(expected) => Some((actual.as_f64()? - expected).abs() <= limit),
         }
     }
@@ -208,8 +259,8 @@ fn run_corpus(mut execute: impl FnMut(Value) -> Result<Value, String>) {
             );
             let limit = check.tolerance.limit(&check.expected);
             let result = &report["results"][index]["result"];
-            let actual = check.actual(result).unwrap_or(&Value::Null);
-            match (check.matches(actual, limit), &check.xfail) {
+            let actual = check.actual(result).unwrap_or(Value::Null);
+            match (check.matches(&actual, limit), &check.xfail) {
                 (Some(true), None) => passed += 1,
                 (Some(true), Some(reason)) => eprintln!("XPASS {label}: {reason}"),
                 (Some(false), Some(reason)) => {

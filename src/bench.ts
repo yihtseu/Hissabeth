@@ -1326,6 +1326,35 @@ export interface BenchNetworkExport {
         }[];
         phase_basis: BenchValueBasis;
     };
+    /** Classical-limit self-check of a complete export; powers are fractions of the source power. */
+    classical?: {
+        passed: boolean;
+        detectors: {
+            source: string;
+            detector: string;
+            network: number;
+            coherent: number;
+            difference: number;
+            tolerance: number;
+            passed: boolean;
+        }[];
+        ledgers: {
+            source: string;
+            launch: 'declared' | 'unpolarized';
+            /** Coherent Σ|T·J|²; not part of the closure. */
+            outputs: number;
+            /** Incoherent power of the exported paths. */
+            paths: number;
+            scatter_detected: number;
+            absorbed: number;
+            blocked: number;
+            escaped: number;
+            truncated: number;
+            interference: number;
+            residual: number;
+            passed: boolean;
+        }[];
+    };
     hash: string;
 }
 export interface BenchFieldReading {

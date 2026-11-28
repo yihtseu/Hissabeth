@@ -27,6 +27,10 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
+#[path = "bench_classical.rs"]
+mod classical;
+pub(crate) use classical::ClassicalCheck;
+
 /// Overlap |η|² at or above which two beams on one detector are one mode.
 const SAME_MODE: f64 = 1. - 1e-6;
 /// Overlap |η|² at or below which two beams on one detector are distinct modes.
@@ -54,6 +58,7 @@ const CONVENTIONS: Conventions = Conventions {
     reflection_phase: "mirrors and curved mirrors add pi; a splitter or PBS adds its declared splitter_phase, else the symmetric pi/2 on reflection and 0 on transmission; phase plates add their declared phase; coatings, waveplates and polarizers act through the traced Jones gains; filters, ND and region masks add no phase",
     mode_identity: "beams on one detector are one mode when their flat-face Gaussian overlap |eta|^2 >= 1 - 1e-6 (beam parameter, hit offset and tilt in the detector-local y, z axes) and distinct modes when it is <= 1e-6; anything between is a partial_overlap issue",
     group_delay: "sum over flights of n_g L / c with n_g = n - lambda dn/dlambda of the flight medium, plus phase-plate delays (dispersion-free)",
+    classical: "classical-limit self-check of a complete export: per source and detector, sum over the detector's outputs of |T J|^2 (J the declared launch Jones vector in the input basis; an unpolarized source averages the H and V columns) against the coherent power of the same source's detected chief-ray Gaussian beams over the whole face with exact pairwise overlaps; per source, the incoherent power of the exported paths (|Jones J|^2) + detected scatter + absorbed + blocked + escaped + truncated = launched, the coherent outputs minus the path power reported as interference and not judged; powers as fractions of the source power",
     hash: "SHA-256 (hex) of the returned document without its saved and revision fields and with hash set to the empty string, serialised as compact JSON with every object's keys sorted and numbers as printed in the response",
 };
 
@@ -101,6 +106,7 @@ pub(crate) struct Conventions {
     reflection_phase: &'static str,
     mode_identity: &'static str,
     group_delay: &'static str,
+    classical: &'static str,
     hash: &'static str,
 }
 
@@ -204,6 +210,9 @@ pub(crate) struct NetworkExport {
     pub issues: Vec<NetworkIssue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<Network>,
+    /// The classical-limit self-check, with the matrix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classical: Option<ClassicalCheck>,
     pub hash: String,
 }
 
@@ -275,6 +284,10 @@ pub(crate) fn network(
         _ => None,
     };
     let network = network.filter(|_| issues.is_empty());
+    let classical = match &network {
+        Some(n) => Some(classical::check(bench, system, &inputs, n)?),
+        None => None,
+    };
     let mut export = NetworkExport {
         wavelength_nm: chosen,
         complete: network.is_some(),
@@ -282,6 +295,7 @@ pub(crate) fn network(
         resolution: RESOLUTION,
         issues,
         network,
+        classical,
         hash: String::new(),
     };
     let value = serde_json::to_value(&export).map_err(|e| e.to_string())?;
@@ -348,8 +362,9 @@ enum Keep {
     Center,
 }
 
-/// The bench traced with every source launched `pol`, keeping `keep`.
-fn launch(bench: &Bench, system: &System, pol: Pol, keep: Keep) -> Result<Trace, String> {
+/// The bench traced with every source launched `pol` (None keeps the declared
+/// polarizations), keeping `keep`.
+fn launch(bench: &Bench, system: &System, pol: Option<Pol>, keep: Keep) -> Result<Trace, String> {
     let mut polarized = if keep == Keep::All {
         bench.clone()
     } else {
@@ -360,8 +375,8 @@ fn launch(bench: &Bench, system: &System, pol: Pol, keep: Keep) -> Result<Trace,
             e.scatter.clone_from(&original.scatter);
         }
     }
-    for source in &mut polarized.sources {
-        source.polarization = Some(match pol {
+    for source in polarized.sources.iter_mut().filter(|_| pol.is_some()) {
+        source.polarization = Some(match pol.expect("filtered") {
             Pol::H => Polarization::Horizontal {},
             Pol::V => Polarization::Vertical {},
         });
@@ -393,20 +408,20 @@ fn build(
     issues: &mut Vec<NetworkIssue>,
 ) -> Result<Option<Network>, String> {
     let traces = [
-        launch(bench, system, Pol::H, Keep::Scatter)?,
-        launch(bench, system, Pol::V, Keep::Scatter)?,
+        launch(bench, system, Some(Pol::H), Keep::Scatter)?,
+        launch(bench, system, Some(Pol::V), Keep::Scatter)?,
     ];
     let centers = [
-        launch(bench, system, Pol::H, Keep::Center)?,
-        launch(bench, system, Pol::V, Keep::Center)?,
+        launch(bench, system, Some(Pol::H), Keep::Center)?,
+        launch(bench, system, Some(Pol::V), Keep::Center)?,
     ];
     let input = |id: &str| inputs.iter().position(|s| s.id == id);
     // Circulation and budget cuts as the bench actually traces (rings, scatter
     // and lens-group ghosts included) under each input polarization: a cut
     // that only one basis input reaches still makes the matrix incomplete.
     let full = [
-        launch(bench, system, Pol::H, Keep::All)?,
-        launch(bench, system, Pol::V, Keep::All)?,
+        launch(bench, system, Some(Pol::H), Keep::All)?,
+        launch(bench, system, Some(Pol::V), Keep::All)?,
     ];
     for trace in full.iter().chain(&traces) {
         cut_light(bench, trace, &input, issues);
@@ -418,82 +433,28 @@ fn build(
     }
     let mut arrivals: Vec<Arrival> = Vec::new();
     for (p, trace) in traces.iter().enumerate() {
-        // Beam parameters come from the scatter-free twin trace, whose
-        // detected ends are matched by beam (the chain of departure ports).
-        let center = &centers[p];
-        let gaussian = envelope(bench, system, center)?;
-        let twins: HashMap<&[Port], usize> = center
-            .terminations
-            .iter()
-            .filter_map(|t| t.last_segment)
-            .map(|i| (center.segments[i].beam.as_slice(), i))
-            .collect();
-        for t in &trace.terminations {
-            let (Some(source), Some(end), Some(id)) =
-                (input(&t.source), t.last_segment, t.element.as_deref())
-            else {
-                continue;
-            };
-            let beam = &trace.segments[end].beam;
-            if t.reason != "detected"
-                || t.power <= 0.
-                || beam.iter().any(|port| scattered(bench, port))
-            {
-                continue;
-            }
-            let detector = element(bench, id).ok_or_else(|| format!("Unknown detector {id}"))?;
-            let path = BranchPath::launched_to(bench, &trace.segments, end);
-            let label = format!("{} to {id}", t.source);
-            let Chief {
-                chain,
-                frames,
-                launched,
-                piston,
-                opl_mm,
-                jones,
-            } = chief(bench, trace, end, &label)?;
-            let last = frames.last().ok_or("Empty path")?;
-            let amplitude = (trace.segments[end].power / launched).sqrt();
-            let phase = C::cis(piston).scale(amplitude);
-            let field = polarization(jones, last.basis).map(|c| c * phase);
+        for d in detected(bench, system, trace, &centers[p], inputs)? {
             if let Some(known) = arrivals
                 .iter_mut()
-                .find(|a| a.source == source && a.path.ports == path.ports)
+                .find(|a| a.source == d.source && a.path.ports == d.path.ports)
             {
-                known.field[p] = Some(field);
+                known.field[p] = Some(d.field);
                 continue;
             }
-            let r = detector.rotation();
-            let hit = local(sub(trace.segments[end].to, detector.position), r);
-            let flight = trace.segments[end]
-                .flight
-                .as_ref()
-                .ok_or("Arrival without flight")?;
-            let twin = *twins
-                .get(beam.as_slice())
-                .ok_or_else(|| format!("No scatter-free twin of {label}"))?;
-            let q = gaussian.segments[twin]
-                .q_to
-                .ok_or_else(|| format!("No Gaussian beam parameter where {label} arrives"))?;
-            let src = inputs[source];
-            let air = system.material_index("AIR", src.wavelength)?;
-            let wavelength_mm = src.wavelength * 1e-6;
-            let k_eff = TAU * air / (wavelength_mm * src.m2.unwrap_or(1.));
-            let gauss = beam_exponent(q, k_eff);
-            let mut field_by_pol = [None, None];
-            field_by_pol[p] = Some(field);
+            let mut field = [None, None];
+            field[p] = Some(d.field);
             arrivals.push(Arrival {
-                source,
-                detector,
-                path,
-                field: field_by_pol,
-                opl_mm,
-                delay_fs: group_delay(system, trace, &chain)?,
-                point: [hit[1], hit[2]],
-                direction: last.direction,
-                radius: radius(gauss),
-                gauss,
-                k: TAU * flight.index / wavelength_mm,
+                source: d.source,
+                detector: d.detector,
+                path: d.path,
+                field,
+                opl_mm: d.opl_mm,
+                delay_fs: d.delay_fs,
+                point: d.point,
+                direction: d.direction,
+                radius: radius(d.gauss),
+                gauss: d.gauss,
+                k: d.k,
                 mode: 0,
             });
         }
@@ -580,6 +541,100 @@ fn build(
         &modes,
         phase_basis,
     )?))
+}
+
+/// One detected specular chief ray of one launch.
+struct Detected<'a> {
+    source: usize,
+    detector: &'a Element,
+    path: BranchPath,
+    /// World field: the traced Jones vector times √(power fraction) and the
+    /// path phase at the chief-ray hit.
+    field: [C; 3],
+    opl_mm: f64,
+    delay_fs: f64,
+    point: [f64; 2],
+    direction: V3,
+    gauss: C,
+    k: f64,
+}
+
+/// The detected specular chief rays of `trace` from the sources in `inputs`,
+/// with Gaussian beam parameters from its scatter-free twin `center`, whose
+/// detected ends are matched by beam (the chain of departure ports).
+fn detected<'a>(
+    bench: &'a Bench,
+    system: &System,
+    trace: &Trace,
+    center: &Trace,
+    inputs: &[&Source],
+) -> Result<Vec<Detected<'a>>, String> {
+    let gaussian = envelope(bench, system, center)?;
+    let twins: HashMap<&[Port], usize> = center
+        .terminations
+        .iter()
+        .filter_map(|t| t.last_segment)
+        .map(|i| (center.segments[i].beam.as_slice(), i))
+        .collect();
+    let mut out = Vec::new();
+    for t in &trace.terminations {
+        let (Some(source), Some(end), Some(id)) = (
+            inputs.iter().position(|s| s.id == t.source),
+            t.last_segment,
+            t.element.as_deref(),
+        ) else {
+            continue;
+        };
+        let beam = &trace.segments[end].beam;
+        if t.reason != "detected" || t.power <= 0. || beam.iter().any(|port| scattered(bench, port))
+        {
+            continue;
+        }
+        let detector = element(bench, id).ok_or_else(|| format!("Unknown detector {id}"))?;
+        let path = BranchPath::launched_to(bench, &trace.segments, end);
+        let label = format!("{} to {id}", t.source);
+        let Chief {
+            chain,
+            frames,
+            launched,
+            piston,
+            opl_mm,
+            jones,
+        } = chief(bench, trace, end, &label)?;
+        let last = frames.last().ok_or("Empty path")?;
+        let amplitude = (trace.segments[end].power / launched).sqrt();
+        let phase = C::cis(piston).scale(amplitude);
+        let field = polarization(jones, last.basis).map(|c| c * phase);
+        let r = detector.rotation();
+        let hit = local(sub(trace.segments[end].to, detector.position), r);
+        let flight = trace.segments[end]
+            .flight
+            .as_ref()
+            .ok_or("Arrival without flight")?;
+        let twin = *twins
+            .get(beam.as_slice())
+            .ok_or_else(|| format!("No scatter-free twin of {label}"))?;
+        let q = gaussian.segments[twin]
+            .q_to
+            .ok_or_else(|| format!("No Gaussian beam parameter where {label} arrives"))?;
+        let src = inputs[source];
+        let air = system.material_index("AIR", src.wavelength)?;
+        let wavelength_mm = src.wavelength * 1e-6;
+        let k_eff = TAU * air / (wavelength_mm * src.m2.unwrap_or(1.));
+        out.push(Detected {
+            source,
+            detector,
+            path,
+            field,
+            opl_mm,
+            delay_fs: group_delay(system, trace, &chain)?,
+            point: [hit[1], hit[2]],
+            direction: last.direction,
+            gauss: beam_exponent(q, k_eff),
+            k: TAU * flight.index / wavelength_mm,
+        });
+    }
+    Ok(out)
 }
 
 fn trace_point(a: &Arrival, traces: &[Trace; 2]) -> V3 {
@@ -982,7 +1037,7 @@ fn assemble(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{DETECTOR, MASK, MIRROR, SPLITTER, mount_element, template};
+    use super::super::super::{DETECTOR, HWP, MASK, MIRROR, SPLITTER, mount_element, template};
     use super::*;
     use crate::optics::bench::{Action, Connection, PhasePlate};
     use std::f64::consts::PI;
@@ -1124,6 +1179,396 @@ mod tests {
             assert!(dot(h, v).abs() < 1e-9 && dot(h, out.direction).abs() < 1e-9);
         }
         assert_eq!(n.inputs[0].basis, [[0., 1., 0.], [0., 0., 1.]]);
+    }
+
+    fn classical(bench: &Bench) -> ClassicalCheck {
+        let e = export(bench, None);
+        assert!(e.complete, "{:?}", e.issues);
+        e.classical.expect("complete export")
+    }
+
+    fn reading<'c>(
+        c: &'c ClassicalCheck,
+        source: &str,
+        detector: &str,
+    ) -> &'c classical::DetectorCheck {
+        c.detectors
+            .iter()
+            .find(|d| d.source == source && d.detector == detector)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_classical_limit_matches_the_mach_zehnder() {
+        let c = classical(&mach_zehnder());
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        let (d1, d2) = (reading(&c, "S1", "D1"), reading(&c, "S1", "D2"));
+        let ledger = &c.ledgers[0];
+        // All detected light interferes into D1; D2 is dark both ways.
+        assert!((d1.network - d1.coherent).abs() < 1e-8 && d1.network > 0.9);
+        assert!(d2.network.abs() < 1e-8 && d2.coherent.abs() < 1e-8);
+        assert!((ledger.outputs - d1.network).abs() < 1e-8);
+        assert!(ledger.interference.abs() < 1e-8 && ledger.residual.abs() < 1e-8);
+        // Two beams per face: the tolerance carries their overlap slack.
+        assert!(d1.tolerance > 1e-6 && d1.tolerance < 2e-3);
+    }
+
+    #[test]
+    fn the_classical_limit_follows_the_declared_polarization() {
+        for polarization in [
+            Polarization::Unpolarized {},
+            Polarization::Diagonal45 {},
+            Polarization::RightCircular {},
+            Polarization::Linear { angle_deg: 30. },
+        ] {
+            // A half-wave plate at 22.5° before BS1 turns the launch by 45°, so
+            // every H/V entry of the matrix is non-zero and each declared
+            // polarization projects differently.
+            let mut bench = mach_zehnder();
+            let mut plate = mount_element("W", HWP, [175., 200., 75.], [1., 0., 0.]);
+            plate.fast_axis_deg = Some(22.5);
+            bench.elements.push(plate);
+            let link = bench
+                .connections
+                .iter_mut()
+                .find(|c| c.from == "S1")
+                .unwrap();
+            link.to = "W".into();
+            bench.connections.push(Connection {
+                from: "W".into(),
+                port: "out".into(),
+                to: "BS1".into(),
+            });
+            bench.sources[0].polarization = Some(polarization);
+            let c = classical(&bench);
+            assert!(
+                c.passed,
+                "{polarization:?}: {}",
+                serde_json::to_string(&c).unwrap()
+            );
+            let expected = if matches!(polarization, Polarization::Unpolarized {}) {
+                classical::Launch::Unpolarized
+            } else {
+                classical::Launch::Declared
+            };
+            assert_eq!(
+                serde_json::to_value(c.ledgers[0].launch).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+        }
+        // Two sources: each column is checked on its own launch.
+        let mut bench = mach_zehnder();
+        with_second_source(&mut bench, 532.);
+        bench.sources[1].polarization = Some(Polarization::Vertical {});
+        // A named branch from S2 must not break the check of S1 alone.
+        bench.connections.push(Connection {
+            from: "S2".into(),
+            port: "out".into(),
+            to: "BS1".into(),
+        });
+        bench.branches.push(crate::optics::bench::Branch {
+            id: "launch2".into(),
+            from: crate::optics::bench::Port::new("S2", "out"),
+            to: crate::optics::bench::Port::new("BS1", "in"),
+            via: vec![],
+            style: None,
+        });
+        // So must a pending input on S2.
+        bench.pending = serde_json::from_value(serde_json::json!(
+            [{"target": "S2", "field": "power"}]
+        ))
+        .unwrap();
+        bench.validate().unwrap();
+        let c = classical(&bench);
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        assert_eq!(c.ledgers.len(), 2);
+        assert!(reading(&c, "S2", "D2").coherent > 0.9);
+    }
+
+    #[test]
+    fn a_misassembled_matrix_fails_the_classical_limit() {
+        let bench = mach_zehnder();
+        let mut n = complete(&bench);
+        let system = System::default();
+        let inputs: Vec<&Source> = bench.sources.iter().collect();
+        assert!(
+            classical::check(&bench, &system, &inputs, &n)
+                .unwrap()
+                .passed
+        );
+        // Swap the bright and dark outputs' H rows: D2 now claims D1's light.
+        let (d1, d2) = (
+            n.outputs.iter().position(|o| o.id == "D1#0:H").unwrap(),
+            n.outputs.iter().position(|o| o.id == "D2#0:H").unwrap(),
+        );
+        n.matrix.swap(d1, d2);
+        let c = classical::check(&bench, &system, &inputs, &n).unwrap();
+        assert!(!c.passed);
+        assert!(!reading(&c, "S1", "D1").passed && !reading(&c, "S1", "D2").passed);
+        // The paths are unchanged, so the ledger alone would not notice.
+        assert!(c.ledgers[0].passed);
+        // A halved input column misstates every detector it reaches.
+        let mut n = complete(&bench);
+        for row in &mut n.matrix {
+            row[0] = [row[0][0] / 2., row[0][1] / 2.];
+        }
+        let c = classical::check(&bench, &system, &inputs, &n).unwrap();
+        assert!(!reading(&c, "S1", "D1").passed && c.ledgers[0].passed);
+        // A dropped path loses power the ledger catches.
+        let mut n = complete(&bench);
+        n.paths.remove(0);
+        let c = classical::check(&bench, &system, &inputs, &n).unwrap();
+        assert!(!c.ledgers[0].passed && c.ledgers[0].residual > 0.1);
+    }
+
+    #[test]
+    fn the_power_ledger_counts_absorption_and_scatter() {
+        let lossy = |bench: &mut Bench, phase: Option<f64>| {
+            for e in bench.elements.iter_mut().filter(|e| e.id.starts_with("BS")) {
+                e.reflectance = 0.4;
+                e.transmittance = 0.4;
+                if let Some(r) = phase {
+                    e.splitter_phase = Some(crate::optics::bench::SplitterPhase {
+                        reflected_rad: r,
+                        transmitted_rad: 0.,
+                    });
+                }
+            }
+        };
+        let mut bench = mach_zehnder();
+        lossy(&mut bench, None);
+        let c = classical(&bench);
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        let l = &c.ledgers[0];
+        // 0.4 × 0.4 per arm through two splitters, times the mirrors' loss.
+        let mirrors = classical(&mach_zehnder()).ledgers[0].outputs;
+        assert!((l.outputs - 0.64 * mirrors).abs() < 1e-8, "{}", l.outputs);
+        assert!((l.paths + l.absorbed - 1.).abs() < 1e-8);
+        // Off quadrature, lossy (still passive) splitters' outputs interfere to
+        // more than the rays carry; the ray ledger absorbs incoherently, so it
+        // closes on the path powers and only reports the interference.
+        let mut bench = mach_zehnder();
+        lossy(&mut bench, Some(1.4));
+        bench.validate().unwrap();
+        let c = classical(&bench);
+        let l = &c.ledgers[0];
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        assert!(l.interference > 1e-3, "{}", l.interference);
+        assert!((l.outputs - l.paths - l.interference).abs() < 1e-8);
+        // An undetected port carries the complementary fringe: without D2 the
+        // bright 3/4 reaches D1 while the escaped rays book 1/2 incoherently.
+        let mut bench = mach_zehnder();
+        bench.elements.retain(|e| e.id != "D2");
+        bench.connections.retain(|c| c.to != "D2");
+        let mut plate = mount_element("P", MASK, [0.; 3], [1., 0., 0.]);
+        plate.phase = Some(PhasePlate {
+            radians: Some(PI / 3.),
+            waves: None,
+            at_wavelength_nm: 532.,
+        });
+        on_arm_b(&mut bench, plate);
+        let c = classical(&bench);
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        let l = &c.ledgers[0];
+        assert!(
+            l.escaped > 0.45 && l.interference > 0.2,
+            "{}",
+            l.interference
+        );
+        // Scattered light leaves the specular paths and lands in the ledger.
+        let mut bench = mach_zehnder();
+        bench
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "M1")
+            .unwrap()
+            .scatter = Some(
+            serde_json::from_value(serde_json::json!(
+                {"model":"lambertian","fraction":0.5,"rays":1}
+            ))
+            .unwrap(),
+        );
+        let c = classical(&bench);
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        let l = &c.ledgers[0];
+        let lost = l.scatter_detected + l.escaped + l.blocked + l.absorbed + l.truncated;
+        // Half of arm a's quarter scatters off M1; the mirrors absorb the rest.
+        assert!((l.paths + lost - 1.).abs() < 1e-8 && lost > 0.25, "{lost}");
+        assert!(l.scatter_detected + l.escaped + l.blocked > 0.124, "{lost}");
+    }
+
+    #[test]
+    fn a_detector_reached_only_by_scatter_is_listed() {
+        // S1 folds off a half-lambertian mirror M onto D1; D2 faces M along its
+        // normal and sees only the scattered light.
+        let mut bench = mach_zehnder();
+        let mut mirror = mount_element("M", MIRROR, [200., 200., 75.], [-1., 1., 0.]);
+        mirror.reflectance = 1.;
+        mirror.transmittance = 0.;
+        mirror.scatter = Some(
+            serde_json::from_value(serde_json::json!(
+                {"model":"lambertian","fraction":0.5,"rays":16}
+            ))
+            .unwrap(),
+        );
+        let n = std::f64::consts::FRAC_1_SQRT_2;
+        let mut d2 = mount_element(
+            "D2",
+            DETECTOR,
+            [200. - 30. * n, 200. + 30. * n, 75.],
+            [-n, n, 0.],
+        );
+        d2.aperture = 17.;
+        bench.elements = vec![
+            mirror,
+            mount_element("D1", DETECTOR, [200., 300., 75.], [0., 1., 0.]),
+            d2,
+        ];
+        bench.connections = [("S1", "out", "M"), ("M", "reflected", "D1")]
+            .map(|(from, port, to)| Connection {
+                from: from.into(),
+                port: port.into(),
+                to: to.into(),
+            })
+            .into();
+        bench.branches.clear();
+        let c = classical(&bench);
+        assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+        assert!(
+            c.ledgers[0].scatter_detected > 0.,
+            "{}",
+            c.ledgers[0].scatter_detected
+        );
+        let d2 = reading(&c, "S1", "D2");
+        assert!(d2.network == 0. && d2.coherent == 0. && d2.passed);
+    }
+
+    #[test]
+    fn the_classical_limit_agrees_with_the_sampled_readout() {
+        use crate::optics::bench::{
+            Branch, FieldProfile, FieldSampling, ModeBasis, ModeFamily, ModeNormalization, Port,
+            Readout, ReadoutPort,
+        };
+        // The check superposes Gaussians over an unbounded face; bench_readout
+        // samples the same arms on a grid inside an ROI. With the ROI well past
+        // the beam the two must give the same fringe power on D1. Readout
+        // branches follow the connections, so both BS2 outputs close on D1 and
+        // the D2 light escapes.
+        let mut bench = template("mach_zehnder").unwrap();
+        bench.assertions.clear();
+        bench.elements.retain(|e| e.id != "D2");
+        for port in ["transmitted", "reflected"] {
+            bench.connections.push(Connection {
+                from: "BS2".into(),
+                port: port.into(),
+                to: "D1".into(),
+            });
+        }
+        let mut plate = mount_element("P", MASK, [0.; 3], [1., 0., 0.]);
+        plate.phase = Some(PhasePlate {
+            radians: Some(PI / 3.),
+            waves: None,
+            at_wavelength_nm: 532.,
+        });
+        on_arm_b(&mut bench, plate);
+        bench.sources[0].field = Some(FieldSampling {
+            grid: [128; 2],
+            pitch_um: 40.,
+            profile: FieldProfile::Gaussian,
+            waist_um: 700.,
+            polarization: Some([[1., 0.], [0., 0.]]),
+        });
+        let d1 = bench.elements.iter_mut().find(|e| e.id == "D1").unwrap();
+        d1.readout = Some(Readout {
+            ports: vec![ReadoutPort {
+                id: "all".into(),
+                roi: [0., 0., 4.5, 4.5],
+            }],
+            modes: ModeBasis {
+                basis: ModeFamily::HermiteGauss,
+                indices: vec![[0, 0]],
+                custom: vec![],
+                waist_um: 700.,
+                normalization: ModeNormalization::Power,
+            },
+            balanced_pairs: vec![],
+        });
+        // At D1 arm a leaves BS2 transmitted and arm b reflected.
+        bench.branches = [
+            ("a", "reflected", "transmitted"),
+            ("b", "transmitted", "reflected"),
+        ]
+        .map(|(id, start, end)| Branch {
+            id: id.into(),
+            from: Port::new("BS1", start),
+            to: Port::new("D1", "in"),
+            via: vec![Port::new("BS2", end)],
+            style: None,
+        })
+        .into();
+        let check = classical(&bench);
+        let sampled = super::super::readout::readout(&bench, &System::default(), "D1", None)
+            .unwrap()
+            .ports[0]
+            .power;
+        let analytic = reading(&check, "S1", "D1").coherent;
+        assert!(analytic > 0.1 && analytic < 0.9, "{analytic}");
+        assert!(
+            (sampled - analytic).abs() < 1e-6,
+            "readout {sampled} classical {analytic}"
+        );
+    }
+
+    #[test]
+    fn the_complex_overlap_agrees_with_the_overlap_modulus() {
+        let mz = mach_zehnder();
+        let d = element(&mz, "D1").unwrap();
+        let beam = |point: [f64; 2], tilt: f64, waist: f64, curvature: f64| Detected {
+            source: 0,
+            detector: d,
+            path: BranchPath::default(),
+            field: [C::ZERO; 3],
+            opl_mm: 0.,
+            delay_fs: 0.,
+            point,
+            direction: unit([1., tilt, 0.]).unwrap(),
+            gauss: C::new(1. / (waist * waist), curvature),
+            k: 1e4,
+        };
+        let a = beam([0., 0.], 0., 0.5, 0.);
+        let one = classical::field_overlap(&a, &a);
+        assert!((one - C::new(1., 0.)).norm2() < 1e-24, "{one:?}");
+        for b in [
+            beam([0.3, -0.1], 0., 0.5, 0.),
+            beam([0., 0.], 1e-4, 0.4, 2.),
+            beam([0.2, 0.1], -2e-4, 0.7, -1.),
+        ] {
+            let o = classical::field_overlap(&a, &b);
+            let arrival = |x: &Detected<'_>| Arrival {
+                source: 0,
+                detector: d,
+                path: BranchPath::default(),
+                field: [None, None],
+                opl_mm: 0.,
+                delay_fs: 0.,
+                point: x.point,
+                direction: x.direction,
+                radius: 0.,
+                gauss: x.gauss,
+                k: x.k,
+                mode: 0,
+            };
+            let (p, q) = (arrival(&a), arrival(&b));
+            assert!(
+                (o.norm2() - overlap(&p, &q)).abs() < 1e-12,
+                "{} {}",
+                o.norm2(),
+                overlap(&p, &q)
+            );
+            // Swapping the beams conjugates the overlap.
+            let back = classical::field_overlap(&b, &a);
+            assert!((back - o.conj()).norm2() < 1e-20);
+        }
     }
 
     #[test]

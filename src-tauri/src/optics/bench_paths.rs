@@ -542,7 +542,7 @@ pub struct BranchReport {
     pub(in crate::optics) stage_ids: Vec<String>,
 }
 
-#[derive(schemars::JsonSchema, Clone, Debug, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, Serialize)]
 pub struct BranchPath {
     pub source: String,
     pub wavelength_nm: f64,
