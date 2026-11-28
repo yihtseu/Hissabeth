@@ -4049,16 +4049,66 @@ fn modal_svg(
     out.push_str("</g>\n");
 }
 
-fn dxf(bench: &Bench, grid: &Grid, gaussian: &Envelope<'_>) -> Result<String, String> {
+/// AutoCAD colour index nearest a `#rrggbb` colour among the named ones.
+fn aci(color: &str) -> i32 {
+    const NAMED: &[(i32, [f64; 3])] = &[
+        (1, [255., 0., 0.]),
+        (2, [255., 255., 0.]),
+        (3, [0., 255., 0.]),
+        (4, [0., 255., 255.]),
+        (5, [0., 0., 255.]),
+        (6, [255., 0., 255.]),
+        (8, [128., 128., 128.]),
+        (30, [255., 127., 0.]),
+        (150, [0., 127., 255.]),
+        (190, [127., 0., 255.]),
+    ];
+    let rgb = (color.len() == 7 && color.starts_with('#'))
+        .then(|| {
+            let channel = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).ok();
+            Some([channel(1)?, channel(3)?, channel(5)?].map(f64::from))
+        })
+        .flatten();
+    let Some(rgb) = rgb else { return 7 };
+    // Dark tones carry no hue worth matching; draw them in the layer colour.
+    if rgb.iter().all(|&c| c < 80.) {
+        return 7;
+    }
+    NAMED
+        .iter()
+        .min_by(|a, b| {
+            let d = |c: &[f64; 3]| (0..3).map(|i| (c[i] - rgb[i]).powi(2)).sum::<f64>();
+            d(&a.1).total_cmp(&d(&b.1))
+        })
+        .map_or(7, |n| n.0)
+}
+
+/// R12 DXF of the plan drawing: the table, holes and mounts, the element and
+/// source symbols (outline, optical face and hatching on their own layers),
+/// beams in their branch colours with direction arrows, zones, stages,
+/// periscopes and the placed labels with their leaders.
+fn dxf(
+    bench: &Bench,
+    system: &System,
+    grid: &Grid,
+    trace: &Trace,
+    center: &Trace,
+) -> Result<String, String> {
     const LAYERS: &[(&str, i32)] = &[
         ("0", 7),
         ("TABLE", 7),
         ("HOLES", 8),
         ("MOUNTS", 2),
         ("OPTICS", 5),
+        ("FACES", 4),
+        ("HATCH", 8),
         ("BEAMS", 3),
+        ("ZONES", 8),
+        ("STAGES", 7),
+        ("PERISCOPES", 7),
         ("TEXT", 7),
     ];
+    let plan = plan(bench, system, grid, trace, center, 3.);
     let mut out = String::new();
     let mut pair = |group: i32, value: &dyn std::fmt::Display| {
         writeln!(out, "{group}\n{value}").unwrap();
@@ -4074,7 +4124,7 @@ fn dxf(bench: &Bench, grid: &Grid, gaussian: &Envelope<'_>) -> Result<String, St
     pair(2, &"TABLES");
     pair(0, &"TABLE");
     pair(2, &"LTYPE");
-    pair(70, &1);
+    pair(70, &2);
     pair(0, &"LTYPE");
     pair(2, &"CONTINUOUS");
     pair(70, &0);
@@ -4082,6 +4132,15 @@ fn dxf(bench: &Bench, grid: &Grid, gaussian: &Envelope<'_>) -> Result<String, St
     pair(72, &65);
     pair(73, &0);
     pair(40, &0.);
+    pair(0, &"LTYPE");
+    pair(2, &"DASHED");
+    pair(70, &0);
+    pair(3, &"Dashed __ __ __");
+    pair(72, &65);
+    pair(73, &2);
+    pair(40, &4.);
+    pair(49, &3.);
+    pair(49, &-1.);
     pair(0, &"ENDTAB");
     pair(0, &"TABLE");
     pair(2, &"LAYER");
@@ -4091,171 +4150,201 @@ fn dxf(bench: &Bench, grid: &Grid, gaussian: &Envelope<'_>) -> Result<String, St
         pair(2, name);
         pair(70, &0);
         pair(62, color);
-        pair(6, &"CONTINUOUS");
+        pair(
+            6,
+            if *name == "ZONES" {
+                &"DASHED"
+            } else {
+                &"CONTINUOUS"
+            },
+        );
     }
     pair(0, &"ENDTAB");
     pair(0, &"ENDSEC");
     pair(0, &"SECTION");
     pair(2, &"ENTITIES");
-    let mut entity = |kind: &str,
-                      layer: &str,
-                      a: V3,
-                      b: Option<V3>,
-                      radius: Option<f64>,
-                      label: Option<&str>| {
+    let at = |p: [f64; 2]| [p[0] - grid.origin[0], p[1] - grid.origin[1]];
+    // Header of one entity: kind, layer, then colour and line type when they
+    // differ from the layer's.
+    let head = |pair: &mut dyn FnMut(i32, &dyn std::fmt::Display),
+                kind: &str,
+                layer: &str,
+                color: Option<i32>,
+                dashed: bool| {
         pair(0, &kind);
         pair(8, &layer);
-        let a = sub(a, grid.origin);
-        pair(10, &a[0]);
-        pair(20, &a[1]);
-        pair(30, &0.);
-        if let Some(b) = b {
-            let b = sub(b, grid.origin);
-            pair(11, &b[0]);
-            pair(21, &b[1]);
-            pair(31, &0.);
+        if dashed {
+            pair(6, &"DASHED");
         }
-        if let Some(radius) = radius {
-            pair(40, &radius);
-        }
-        if let Some(label) = label {
-            let ascii: String = label
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_graphic() || c == ' ' {
-                        c
-                    } else {
-                        '?'
-                    }
-                })
-                .collect();
-            pair(1, &ascii);
+        if let Some(color) = color {
+            pair(62, &color);
         }
     };
+    let point = |pair: &mut dyn FnMut(i32, &dyn std::fmt::Display), code: i32, p: [f64; 2]| {
+        let [x, y] = at(p);
+        pair(code, &x);
+        pair(code + 10, &y);
+        pair(code + 20, &0.);
+    };
+    let line = |pair: &mut dyn FnMut(i32, &dyn std::fmt::Display),
+                layer: &str,
+                color: Option<i32>,
+                dashed: bool,
+                a: [f64; 2],
+                b: [f64; 2]| {
+        head(pair, "LINE", layer, color, dashed);
+        point(pair, 10, a);
+        point(pair, 11, b);
+    };
+    let poly = |pair: &mut dyn FnMut(i32, &dyn std::fmt::Display),
+                layer: &str,
+                color: Option<i32>,
+                points: &[[f64; 2]],
+                closed: bool| {
+        head(pair, "POLYLINE", layer, color, false);
+        pair(66, &1);
+        point(pair, 10, [grid.origin[0], grid.origin[1]]);
+        pair(70, &i32::from(closed));
+        for &p in points {
+            pair(0, &"VERTEX");
+            pair(8, &layer);
+            point(pair, 10, p);
+        }
+        pair(0, &"SEQEND");
+        pair(8, &layer);
+    };
+    let circle =
+        |pair: &mut dyn FnMut(i32, &dyn std::fmt::Display), layer: &str, c: [f64; 2], r: f64| {
+            head(pair, "CIRCLE", layer, None, false);
+            point(pair, 10, c);
+            pair(40, &r);
+        };
+    let text = |pair: &mut dyn FnMut(i32, &dyn std::fmt::Display),
+                color: Option<i32>,
+                corner: [f64; 2],
+                height: f64,
+                label: &str| {
+        head(pair, "TEXT", "TEXT", color, false);
+        point(pair, 10, corner);
+        pair(40, &height);
+        let ascii: String = label
+            .chars()
+            .map(|c| {
+                if c.is_ascii_graphic() || c == ' ' {
+                    c
+                } else {
+                    '?'
+                }
+            })
+            .collect();
+        pair(1, &ascii);
+    };
+    let o = [grid.origin[0], grid.origin[1]];
     let [w, h] = bench.table_size;
-    let board = [[0., 0., 0.], [w, 0., 0.], [w, h, 0.], [0., h, 0.]].map(|p| add(p, grid.origin));
-    for i in 0..4 {
-        entity(
-            "LINE",
-            "TABLE",
-            board[i],
-            Some(board[(i + 1) % 4]),
-            None,
-            None,
-        );
-    }
-    for hole in grid.drawing_holes()? {
-        entity(
-            "CIRCLE",
-            "HOLES",
-            grid.point(hole),
-            None,
-            Some(1.5_f64.min(grid.pitch / 5.)),
-            None,
-        );
+    let board = [[0., 0.], [w, 0.], [w, h], [0., h]].map(|p| [p[0] + o[0], p[1] + o[1]]);
+    poly(&mut pair, "TABLE", None, &board, true);
+    for &hole in &plan.holes {
+        circle(&mut pair, "HOLES", hole, plan.hole_radius);
     }
     for e in &bench.elements {
         if let Some(mount) = &e.mount {
-            let base = base_corners(e, mount);
-            for i in 0..4 {
-                entity(
-                    "LINE",
-                    "MOUNTS",
-                    base[i],
-                    Some(base[(i + 1) % 4]),
-                    None,
-                    None,
-                );
-            }
+            let base = base_corners(e, mount).map(|[x, y, _]| [x, y]);
+            poly(&mut pair, "MOUNTS", None, &base, true);
         }
-        entity("CIRCLE", "OPTICS", e.position, None, Some(e.aperture), None);
-        let position = add(e.position, [4., e.aperture + 2., 0.]);
-        entity("TEXT", "TEXT", position, None, Some(3.), Some(&e.id));
     }
-    for s in &bench.sources {
-        entity("CIRCLE", "OPTICS", s.position, None, Some(3.), None);
-        entity(
-            "TEXT",
-            "TEXT",
-            add(s.position, [4., 5., 0.]),
+    for zone in &plan.zones {
+        poly(&mut pair, "ZONES", None, &zone.outline, true);
+    }
+    for beam in &plan.beams {
+        let color = Some(aci(&beam.color));
+        line(
+            &mut pair,
+            "BEAMS",
+            color,
+            !beam.dash.is_empty(),
+            beam.from,
+            beam.to,
+        );
+        if let Some(arrow) = &beam.arrow {
+            poly(&mut pair, "BEAMS", color, arrow, true);
+        }
+    }
+    for stage in &plan.stages {
+        poly(&mut pair, "STAGES", None, &stage.outline, true);
+        let [a, b] = stage.travel;
+        line(&mut pair, "STAGES", None, false, a, b);
+        circle(&mut pair, "STAGES", a, 0.8);
+        circle(&mut pair, "STAGES", b, 0.8);
+    }
+    for symbol in &plan.symbols {
+        for stroke in &symbol.strokes {
+            let layer = match stroke.role {
+                drawing::Role::Body | drawing::Role::Fill => "OPTICS",
+                drawing::Role::Face => "FACES",
+                drawing::Role::Hatch => "HATCH",
+            };
+            poly(&mut pair, layer, None, &stroke.points, stroke.closed);
+        }
+    }
+    for mark in &plan.periscopes {
+        let [x, y] = mark.at;
+        circle(&mut pair, "PERISCOPES", mark.at, 3.);
+        line(
+            &mut pair,
+            "PERISCOPES",
             None,
-            Some(3.),
-            Some(&s.id),
+            false,
+            [x - 3., y],
+            [x + 3., y],
+        );
+        line(
+            &mut pair,
+            "PERISCOPES",
+            None,
+            false,
+            [x, y - 3.],
+            [x, y + 3.],
         );
     }
-    for segment in &gaussian.segments {
-        if (segment.from[0], segment.from[1]) != (segment.to[0], segment.to[1]) {
-            entity("LINE", "BEAMS", segment.from, Some(segment.to), None, None);
+    for label in &plan.labels {
+        if label.leader {
+            let near = [
+                label.anchor[0].clamp(label.corner[0], label.corner[0] + label.size[0]),
+                label.anchor[1].clamp(label.corner[1], label.corner[1] + label.size[1]),
+            ];
+            line(&mut pair, "TEXT", Some(8), false, label.anchor, near);
         }
+        let color = match label.kind {
+            "annotation" => Some(30),
+            "assertion" => Some(
+                match plan.assertions.iter().find(|a| a.id == label.target) {
+                    Some(a) if a.passed => 3,
+                    Some(a) if a.text == "indeterminate" => 30,
+                    _ => 1,
+                },
+            ),
+            _ => None,
+        };
+        text(&mut pair, color, label.corner, plan.text_mm, &label.text);
     }
     pair(0, &"ENDSEC");
     pair(0, &"EOF");
     Ok(out)
 }
 
-fn facet(out: &mut String, a: V3, b: V3, c: V3) -> Result<(), String> {
-    let [nx, ny, nz] = unit(bench::cross(sub(b, a), sub(c, a)))?;
-    writeln!(out, "  facet normal {nx} {ny} {nz}\n    outer loop").unwrap();
-    for [x, y, z] in [a, b, c] {
-        writeln!(out, "      vertex {x} {y} {z}").unwrap();
-    }
-    out.push_str("    endloop\n  endfacet\n");
-    Ok(())
-}
-
-fn prism(out: &mut String, low: &[V3], high: &[V3]) -> Result<(), String> {
-    for i in 0..low.len() {
-        let j = (i + 1) % low.len();
-        facet(out, low[i], low[j], high[j])?;
-        facet(out, low[i], high[j], high[i])?;
-    }
-    for i in 1..low.len() - 1 {
-        facet(out, low[0], low[i + 1], low[i])?;
-        facet(out, high[0], high[i], high[i + 1])?;
-    }
-    Ok(())
-}
-
-fn box_solid(out: &mut String, xy: [V3; 4], bottom: f64, top: f64) -> Result<(), String> {
-    prism(
-        out,
-        &xy.map(|[x, y, _]| [x, y, bottom]),
-        &xy.map(|[x, y, _]| [x, y, top]),
-    )
-}
-
-fn stl(bench: &Bench) -> Result<String, String> {
-    let [w, h] = bench.table_size;
+/// ASCII STL of the shaded layout's solids (table, mounts, element and source
+/// bodies) in the table frame: millimetres from the hole-grid origin corner,
+/// z up from the table top.
+fn stl(bench: &Bench, system: &System) -> Result<String, String> {
     let mut out = String::from("solid hissabeth_bench\n");
-    box_solid(
-        &mut out,
-        [[0., 0., 0.], [w, 0., 0.], [w, h, 0.], [0., h, 0.]],
-        -12.7,
-        0.,
-    )?;
-    for e in &bench.elements {
-        let center = sub(e.position, bench.origin);
-        if let Some(mount) = &e.mount {
-            let base = base_corners(e, mount).map(|p| sub(p, bench.origin));
-            let post_top = (center[2] - e.body_radius).max(6.);
-            box_solid(&mut out, base, 0., 6.)?;
-            if post_top > 6. {
-                let [x, y, _] = center;
-                let post_radius = 6.35_f64.min(mount.base_size[0].min(mount.base_size[1]) / 2.);
-                let post = std::array::from_fn::<_, 24, _>(|i| {
-                    let (s, c) = (TAU * i as f64 / 24.).sin_cos();
-                    [x + post_radius * c, y + post_radius * s, 6.]
-                });
-                prism(&mut out, &post, &post.map(|[x, y, _]| [x, y, post_top]))?;
-            }
+    for face in layout3d::mesh(bench, system)? {
+        let [nx, ny, nz] = face.normal;
+        writeln!(out, "  facet normal {nx} {ny} {nz}\n    outer loop").unwrap();
+        for p in &face.points {
+            let [x, y, z] = sub(*p, bench.origin);
+            writeln!(out, "      vertex {x} {y} {z}").unwrap();
         }
-        let rim = std::array::from_fn::<_, 32, _>(|i| {
-            let (s, c) = (TAU * i as f64 / 32.).sin_cos();
-            let p = [-2., e.body_radius * c, e.body_radius * s];
-            add(center, bench::rotate(p, e.rotation()))
-        });
-        let slab = bench::rotate([4., 0., 0.], e.rotation());
-        prism(&mut out, &rim, &rim.map(|p| add(p, slab)))?;
+        out.push_str("    endloop\n  endfacet\n");
     }
     out.push_str("endsolid hissabeth_bench\n");
     Ok(out)
@@ -4548,8 +4637,7 @@ pub(crate) fn export_blueprint_file(
     let scene = bench.resolved_stages()?;
     let bench = scene.as_ref();
     let (extension, mime, content) = if format == "stl" {
-        bench.validate()?;
-        ("stl", "model/stl", stl(bench)?)
+        ("stl", "model/stl", stl(bench, system)?)
     } else {
         let trace = center_trace(bench, system)?;
         let gaussian = envelope(bench, system, &trace)?;
@@ -4567,11 +4655,17 @@ pub(crate) fn export_blueprint_file(
                 )?;
                 ("svg", "image/svg+xml", content)
             }
-            "dxf" => (
-                "dxf",
-                "image/vnd.dxf",
-                dxf(bench, &Grid::new(bench)?, &gaussian)?,
-            ),
+            "dxf" => {
+                let physical = physical_trace(bench, system)?;
+                let content = dxf(
+                    bench,
+                    system,
+                    &Grid::new(bench)?,
+                    physical.as_ref().unwrap_or(&trace),
+                    &trace,
+                )?;
+                ("dxf", "image/vnd.dxf", content)
+            }
             _ => (
                 "md",
                 "text/markdown",
@@ -6952,8 +7046,10 @@ mod tests {
                 .all(|[code, _]| code.parse::<i32>().is_ok())
         );
         assert!(drawing.contains("1\nAC1009\n") && drawing.ends_with("0\nEOF\n"));
-        for layer in ["TABLE", "HOLES", "MOUNTS", "OPTICS", "BEAMS", "TEXT"] {
-            assert!(drawing.contains(&format!("8\n{layer}\n")));
+        for layer in [
+            "TABLE", "HOLES", "MOUNTS", "OPTICS", "FACES", "HATCH", "BEAMS", "TEXT",
+        ] {
+            assert!(drawing.contains(&format!("8\n{layer}\n")), "{layer}");
         }
         let stl = export("stl");
         let solid = stl["content"].as_str().unwrap();
@@ -6963,7 +7059,7 @@ mod tests {
         );
         let facets = solid.matches("facet normal ").count();
         assert_eq!(solid.matches("vertex ").count(), 3 * facets);
-        assert_eq!(facets, 12 + 3 * (12 + 92 + 124));
+        assert!(facets > 12);
         let md = export("alignment_md");
         assert_eq!(md["filename"], "hissabeth-bench.md");
         let sop = md["content"].as_str().unwrap();
@@ -6977,6 +7073,304 @@ mod tests {
             assert!(sop.contains(&format!("## {section}")));
         }
         assert!(sop.contains("1. [ ] **S1**."));
+    }
+
+    /// A DXF entity: kind, layer and the remaining group pairs.
+    type DxfEntity = (String, String, Vec<(i32, String)>);
+
+    /// Entities of a DXF file.
+    fn dxf_entities(text: &str) -> Vec<DxfEntity> {
+        let rows: Vec<&str> = text.lines().collect();
+        let pairs: Vec<(i32, &str)> = rows
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[c, v]| (c.trim().parse().unwrap(), *v))
+            .collect();
+        let start = pairs.iter().position(|p| *p == (2, "ENTITIES")).unwrap() + 1;
+        let mut entities: Vec<DxfEntity> = vec![];
+        for &(code, value) in &pairs[start..] {
+            match code {
+                0 if value == "ENDSEC" => break,
+                0 => entities.push((value.into(), String::new(), vec![])),
+                8 => entities.last_mut().unwrap().1 = value.into(),
+                _ => entities.last_mut().unwrap().2.push((code, value.into())),
+            }
+        }
+        entities
+    }
+
+    #[test]
+    fn dxf_draws_the_plan_symbols_beams_and_labels() {
+        let mut zoned = template("mach_zehnder").unwrap();
+        zoned.zones = vec![Zone {
+            id: "arms".into(),
+            label: "Interferometer arms".into(),
+            polygon_mm: None,
+            rect: Some(ZoneRect {
+                min: [200., 150.],
+                max: [500., 400.],
+            }),
+            members: vec!["BS1".into(), "M1".into()],
+        }];
+        let raised = raised_bench("P");
+        let benches = TEMPLATES
+            .iter()
+            .map(|name| (*name, template(name).unwrap()))
+            .chain([("zoned", zoned), ("raised", raised)]);
+        let (mut zones, mut periscopes, mut dashed, mut led) = (0, 0, 0, 0);
+        for (name, bench) in benches {
+            let system = System::default();
+            let plan = blueprint_drawing(&bench, &system, 3.).unwrap();
+            let file = export_blueprint(&bench, &system, "dxf").unwrap();
+            let entities = dxf_entities(file["content"].as_str().unwrap());
+            let grid = Grid::new(&bench).unwrap();
+            let o = [grid.origin[0], grid.origin[1]];
+            // Polylines with their vertices, in table-corner coordinates.
+            let mut polylines: Vec<(String, bool, Vec<[f64; 2]>)> = vec![];
+            for (kind, layer, codes) in &entities {
+                let get = |c: i32| {
+                    codes
+                        .iter()
+                        .find(|p| p.0 == c)
+                        .map(|p| p.1.parse::<f64>().unwrap())
+                };
+                match kind.as_str() {
+                    "POLYLINE" => polylines.push((layer.clone(), get(70) == Some(1.), vec![])),
+                    "VERTEX" => polylines
+                        .last_mut()
+                        .unwrap()
+                        .2
+                        .push([get(10).unwrap(), get(20).unwrap()]),
+                    _ => {}
+                }
+            }
+            let close = |a: &[[f64; 2]], b: &[[f64; 2]]| {
+                a.len() == b.len()
+                    && a.iter().zip(b).all(|(p, q)| {
+                        (p[0] - (q[0] - o[0])).abs() < 1e-9 && (p[1] - (q[1] - o[1])).abs() < 1e-9
+                    })
+            };
+            for symbol in &plan.symbols {
+                for stroke in &symbol.strokes {
+                    let layer = match stroke.role {
+                        drawing::Role::Body | drawing::Role::Fill => "OPTICS",
+                        drawing::Role::Face => "FACES",
+                        drawing::Role::Hatch => "HATCH",
+                    };
+                    assert!(
+                        polylines.iter().any(|(l, closed, points)| l == layer
+                            && *closed == stroke.closed
+                            && close(points, &stroke.points)),
+                        "{name}: {} {:?} stroke missing from the DXF",
+                        symbol.id,
+                        stroke.role
+                    );
+                }
+            }
+            assert!(
+                !entities
+                    .iter()
+                    .any(|(k, l, _)| k == "CIRCLE" && l == "OPTICS"),
+                "{name}: elements still drawn as circles"
+            );
+            let beams: Vec<_> = entities
+                .iter()
+                .filter(|(k, l, _)| k == "LINE" && l == "BEAMS")
+                .collect();
+            assert_eq!(beams.len(), plan.beams.len(), "{name}");
+            // Each beam line carries its branch colour and the plan's dash.
+            for ((_, _, codes), beam) in beams.iter().zip(&plan.beams) {
+                let code = |c: i32| codes.iter().find(|p| p.0 == c).map(|p| p.1.as_str());
+                assert_eq!(code(62), Some(aci(&beam.color).to_string().as_str()));
+                assert_eq!(code(6) == Some("DASHED"), !beam.dash.is_empty(), "{name}");
+                dashed += usize::from(!beam.dash.is_empty());
+            }
+            let leaders = entities
+                .iter()
+                .filter(|(k, l, _)| k == "LINE" && l == "TEXT")
+                .count();
+            assert_eq!(
+                leaders,
+                plan.labels.iter().filter(|l| l.leader).count(),
+                "{name}"
+            );
+            led += leaders;
+            let arrows = polylines.iter().filter(|p| p.0 == "BEAMS").count();
+            assert_eq!(
+                arrows,
+                plan.beams.iter().filter(|b| b.arrow.is_some()).count()
+            );
+            let texts: Vec<&str> = entities
+                .iter()
+                .filter(|(k, _, _)| k == "TEXT")
+                .filter_map(|(_, _, c)| c.iter().find(|p| p.0 == 1).map(|p| p.1.as_str()))
+                .collect();
+            assert_eq!(texts.len(), plan.labels.len(), "{name}");
+            let drawn_periscopes = entities
+                .iter()
+                .filter(|(k, l, _)| k == "CIRCLE" && l == "PERISCOPES")
+                .count();
+            assert_eq!(drawn_periscopes, plan.periscopes.len(), "{name}");
+            let drawn_zones = polylines.iter().filter(|p| p.0 == "ZONES").count();
+            assert_eq!(drawn_zones, plan.zones.len(), "{name}");
+            zones += drawn_zones;
+            periscopes += drawn_periscopes;
+            for label in &plan.labels {
+                if label.text.is_ascii() {
+                    assert!(
+                        texts.contains(&label.text.as_str()),
+                        "{name}: {}",
+                        label.text
+                    );
+                }
+            }
+        }
+        assert_eq!((zones, periscopes), (1, 1));
+        assert!(dashed > 0 && led > 0, "dashed {dashed}, leaders {led}");
+        // Branch colours map to the nearest named ACI colour; dark or malformed
+        // colours fall back to the layer colour.
+        for (color, index) in [
+            ("#ff0000", 1),
+            ("#e8e800", 2),
+            ("#00c000", 3),
+            ("#00ffff", 4),
+            ("#0000ff", 5),
+            ("#ff00ff", 6),
+            ("#808080", 8),
+            ("#ff8000", 30),
+            ("#0080ff", 150),
+            ("#8000ff", 190),
+            ("#202020", 7),
+            ("#zz0000", 7),
+            ("red", 7),
+        ] {
+            assert_eq!(aci(color), index, "{color}");
+        }
+        // Named branches keep their own colours.
+        let bench = template("three_arm").unwrap();
+        let file = export_blueprint(&bench, &System::default(), "dxf").unwrap();
+        let colors: std::collections::BTreeSet<String> =
+            dxf_entities(file["content"].as_str().unwrap())
+                .into_iter()
+                .filter(|(k, l, _)| k == "LINE" && l == "BEAMS")
+                .filter_map(|(_, _, c)| c.into_iter().find(|p| p.0 == 62).map(|p| p.1))
+                .collect();
+        assert!(colors.len() >= 3, "{colors:?}");
+    }
+
+    /// An aimed periscope bench: PL lifts the beam to PU, which sends it to D.
+    fn raised_bench(periscope: &str) -> Bench {
+        let mut raised = layered_bench(
+            vec![
+                aimed("PL", MIRROR, [300., 200., 75.]),
+                aimed("PU", MIRROR, [300., 200., 145.]),
+                mount_element("D", DETECTOR, [500., 200., 145.], [1., 0., 0.]),
+            ],
+            &[
+                ("S1", "out", "PL"),
+                ("PL", "reflected", "PU"),
+                ("PU", "reflected", "D"),
+            ],
+        );
+        raised.periscopes = vec![Periscope {
+            id: periscope.into(),
+            lower: "PL".into(),
+            upper: "PU".into(),
+        }];
+        aim(&raised, false, None, &System::default()).unwrap().bench
+    }
+
+    #[test]
+    fn stl_meshes_the_layout_solids_wound_about_their_normals() {
+        // A periscope may share an ID with a meshed part such as the table.
+        let benches = TEMPLATES
+            .iter()
+            .map(|name| (*name, template(name).unwrap()))
+            .chain([
+                ("raised", raised_bench("P")),
+                ("raised under a shared id", raised_bench("table")),
+            ]);
+        for (name, bench) in benches {
+            let system = System::default();
+            let faces = layout3d::mesh(&bench, &system).unwrap();
+            let file = export_blueprint(&bench, &system, "stl").unwrap();
+            let solid = file["content"].as_str().unwrap();
+            assert_eq!(
+                solid.matches("facet normal ").count(),
+                faces.len(),
+                "{name}"
+            );
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for facet in solid.split("facet normal ").skip(1) {
+                let numbers: Vec<f64> = facet
+                    .split_whitespace()
+                    .filter_map(|t| t.parse().ok())
+                    .collect();
+                assert_eq!(numbers.len(), 12);
+                let n = [numbers[0], numbers[1], numbers[2]];
+                let p = |i: usize| [numbers[3 + 3 * i], numbers[4 + 3 * i], numbers[5 + 3 * i]];
+                let winding = bench::cross(sub(p(1), p(0)), sub(p(2), p(0)));
+                assert!(
+                    dot(winding, n) > 0.,
+                    "{name}: facet wound against its normal"
+                );
+                for i in 0..3 {
+                    for k in 0..3 {
+                        low[k] = low[k].min(p(i)[k]);
+                        high[k] = high[k].max(p(i)[k]);
+                    }
+                }
+            }
+            // The table slab spans the table, and every element body is meshed
+            // around its table-frame position.
+            assert!((low[2] + 12.7).abs() < 1e-9 && low[0] <= 1e-9 && low[1] <= 1e-9);
+            let [w, h] = bench.table_size;
+            assert!(high[0] >= w - 1e-9 && high[1] >= h - 1e-9);
+            for e in &bench.elements {
+                assert!(faces.iter().any(|f| f.part == e.id), "{name}: {}", e.id);
+                if e.mount.is_some() {
+                    assert!(faces.iter().any(|f| f.part == format!("{}:mount", e.id)));
+                }
+            }
+            for p in bench.periscopes.iter().filter(|p| p.id != "table") {
+                assert!(
+                    !faces.iter().any(|f| f.part == p.id),
+                    "{name}: periscope column meshed"
+                );
+            }
+        }
+        let raised = raised_bench("table");
+        let solid = |bench: &Bench| {
+            export_blueprint(bench, &System::default(), "stl").unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        // The column is left out and the table kept despite the shared ID.
+        let mut plain = raised.clone();
+        plain.periscopes[0].id = "P".into();
+        assert_eq!(solid(&raised), solid(&plain));
+        // The file is in the table frame: moving the table origin and every part
+        // together leaves it unchanged.
+        let mut moved = raised.clone();
+        let shift = [40., -25., 10.];
+        moved.origin = add(moved.origin, shift);
+        for e in &mut moved.elements {
+            e.position = add(e.position, shift);
+        }
+        for s in &mut moved.sources {
+            s.position = add(s.position, shift);
+        }
+        let numbers = |text: String| -> Vec<f64> {
+            text.split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect()
+        };
+        let (a, b) = (numbers(solid(&raised)), numbers(solid(&moved)));
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-6));
     }
 
     fn layered_bench(elements: Vec<Element>, edges: &[(&str, &str, &str)]) -> Bench {

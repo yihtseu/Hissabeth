@@ -45,6 +45,8 @@ import { profileCurve } from '../profile';
 import { canonicalJson, clone } from '../validation';
 import HeatMap from './HeatMap.vue';
 import BenchLabPanel from './BenchLabPanel.vue';
+import BenchElementForms from './BenchElementForms.vue';
+import BenchCollections from './BenchCollections.vue';
 import type { OpticalSystem, Paraxial } from '../types';
 
 const props = defineProps<{
@@ -2280,6 +2282,11 @@ defineExpose({ saveBench, discardBench, locate });
                                     {{ tr('optical.inspectGroup') }}
                                 </button>
                             </template>
+                            <BenchElementForms
+                                :bench="scene"
+                                :element="entity"
+                                @change="schedulePreview()"
+                            />
                         </template>
 
                         <template v-else>
@@ -2407,6 +2414,7 @@ defineExpose({ saveBench, discardBench, locate });
                     </template>
                     <p v-else class="note">{{ tr('bench.selectHelp') }}</p>
                 </section>
+                <BenchCollections :bench="scene" @change="schedulePreview()" />
             </div>
 
             <!-- LAB ENGINEERING STUDIO SUB-PANEL -->

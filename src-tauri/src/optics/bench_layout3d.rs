@@ -238,6 +238,8 @@ pub(crate) struct Solid {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ground {
     Part,
+    /// A periscope column: drawn like a part, left out of the STL mesh.
+    Column,
     Table,
     Holes,
 }
@@ -1011,6 +1013,7 @@ fn scene_solids(
         let low = polygon_at(lower.position, radius, 12, lower.position[2]);
         let high: Vec<V3> = polygon_at(upper.position, radius, 12, upper.position[2]);
         let mut column = Solid::new(&p.id, scale(add(lower.position, upper.position), 0.5));
+        column.ground = Ground::Column;
         column.prism(&low, &high, PERISCOPE, 0.18);
         solids.push(column);
     }
@@ -1691,7 +1694,7 @@ fn paint(solids: &[Solid], rays: &[Ray], camera: &Camera, under_table: bool) -> 
     .unwrap_or(camera.ez);
     let mut pieces = Vec::new();
     for solid in solids {
-        let ground = !under_table && solid.ground != Ground::Part;
+        let ground = !under_table && matches!(solid.ground, Ground::Table | Ground::Holes);
         for face in &solid.faces {
             if face.alpha >= OPAQUE && dot(face.normal, camera.ez) <= 1e-9 {
                 continue;
@@ -1928,15 +1931,8 @@ fn path(points: &[P2], close: bool) -> String {
     d
 }
 
-pub(crate) fn render(
-    bench: &Bench,
-    system: &System,
-    options: &Layout3dOptions,
-    version: Option<BlueprintRevision>,
-) -> Result<Layout, String> {
-    let scene = bench.resolved_stages()?;
-    let bench = scene.as_ref();
-    bench.validate()?;
+/// Refuse layout options that name missing parts or draw impossible solids.
+fn check_options(bench: &Bench, options: &Layout3dOptions) -> Result<(), String> {
     if let Some(bad) = options.thickness_mm.iter().flatten().find(|(id, mm)| {
         !bench.elements.iter().any(|e| &e.id == *id) || !(mm.is_finite() && **mm > 0.)
     }) {
@@ -2026,6 +2022,51 @@ pub(crate) fn render(
     {
         return Err("layout3d rays_per_source must be 1 to 101".into());
     }
+    Ok(())
+}
+
+/// Triangles of the layout's solids with the table and mounts, without the
+/// hole decals or periscope columns, for STL export: every face with its
+/// outward normal and the vertices counter-clockwise about it.
+pub(crate) fn mesh(bench: &Bench, system: &System) -> Result<Vec<Face>, String> {
+    let scene = bench.resolved_stages()?;
+    let bench = scene.as_ref();
+    bench.validate()?;
+    let options = Layout3dOptions {
+        show: Some(Show3d {
+            table: true,
+            holes: false,
+            mounts: true,
+        }),
+        rays_per_source: Some(1),
+        ..Layout3dOptions::default()
+    };
+    check_options(bench, &options)?;
+    let trace = bundle_trace(bench, system, &options)?;
+    Ok(scene_solids(bench, &trace, &options)?
+        .into_iter()
+        .filter(|s| s.ground != Ground::Column)
+        .flat_map(|s| s.faces)
+        .map(|mut f| {
+            let [a, b, c] = [f.points[0], f.points[1], f.points[2]];
+            if dot(bench::cross(sub(b, a), sub(c, a)), f.normal) < 0. {
+                f.points.swap(1, 2);
+            }
+            f
+        })
+        .collect())
+}
+
+pub(crate) fn render(
+    bench: &Bench,
+    system: &System,
+    options: &Layout3dOptions,
+    version: Option<BlueprintRevision>,
+) -> Result<Layout, String> {
+    let scene = bench.resolved_stages()?;
+    let bench = scene.as_ref();
+    bench.validate()?;
+    check_options(bench, options)?;
     let (azimuth, elevation, zoom, pan) = view(options)?;
     let trace = bundle_trace(bench, system, options)?;
     let solids = scene_solids(bench, &trace, options)?;
