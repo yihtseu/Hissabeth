@@ -110,6 +110,7 @@ export default {
             physical: '物理输入',
             targets: '断言目标',
             budget: '计算预算',
+            tolerances: '数值容差',
         },
         staleJoin: '、',
         staleTitle: '此结果计算后项目已变更；请重新运行工具获取当前结果。',

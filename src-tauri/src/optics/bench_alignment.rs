@@ -2,11 +2,12 @@ use super::{
     Bench, Branch, Kind, PathBreak, Port, System, Trace, V3, bench, dot, norm, normal_rotation,
     reached, sub, unit,
 };
+use crate::optics::epsilon::TOLERANCES;
 use bench::NominalPaths;
 use serde::Serialize;
 use std::collections::HashSet;
 
-const TOLERANCE: f64 = 1e-6;
+const TOLERANCE: f64 = TOLERANCES.alignment.converged;
 
 #[derive(Clone, Copy, schemars::JsonSchema, Serialize)]
 pub(super) struct Separation {
@@ -302,12 +303,12 @@ fn refine(
     mut observations: Observations,
     measure_candidate: impl Fn(&Bench) -> Result<Observations, String>,
 ) -> Result<Observations, String> {
-    const DERIVATIVE_STEP: f64 = 1e-4;
+    const DERIVATIVE_STEP: f64 = TOLERANCES.alignment.derivative_step;
     let axes: Vec<_> = changes
         .iter()
         .flat_map(|change| [(change, 1), (change, 2)])
         .collect();
-    let mut damping = 1e-4;
+    let mut damping = TOLERANCES.alignment.damping_start;
     for _ in 0..24 {
         if axes.is_empty()
             || observations
@@ -348,7 +349,7 @@ fn refine(
         if objective(&trial).is_some_and(|values| squared(&values) < squared(&current)) {
             *scene = next;
             observations = trial;
-            damping = (damping / 4.).max(1e-10);
+            damping = (damping / 4.).max(TOLERANCES.alignment.damping_floor);
         } else {
             damping *= 10.;
         }

@@ -250,14 +250,14 @@ fn malformed_scripts_are_usage_errors_with_named_fields() {
         "freshness.json",
         &json!({"steps":[{"command":"bench_template","args":{"name":"polarized_beam_combiner","apply":true}},
             {"command":"result_freshness","args":{"input_hashes":
-                {"physical":zero,"targets":zero,"budget":"x"}}}]}),
+                {"physical":zero,"targets":zero,"budget":zero,"tolerances":"x"}}}]}),
     );
     let format = usage(&script);
     assert_eq!(format["failed"]["index"], 1);
     assert_eq!(format["failed"]["code"], "invalid_arguments");
     let details = &format["failed"]["details"];
     assert_eq!(details["problem"], "invalid_format");
-    assert_eq!(details["path"], "arguments.input_hashes.budget");
+    assert_eq!(details["path"], "arguments.input_hashes.tolerances");
     assert_eq!(details["value"], "x");
     assert_eq!(details["min_length"], 16);
     assert_eq!(details["max_length"], 16);

@@ -8,6 +8,7 @@ pub(crate) mod blueprint_render;
 pub mod coating;
 pub mod coord;
 pub mod editing;
+pub mod epsilon;
 pub mod focus;
 pub mod gaussian;
 pub mod inspection;

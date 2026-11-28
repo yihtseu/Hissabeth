@@ -8,7 +8,7 @@ import type { FreshnessPart, InputHashes } from '../bench';
 const epoch = ref(0);
 /** Settles once the change listeners are registered (or failed to be). */
 let following: Promise<void> | undefined;
-/** One answer per hash triple and epoch, shared by every card showing it. */
+/** One answer per hash set and epoch, shared by every card showing it. */
 const answers = new Map<string, Promise<FreshnessPart[] | undefined>>();
 
 function refresh(): void {
@@ -31,7 +31,7 @@ function follow(): Promise<void> {
 }
 
 function ask(hashes: InputHashes): Promise<FreshnessPart[] | undefined> {
-    const key = `${hashes.physical}:${hashes.targets}:${hashes.budget}`;
+    const key = `${hashes.physical}:${hashes.targets}:${hashes.budget}:${hashes.tolerances ?? ''}`;
     let answer = answers.get(key);
     if (!answer) {
         answer = callTool('result_freshness', { input_hashes: hashes }).then(

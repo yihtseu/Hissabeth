@@ -7,6 +7,7 @@ use super::{
     bench::{Action, AnnotationTarget, Bench, Element, Face, Kind, LensForm, Trace, rotate},
     reading_number,
 };
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -17,7 +18,7 @@ pub(crate) const PALETTE: &[&str] = &[
 /// Beams on no named branch.
 pub(crate) const NEUTRAL: &str = "#007c91";
 /// A beam whose mean height is this far (mm) from the base height is drawn dashed.
-const LAYER_TOLERANCE: f64 = 0.5;
+const LAYER_TOLERANCE: f64 = TOLERANCES.drawing.layer_mm;
 
 /// Dash patterns along a beam (mm): an upper height layer, a dotted branch, both.
 const LAYER_DASH: [f64; 2] = [3., 1.5];
@@ -236,7 +237,7 @@ fn mul(a: P, s: f64) -> P {
 }
 fn unit(v: P) -> Option<P> {
     let n = v[0].hypot(v[1]);
-    (n > 1e-9).then(|| mul(v, 1. / n))
+    (n > TOLERANCES.geometry.on_boundary).then(|| mul(v, 1. / n))
 }
 fn xy(v: [f64; 3]) -> P {
     [v[0], v[1]]
@@ -636,7 +637,7 @@ impl Box2 {
         let d = sub(b, a);
         let (mut lo, mut hi) = (0_f64, 1_f64);
         for axis in 0..2 {
-            if d[axis].abs() < 1e-12 {
+            if d[axis].abs() < TOLERANCES.geometry.zero {
                 if a[axis] <= self.min[axis] || a[axis] >= self.max[axis] {
                     return false;
                 }
@@ -754,7 +755,7 @@ fn ruler(axis: &'static str, length: f64) -> impl Iterator<Item = Tick> {
     .into_iter()
     .find(|s| length / s <= 40.)
     .unwrap_or(length / 40.);
-    let count = (length / step + 1e-9).floor() as usize;
+    let count = (length / step + TOLERANCES.geometry.count_rounding).floor() as usize;
     (0..=count.min(4000)).map(move |i| Tick {
         axis,
         value_mm: i as f64 * step,

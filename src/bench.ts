@@ -575,8 +575,10 @@ export interface InputHashes {
     physical: string;
     targets: string;
     budget: string;
+    /** Absent on results recorded before the tolerances were hashed. */
+    tolerances?: string;
 }
-export type FreshnessPart = 'physical' | 'targets' | 'budget';
+export type FreshnessPart = 'physical' | 'targets' | 'budget' | 'tolerances';
 export interface ResultFreshness {
     current: boolean;
     changed: FreshnessPart[];

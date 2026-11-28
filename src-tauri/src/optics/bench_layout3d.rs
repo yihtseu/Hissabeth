@@ -10,6 +10,7 @@
 //! The depth axis toward the viewer completes the right-handed frame.
 
 use super::{BlueprintRevision, Grid, base_corners, drawing, xml};
+use crate::optics::epsilon::TOLERANCES;
 use crate::optics::{
     System,
     bench::{self, Action, Bench, Element, Kind, LensForm, Port, Trace},
@@ -222,7 +223,7 @@ const RINGS: usize = 6;
 /// Opacity of a solid drawn in full.
 const OPAQUE: f64 = 1.;
 /// Segments of a source below this fraction of its strongest segment are dropped.
-const MIN_POWER_FRACTION: f64 = 1e-3;
+const MIN_POWER_FRACTION: f64 = TOLERANCES.drawing.min_power_fraction;
 /// Glass index when an element states none (N-BK7 at 587.6 nm).
 const GLASS_INDEX: f64 = 1.5168;
 const STRAY: &str = "#8a8f98";
@@ -309,7 +310,7 @@ impl Solid {
     /// point in the solid, added as a fan of triangles.
     fn face_from(&mut self, points: Vec<V3>, color: Rgb, alpha: f64, inside: V3) {
         let n = newell(&points);
-        if norm(n) < 1e-9 {
+        if norm(n) < TOLERANCES.geometry.on_boundary {
             return;
         }
         let Ok(mut normal) = unit(n) else { return };
@@ -319,7 +320,7 @@ impl Solid {
         let last = points.len() - 1;
         for k in 1..last {
             let triangle = vec![points[0], points[k], points[k + 1]];
-            if norm(newell(&triangle)) < 1e-12 {
+            if norm(newell(&triangle)) < TOLERANCES.geometry.zero {
                 continue;
             }
             let outline = vec![k == 1, true, k + 1 == last];
@@ -1378,7 +1379,7 @@ impl Flat {
         for (i, a) in self.points.iter().enumerate() {
             let b = self.points[(i + 1) % self.points.len()];
             let c = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-            if c.abs() < 1e-12 {
+            if c.abs() < TOLERANCES.geometry.zero {
                 continue;
             }
             if sign * c < 0. {
@@ -1393,7 +1394,7 @@ impl Flat {
     fn depth_at(&self, camera: &Camera, p: P2) -> Option<f64> {
         let (point, normal) = self.plane;
         let along = dot(normal, camera.ez);
-        (along.abs() > 1e-9).then(|| {
+        (along.abs() > TOLERANCES.geometry.on_boundary).then(|| {
             let base = camera.unproject(p);
             camera.depth(base) + dot(sub(point, base), normal) / along
         })
@@ -1404,13 +1405,14 @@ impl Flat {
 fn crossing(a: P2, b: P2, c: P2, d: P2) -> Option<f64> {
     let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
     let den = r[0] * s[1] - r[1] * s[0];
-    if den.abs() < 1e-15 {
+    if den.abs() < TOLERANCES.geometry.vanishing {
         return None;
     }
     let q = [c[0] - a[0], c[1] - a[1]];
     let t = (q[0] * s[1] - q[1] * s[0]) / den;
     let u = (q[0] * r[1] - q[1] * r[0]) / den;
-    (t > 0. && t < 1. && (-1e-12..=1. + 1e-12).contains(&u)).then_some(t)
+    (t > 0. && t < 1. && (-TOLERANCES.geometry.zero..=1. + TOLERANCES.geometry.zero).contains(&u))
+        .then_some(t)
 }
 
 /// Twice the signed area of a page polygon.
@@ -1461,7 +1463,7 @@ fn page_centroid(points: &[P2], twice: f64) -> P2 {
 }
 
 /// Smallest overlap (page mm²) that orders two faces.
-const MIN_OVERLAP: f64 = 1e-6;
+const MIN_OVERLAP: f64 = TOLERANCES.drawing.min_overlap_mm2;
 
 /// Which of two faces is nearer where their page outlines overlap: their
 /// planes are compared at the centroid of the overlap. None when they do not
@@ -1484,7 +1486,7 @@ fn nearer(a: &Flat, b: &Flat, camera: &Camera) -> Option<std::cmp::Ordering> {
     }
     let at = page_centroid(&shared, twice);
     let (da, db) = (a.depth_at(camera, at)?, b.depth_at(camera, at)?);
-    ((da - db).abs() > 1e-7 * (1. + da.abs())).then(|| da.total_cmp(&db))
+    ((da - db).abs() > TOLERANCES.drawing.depth_order * (1. + da.abs())).then(|| da.total_cmp(&db))
 }
 
 /// A face to paint, possibly a piece of a solid's face split for ordering.
@@ -1501,7 +1503,7 @@ struct Piece {
 }
 
 /// Plane-distance tolerance (bench mm) for splitting faces.
-const SPLIT_EPS: f64 = 1e-6;
+const SPLIT_EPS: f64 = TOLERANCES.drawing.split_mm;
 
 /// Signed distances of `points` from the plane through `q` with normal `n`.
 fn distances(points: &[V3], (q, n): (V3, V3)) -> impl Iterator<Item = f64> + '_ {
@@ -1546,7 +1548,9 @@ fn split_face(points: &[V3], outline: &[bool], plane: (V3, V3)) -> Vec<(Vec<V3>,
     }
     [front, back]
         .into_iter()
-        .filter(|(f, _)| f.len() >= 3 && dot(newell(f), newell(f)) > 1e-18)
+        .filter(|(f, _)| {
+            f.len() >= 3 && dot(newell(f), newell(f)) > TOLERANCES.drawing.min_face_mm2.powi(2)
+        })
         .collect()
 }
 
@@ -1739,7 +1743,7 @@ fn paint(solids: &[Solid], rays: &[Ray], camera: &Camera, under_table: bool) -> 
     for solid in solids {
         let ground = !under_table && matches!(solid.ground, Ground::Table | Ground::Holes);
         for face in &solid.faces {
-            if face.alpha >= OPAQUE && dot(face.normal, camera.ez) <= 1e-9 {
+            if face.alpha >= OPAQUE && dot(face.normal, camera.ez) <= TOLERANCES.drawing.edge_on {
                 continue;
             }
             pieces.push(Piece {
@@ -1813,7 +1817,7 @@ fn paint(solids: &[Solid], rays: &[Ray], camera: &Camera, under_table: bool) -> 
             }
             let (point, normal) = f.plane;
             let along = dot(normal, direction);
-            if along.abs() > 1e-12 {
+            if along.abs() > TOLERANCES.geometry.zero {
                 let t = dot(normal, sub(point, ray.from)) / along;
                 if t > 0. && t < 1. {
                     cuts.push(t);
@@ -1821,7 +1825,7 @@ fn paint(solids: &[Solid], rays: &[Ray], camera: &Camera, under_table: bool) -> 
             }
         }
         cuts.sort_by(f64::total_cmp);
-        cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+        cuts.dedup_by(|x, y| (*x - *y).abs() < TOLERANCES.geometry.on_boundary);
         for pair in cuts.windows(2) {
             let (t0, t1) = (pair[0], pair[1]);
             let tm = (t0 + t1) / 2.;
@@ -1835,7 +1839,7 @@ fn paint(solids: &[Solid], rays: &[Ray], camera: &Camera, under_table: bool) -> 
                 let Some(face_depth) = f.depth_at(camera, mid) else {
                     continue;
                 };
-                if face_depth > depth + 1e-6 {
+                if face_depth > depth + TOLERANCES.drawing.depth_mm {
                     if f.alpha >= OPAQUE {
                         hidden = true;
                         break;

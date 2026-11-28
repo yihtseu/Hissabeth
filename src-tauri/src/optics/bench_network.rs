@@ -22,6 +22,7 @@ use super::super::{
     AssumptionCode, Basis, BasisKind, C_MM_PER_FS, Q, center_bench, coherent_basis, envelope,
 };
 use super::{C, Chief, chief, element, polarization};
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -32,11 +33,11 @@ mod classical;
 pub(crate) use classical::ClassicalCheck;
 
 /// Overlap |η|² at or above which two beams on one detector are one mode.
-const SAME_MODE: f64 = 1. - 1e-6;
+const SAME_MODE: f64 = 1. - TOLERANCES.network.same_mode;
 /// Overlap |η|² at or below which two beams on one detector are distinct modes.
-const DISTINCT_MODE: f64 = 1e-6;
+const DISTINCT_MODE: f64 = TOLERANCES.network.distinct_mode;
 /// Sources within this many nm of the requested wavelength are inputs.
-const WAVELENGTH_TOLERANCE_NM: f64 = 1e-6;
+const WAVELENGTH_TOLERANCE_NM: f64 = TOLERANCES.network.wavelength_nm;
 const RESOLUTION: Resolution = Resolution {
     amplitude: 1e-9,
     opl_mm: 1e-9,
@@ -1106,6 +1107,20 @@ mod tests {
         e.issues.iter().map(|i| i.code).collect()
     }
 
+    #[test]
+    fn the_stated_mode_identity_is_the_configured_one() {
+        let n = TOLERANCES.network;
+        assert!(
+            CONVENTIONS
+                .mode_identity
+                .contains(&format!(">= 1 - {:e}", n.same_mode))
+                && CONVENTIONS
+                    .mode_identity
+                    .contains(&format!("<= {:e}", n.distinct_mode)),
+            "{}",
+            CONVENTIONS.mode_identity
+        );
+    }
     #[test]
     fn mach_zehnder_adds_both_arms_into_each_output() {
         let n = complete(&mach_zehnder());

@@ -2,7 +2,7 @@
 //!
 //! Every named branch ending at the detector's `in` port is projected along
 //! its direction onto the detector face. A port reads every arm that puts more
-//! than 1e-12 of its power inside the port's ROI, so a spot straddling two ROIs
+//! than 1e-12 (`readout.lit`) of its power inside the port's ROI, so a spot straddling two ROIs
 //! feeds both. The arms of one port are mapped onto the detector face itself,
 //! on a grid of the source pitch centred on the ROI centre with axes along the
 //! detector-local y and z, and superposed coherently exactly as `bench_field`
@@ -36,6 +36,7 @@ use super::{
     Arm, Band, C, Coupling, FieldRequest, M2, Screens, apply, arm, carrier_step, compute,
     couple_on, intensity, map, select,
 };
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use std::f64::consts::PI;
 
@@ -371,7 +372,7 @@ pub(crate) fn readout(
     // (Hurkens 1990), so a minimum width of WIDE samples guarantees that every
     // grid, however offset, puts samples inside it and membership never hinges
     // on where they happen to fall.
-    const WIDE: f64 = 2.5;
+    const WIDE: f64 = TOLERANCES.readout.wide_samples;
     for port in &config.ports {
         let (area, width) = effective(port.roi, element.aperture);
         if area > 0. && width < WIDE * coarsest {
@@ -574,7 +575,7 @@ pub(crate) fn readout(
                 .collect(),
         });
     }
-    if band.dropped > 1e-3 {
+    if band.dropped > TOLERANCES.field.warn_fraction {
         warnings.push(format!(
             "A flight dropped {:.2}% of its power beyond the band limit of {:.3} mrad; enlarge the window",
             100. * band.dropped,
@@ -595,7 +596,7 @@ pub(crate) fn readout(
 }
 
 /// Share of an arm's power above which it counts as lighting a ROI.
-const LIT: f64 = 1e-12;
+const LIT: f64 = TOLERANCES.readout.lit;
 
 /// Fraction of the arm's end-plane power whose projection along the arm onto
 /// the detector face lands inside each ROI.
@@ -701,7 +702,7 @@ fn effective([cy, cz, w, h]: [f64; 4], a: f64) -> (f64, f64) {
         .filter_map(|k| {
             let (p, q) = (poly[k], poly[(k + 1) % n]);
             let len = (q[0] - p[0]).hypot(q[1] - p[1]);
-            (len > 1e-12).then(|| {
+            (len > TOLERANCES.geometry.zero).then(|| {
                 let normal = [(p[1] - q[1]) / len, (q[0] - p[0]) / len];
                 let proj = poly.iter().map(|v| normal[0] * v[0] + normal[1] * v[1]);
                 let (lo, hi) = proj.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
@@ -717,8 +718,10 @@ fn effective([cy, cz, w, h]: [f64; 4], a: f64) -> (f64, f64) {
 /// Half-open ROI test, shifted by 1 pm so a sample on an edge shared by two
 /// abutting ROIs counts once despite rounding.
 fn inside([cy, cz, w, h]: [f64; 4], [y, z]: [f64; 2]) -> bool {
-    let within =
-        |v: f64, c: f64, size: f64| (c - size / 2. - 1e-9..c + size / 2. - 1e-9).contains(&v);
+    let within = |v: f64, c: f64, size: f64| {
+        (c - size / 2. - TOLERANCES.readout.edge_mm..c + size / 2. - TOLERANCES.readout.edge_mm)
+            .contains(&v)
+    };
     within(y, cy, w) && within(z, cz, h)
 }
 

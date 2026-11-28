@@ -18,12 +18,13 @@ use super::{
     bench::{Actuator, Bench, Kind, local},
     center_bench, envelope, scale, sub,
 };
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Readout noise that weights the Jacobian rows.
-const CENTROID_SIGMA_MM: f64 = 0.01;
-const POWER_SIGMA: f64 = 1e-3;
+const CENTROID_SIGMA_MM: f64 = TOLERANCES.recovery.centroid_sigma_mm;
+const POWER_SIGMA: f64 = TOLERANCES.recovery.power_sigma;
 /// Adjuster stroke either side of centre assumed for a kinematic mount.
 const MOUNT_STROKE_MM: f64 = 3.;
 /// Actuator steps that scale the Jacobian columns.
@@ -31,15 +32,15 @@ const QUARTER_TURN: f64 = 1.;
 const STAGE_STEP_MM: f64 = 0.01;
 const PZT_STEP_UM: f64 = 0.1;
 /// A detector counts as lit at this fraction of its nominal power.
-const LIT: f64 = 0.01;
+const LIT: f64 = TOLERANCES.recovery.lit;
 /// Below one noise σ per actuator step a direction is not resolvable.
-const RESOLVABLE: f64 = 1.;
+const RESOLVABLE: f64 = TOLERANCES.recovery.resolvable;
 /// An actuator is unresolved when this share of its step is unobservable.
-const HIDDEN: f64 = 0.01;
+const HIDDEN: f64 = TOLERANCES.recovery.hidden;
 const MAX_SCAN_POINTS: usize = 4096;
 const LM_ITERATIONS: usize = 40;
 /// Converged when the weighted readout RMS falls below this many σ.
-const CONVERGED: f64 = 1e-3;
+const CONVERGED: f64 = TOLERANCES.recovery.converged;
 
 struct Dof {
     id: String,
@@ -59,7 +60,7 @@ impl Dof {
         value.clamp(self.travel[0], self.travel[1])
     }
     fn at_bound(&self, value: f64) -> Option<f64> {
-        let near = |b: f64| (value - b).abs() <= 1e-9 * b.abs().max(1.);
+        let near = |b: f64| (value - b).abs() <= TOLERANCES.recovery.bound * b.abs().max(1.);
         if near(self.travel[1]) {
             Some(1.)
         } else if near(self.travel[0]) {
@@ -172,7 +173,7 @@ pub(crate) struct Recovery {
     jacobian: Vec<Vec<f64>>,
     /// Of the Jacobian weighted to readout σ per actuator step, descending.
     singular_values: Vec<f64>,
-    /// Numerical rank (σ above 1e-9 of the largest).
+    /// Numerical rank (σ above 1e-9 of the largest, `recovery.rank`).
     rank: usize,
     /// Directions moving the readouts by at least 1 σ per actuator step.
     resolvable_rank: usize,
@@ -266,7 +267,8 @@ fn svd(columns: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
             for q in p + 1..n {
                 let (alpha, beta, gamma) =
                     (dot(&u[p], &u[p]), dot(&u[q], &u[q]), dot(&u[p], &u[q]));
-                if gamma == 0. || gamma.abs() <= 1e-15 * (alpha * beta).sqrt() {
+                if gamma == 0. || gamma.abs() <= TOLERANCES.recovery.jacobi * (alpha * beta).sqrt()
+                {
                     continue;
                 }
                 rotated = true;
@@ -527,8 +529,12 @@ impl Model<'_> {
             .map(|&j| {
                 let dof = &self.dofs[j];
                 let steps = |b: f64| (b - start[j]) / dof.scan_step;
-                let lo = (steps(dof.travel[0]) - 1e-9).ceil().max(-1e6) as i64;
-                let hi = (steps(dof.travel[1]) + 1e-9).floor().min(1e6) as i64;
+                let lo = (steps(dof.travel[0]) - TOLERANCES.geometry.count_rounding)
+                    .ceil()
+                    .max(-1e6) as i64;
+                let hi = (steps(dof.travel[1]) + TOLERANCES.geometry.count_rounding)
+                    .floor()
+                    .min(1e6) as i64;
                 (lo.min(0), hi.max(0))
             })
             .collect();
@@ -633,9 +639,12 @@ impl Model<'_> {
         let cost = |v: &[f64]| self.residual(v).iter().map(|r| r * r).sum::<f64>();
         let rms = |c: f64| (c / self.nominal.len().max(1) as f64).sqrt();
         let mut current = cost(&values);
-        let mut damping = 1e-3;
+        let mut damping = TOLERANCES.recovery.damping_start;
         let mut iterations = 0;
-        while iterations < LM_ITERATIONS && rms(current) > CONVERGED && damping < 1e8 {
+        while iterations < LM_ITERATIONS
+            && rms(current) > CONVERGED
+            && damping < TOLERANCES.recovery.damping_cap
+        {
             iterations += 1;
             let (columns, _) = self.jacobian(&knob, error, &values)?;
             let weighted = self.weighted(&columns);
@@ -658,7 +667,7 @@ impl Model<'_> {
                     knob = trial;
                     current = cost(&next);
                     values = next;
-                    damping = (damping / 4.).max(1e-10);
+                    damping = (damping / 4.).max(TOLERANCES.alignment.damping_floor);
                 }
                 _ => damping *= 10.,
             }
@@ -677,7 +686,7 @@ impl Model<'_> {
                 .enumerate()
                 .filter(|(j, dof)| {
                     dof.at_bound(knob[*j])
-                        .is_some_and(|side| -gradient[*j] * side > 1e-12)
+                        .is_some_and(|side| -gradient[*j] * side > TOLERANCES.recovery.gradient)
                 })
                 .map(|(j, _)| j)
                 .collect()
@@ -777,7 +786,7 @@ pub(crate) fn recovery(bench: &Bench, system: &System) -> Result<Option<Recovery
         .collect();
     let mut readouts = Vec::new();
     for (&d, (p, [y, z])) in all.iter().zip(model.read(&nominal_knob, &all)?) {
-        if p > 1e-9 && y.is_finite() && z.is_finite() {
+        if p > TOLERANCES.recovery.dark && y.is_finite() && z.is_finite() {
             model.detectors.push(d);
             model.nominal.extend([y, z, p]);
             model
@@ -805,7 +814,7 @@ pub(crate) fn recovery(bench: &Bench, system: &System) -> Result<Option<Recovery
     let largest = singular_values.first().copied().unwrap_or(0.);
     let rank = singular_values
         .iter()
-        .filter(|&&s| largest > 0. && s > 1e-9 * largest)
+        .filter(|&&s| largest > 0. && s > TOLERANCES.recovery.rank * largest)
         .count();
     let resolvable_rank = singular_values.iter().filter(|&&s| s >= RESOLVABLE).count();
     let smallest = singular_values.last().copied().unwrap_or(0.);
@@ -825,7 +834,7 @@ pub(crate) fn recovery(bench: &Bench, system: &System) -> Result<Option<Recovery
         let mut components: Vec<_> = v
             .iter()
             .zip(&model.dofs)
-            .filter(|(c, _)| c.abs() >= 0.05)
+            .filter(|(c, _)| c.abs() >= TOLERANCES.recovery.component_share)
             .map(|(c, dof)| (dof.id.clone(), *c))
             .collect();
         components.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));

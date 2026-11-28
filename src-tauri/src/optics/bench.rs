@@ -2,6 +2,7 @@
 //! Elements use Rz(yaw) Ry(pitch) Rx(roll), with local +X as surface normal.
 use super::math::*;
 use super::{Field, Interaction, System, coating, trace::Launch};
+use crate::optics::epsilon::TOLERANCES;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -1151,7 +1152,7 @@ impl Readout {
                                     .iter()
                                     .map(|(_, k)| k[0].hypot(k[1]))
                                     .fold(0., f64::max);
-                                norm <= 1e-9 * scale
+                                norm <= TOLERANCES.geometry.on_boundary * scale
                             }
                     })
                 {
@@ -1255,9 +1256,9 @@ pub(crate) fn slab_faces(e: &Element, substrate: &Substrate) -> [SlabFace; 2] {
 /// Distance along `d` from `p` to a face plane, if it lies ahead.
 fn face_distance(p: V3, d: V3, face: &SlabFace) -> Option<f64> {
     let c = dot(d, face.normal);
-    (c.abs() > 1e-12)
+    (c.abs() > TOLERANCES.geometry.zero)
         .then(|| dot(sub(face.point, p), face.normal) / c)
-        .filter(|s| *s > -1e-9)
+        .filter(|s| *s > -TOLERANCES.geometry.on_boundary)
 }
 /// Vector Snell refraction with relative index `eta = n_incident / n_transmitted`;
 /// `None` on total internal reflection.
@@ -1639,7 +1640,9 @@ impl Bench {
             if id.is_empty() || id.len() > 64 || !ids.insert(id) {
                 return Err(format!("Invalid or repeated stage ID: {id:?}"));
             }
-            if !valid_vec(stage.axis) || (norm(stage.axis) - 1.).abs() > 1e-9 {
+            if !valid_vec(stage.axis)
+                || (norm(stage.axis) - 1.).abs() > TOLERANCES.geometry.on_boundary
+            {
                 return Err(format!("Stage {id:?}: axis must be a unit vector"));
             }
             if stage.members.is_empty()
@@ -1818,7 +1821,7 @@ impl Bench {
                 ..declared
             };
             let excess = phases.excess(r, t);
-            if excess > 1e-9 {
+            if excess > TOLERANCES.field.passive_excess {
                 let at = if e.phase.is_some() {
                     format!(" at {wavelength} nm, the phase plate included in φt")
                 } else {
@@ -1869,7 +1872,7 @@ impl Bench {
         for e in &self.elements {
             if let Some(height) = self.layer_height(e)
                 && !periscope_mirrors.contains(e.id.as_str())
-                && (e.position[2] - height).abs() > 1e-9
+                && (e.position[2] - height).abs() > TOLERANCES.geometry.height_mm
             {
                 return Err(format!(
                     "{} is on layer {} at {height} mm but sits at Z = {} mm; run auto-aim or move it to the layer height",
@@ -2278,7 +2281,7 @@ impl Bench {
                     .iter()
                     .flatten()
                     .all(|v| v.is_finite() && v.abs() <= 1e6)
-                && polygon_area(&outline) > 1e-9
+                && polygon_area(&outline) > TOLERANCES.geometry.on_boundary
                 && simple_polygon(&outline);
             if !valid {
                 return Err(format!(
@@ -2774,7 +2777,9 @@ impl GhostWalk<'_> {
                 index: n1,
                 medium_after_face,
             });
-            if s.clear_aperture && hit.point[0].hypot(hit.point[1]) > s.aperture + 1e-9 {
+            if s.clear_aperture
+                && hit.point[0].hypot(hit.point[1]) > s.aperture + TOLERANCES.geometry.aperture_mm
+            {
                 self.paths.push(GhostPath {
                     points,
                     factor,
@@ -2851,7 +2856,7 @@ fn mount_hit(e: &Element, p: V3, d: V3, table_z: f64) -> Option<f64> {
     }
     let (mut near, mut far) = (0f64, f64::INFINITY);
     for i in 0..3 {
-        if v[i].abs() < 1e-12 {
+        if v[i].abs() < TOLERANCES.geometry.zero {
             if q[i] < low[i] || q[i] > high[i] {
                 return None;
             }
@@ -2862,7 +2867,13 @@ fn mount_hit(e: &Element, p: V3, d: V3, table_z: f64) -> Option<f64> {
             far = far.min(a.max(b));
         }
     }
-    (near <= far && far > 1e-7).then_some(if near > 1e-7 { near } else { far })
+    (near <= far && far > TOLERANCES.geometry.ray_clearance_mm).then_some(
+        if near > TOLERANCES.geometry.ray_clearance_mm {
+            near
+        } else {
+            far
+        },
+    )
 }
 impl Bench {
     /// A placed group references the project's current prescription directly.
@@ -2897,8 +2908,10 @@ impl Bench {
             .unwrap_or(&system.object_material);
         for source in &self.sources {
             let air = system.material_index("AIR", source.wavelength)?;
-            if (system.object_index(source.wavelength)? - air).abs() > 1e-12
-                || (system.material_index(exit, source.wavelength)? - air).abs() > 1e-12
+            if (system.object_index(source.wavelength)? - air).abs()
+                > TOLERANCES.geometry.index_match
+                || (system.material_index(exit, source.wavelength)? - air).abs()
+                    > TOLERANCES.geometry.index_match
             {
                 return Err("Placed lens groups require air at both physical boundaries".into());
             }
@@ -2939,7 +2952,7 @@ impl Bench {
                         .profile()
                         .intersect([p[1], p[2], p[0]], [d[1], d[2], d[0]], vertex)
                     && (!bounded || hit.point[0].hypot(hit.point[1]) <= element.body_radius)
-                    && hit.distance > 1e-7
+                    && hit.distance > TOLERANCES.geometry.ray_clearance_mm
                     && nearest.is_none_or(|(distance, _)| hit.distance < distance)
                 {
                     nearest = Some((hit.distance, Some(i)));
@@ -2965,8 +2978,9 @@ impl Bench {
                 let point = add(position, scale(direction, distance));
                 let other = &faces[1 - i];
                 let hit = local(sub(point, element.position), element.rotation());
-                if distance > 1e-7
-                    && side[1 - i] * dot(sub(point, other.point), other.normal) >= -1e-9
+                if distance > TOLERANCES.geometry.ray_clearance_mm
+                    && side[1 - i] * dot(sub(point, other.point), other.normal)
+                        >= -TOLERANCES.geometry.on_boundary
                     && (!bounded || hit[1].hypot(hit[2]) <= element.body_radius)
                     && nearest.is_none_or(|(d, _)| distance < d)
                 {
@@ -2974,10 +2988,11 @@ impl Bench {
                 }
             }
             nearest
-        } else if d[0].abs() > 1e-12 {
+        } else if d[0].abs() > TOLERANCES.geometry.zero {
             let distance = -p[0] / d[0];
             let hit = add(p, scale(d, distance));
-            (distance > 1e-7 && (!bounded || hit[1].hypot(hit[2]) <= element.body_radius))
+            (distance > TOLERANCES.geometry.ray_clearance_mm
+                && (!bounded || hit[1].hypot(hit[2]) <= element.body_radius))
                 .then_some((distance, None))
         } else {
             None
@@ -2997,7 +3012,9 @@ impl Bench {
                 continue;
             }
             let mut take = |distance: f64, mount: bool, surface: Option<usize>| {
-                if distance > 1e-7 && closest.is_none_or(|a| distance < a.0) {
+                if distance > TOLERANCES.geometry.ray_clearance_mm
+                    && closest.is_none_or(|a| distance < a.0)
+                {
                     closest = Some((distance, e, mount, surface));
                 }
             };
@@ -3704,7 +3721,7 @@ impl Bench {
                         let length = norm(delta);
                         let mut visit =
                             (end, length, surface_port(&e.id, gap + 1), "group_surface");
-                        if length > 1e-7 {
+                        if length > TOLERANCES.geometry.ray_clearance_mm {
                             let direction = scale(delta, 1. / length);
                             if dot(direction, rotate([1., 0., 0.], e.rotation())) <= 0. {
                                 blocked = Some(("group_geometry", departure.port.clone()));
@@ -3713,7 +3730,7 @@ impl Bench {
                             if !directed
                                 && let Some((distance, obstacle, mount, _)) =
                                     self.nearest(system, last, direction, Some(&e.id))
-                                && distance < length - 1e-7
+                                && distance < length - TOLERANCES.geometry.ray_clearance_mm
                             {
                                 let port =
                                     Port::new(&obstacle.id, if mount { "mount" } else { "in" });

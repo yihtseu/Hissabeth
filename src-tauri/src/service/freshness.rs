@@ -1,9 +1,13 @@
 //! Result freshness. Every bench report and artifact records content hashes
-//! of what it was computed from, split three ways, so a later query can say
+//! of what it was computed from, split four ways, so a later query can say
 //! whether the result still matches the project and, if not, whether the
-//! physical inputs, the assertion targets or the computation budget changed.
+//! physical inputs, the assertion targets, the computation budget or the
+//! engine's numerical tolerances changed.
 use super::*;
-use crate::optics::material;
+use crate::optics::{
+    epsilon::{TOLERANCES, Tolerances},
+    material,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +31,12 @@ pub(super) struct Inputs {
     /// recovery study.
     #[schemars(length(min = 16, max = 16), pattern(r"^[0-9a-f]{16}$"))]
     budget: String,
+    /// The engine's numerical tolerances and decision thresholds
+    /// (`optics::epsilon::TOLERANCES`). Results recorded before this part
+    /// existed omit it and compare as changed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(length(min = 16, max = 16), pattern(r"^[0-9a-f]{16}$"))]
+    tolerances: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -35,13 +45,14 @@ pub(super) enum Part {
     Physical,
     Targets,
     Budget,
+    Tolerances,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct Freshness {
     /// True when every recorded hash matches the bench compared against.
     current: bool,
-    /// Which parts differ, in the order physical, targets, budget.
+    /// Which parts differ, in the order physical, targets, budget, tolerances.
     changed: Vec<Part>,
     /// The workspace revision compared against.
     revision: u64,
@@ -59,13 +70,23 @@ fn digest(tag: &str, value: impl Serialize) -> Result<String, String> {
         .collect())
 }
 
+/// The hash of a tolerance set: every field by name and value, so changing
+/// any threshold, or adding or renaming one, changes it.
+fn tolerances_hash(tolerances: &Tolerances) -> Result<String, String> {
+    digest("tolerances", tolerances)
+}
+
 impl Inputs {
     fn check(&self) -> Result<(), String> {
         for (name, hash) in [
             ("physical", &self.physical),
             ("targets", &self.targets),
             ("budget", &self.budget),
+            ("tolerances", &self.tolerances),
         ] {
+            if name == "tolerances" && hash.is_empty() {
+                continue;
+            }
             if hash.len() != 16 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
                 return Err(format!(
                     "Invalid arguments.input_hashes.{name}: expected 16 lower-case hex digits"
@@ -159,6 +180,7 @@ pub(super) fn stamp(
             "budget",
             (bench.max_interactions, bench.min_power, &bench.recovery),
         )?,
+        tolerances: tolerances_hash(&TOLERANCES)?,
     })
 }
 
@@ -175,6 +197,7 @@ pub(super) fn compare(
         (Part::Physical, recorded.physical != inputs.physical),
         (Part::Targets, recorded.targets != inputs.targets),
         (Part::Budget, recorded.budget != inputs.budget),
+        (Part::Tolerances, recorded.tolerances != inputs.tolerances),
     ]
     .into_iter()
     .filter_map(|(part, differs)| differs.then_some(part))
@@ -311,6 +334,44 @@ mod tests {
     }
 
     #[test]
+    fn the_tolerances_are_an_input_of_their_own() {
+        let system = System::default();
+        let base = bench();
+        let recorded = stamp(&base, &system, &Glasses::now()).unwrap();
+        assert_eq!(recorded.tolerances.len(), 16);
+        assert_eq!(recorded.tolerances, tolerances_hash(&TOLERANCES).unwrap());
+        // Stable across calls, and moved by any single threshold.
+        assert_eq!(
+            stamp(&base, &system, &Glasses::now()).unwrap().tolerances,
+            recorded.tolerances
+        );
+        let mut looser = TOLERANCES;
+        looser.network.same_mode *= 10.;
+        assert_ne!(tolerances_hash(&looser).unwrap(), recorded.tolerances);
+        let mut drawing = TOLERANCES;
+        drawing.drawing.crease_deg += 1.;
+        assert_ne!(tolerances_hash(&drawing).unwrap(), recorded.tolerances);
+
+        // A result computed under other tolerances is stale on that part only.
+        let mut other = recorded.clone();
+        other.tolerances = tolerances_hash(&looser).unwrap();
+        let fresh = compare(&other, &base, &system, 1, true).unwrap();
+        assert_eq!(fresh.changed, [Part::Tolerances]);
+        assert_eq!(fresh.input_hashes, recorded);
+        // So is a result recorded before tolerances were hashed.
+        let old: Inputs = serde_json::from_value(serde_json::json!({
+            "physical": recorded.physical,
+            "targets": recorded.targets,
+            "budget": recorded.budget,
+        }))
+        .unwrap();
+        assert_eq!(
+            compare(&old, &base, &system, 1, true).unwrap().changed,
+            [Part::Tolerances]
+        );
+    }
+
+    #[test]
     fn malformed_hashes_are_refused() {
         let system = System::default();
         let base = bench();
@@ -327,6 +388,13 @@ mod tests {
                 compare(&inputs, &base, &system, 1, true)
                     .unwrap_err()
                     .contains("input_hashes.budget")
+            );
+            let mut inputs = good.clone();
+            inputs.tolerances = bad.into();
+            assert!(
+                compare(&inputs, &base, &system, 1, true)
+                    .unwrap_err()
+                    .contains("input_hashes.tolerances")
             );
         }
     }

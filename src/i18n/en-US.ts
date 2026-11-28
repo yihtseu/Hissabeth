@@ -115,6 +115,7 @@ export default {
             physical: 'physical inputs',
             targets: 'assertion targets',
             budget: 'computation budget',
+            tolerances: 'numerical tolerances',
         },
         staleJoin: ', ',
         staleTitle:

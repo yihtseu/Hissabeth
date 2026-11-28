@@ -9,6 +9,7 @@ use super::super::{
     math::{Matrix, V3, dot, scale, sub, unit},
 };
 use super::{AssumptionCode, Basis};
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -82,7 +83,7 @@ pub(crate) fn carry(a: V3, b: V3, x: V3) -> V3 {
     let k = cross(a, b);
     let s2 = dot(k, k);
     let c = dot(a, b);
-    if s2 < 1e-24 {
+    if s2 < TOLERANCES.geometry.zero.powi(2) {
         return x;
     }
     let kx = cross(k, x);
@@ -98,7 +99,10 @@ fn is_reflection(d: V3, next: V3, normals: &[V3]) -> bool {
     let Ok(turn) = unit(sub(next, d)) else {
         return false;
     };
-    match normals.iter().find(|n| dot(turn, **n).abs() > 1. - 1e-9) {
+    match normals
+        .iter()
+        .find(|n| dot(turn, **n).abs() > 1. - TOLERANCES.geometry.parallel)
+    {
         Some(n) => flips(n),
         None => normals.iter().any(flips),
     }
@@ -233,7 +237,7 @@ pub(crate) fn rotation(
     at: &Port,
 ) -> Result<f64, PathBreak> {
     let [a, b] = frames(bench, trace, paths, at)?;
-    if dot(a.direction, b.direction) < 1. - 1e-9 {
+    if dot(a.direction, b.direction) < 1. - TOLERANCES.geometry.parallel {
         return Err(PathBreak::new(
             &at.element,
             &at.port,
@@ -505,7 +509,11 @@ fn pupil(u: &Unfolded, relay: &Relay) -> Result<(String, String, Option<f64>), S
         d: ms.a / det,
     };
     let m = compose(mt, inverse);
-    Ok((stop, target, (m.d.abs() > 1e-12).then(|| -m.b / m.d)))
+    Ok((
+        stop,
+        target,
+        (m.d.abs() > TOLERANCES.geometry.zero).then(|| -m.b / m.d),
+    ))
 }
 
 pub(crate) fn relays(bench: &Bench, system: &System, trace: &Trace) -> Vec<RelayReading> {

@@ -432,7 +432,7 @@ pub fn registry() -> &'static [CommandSpec] {
                 result_freshness,
                 Read,
                 None,
-                "Check whether a bench report or artifact still matches the project: pass the `input_hashes` it returned (and the draft bench it was computed from, if any). Reports which parts changed: physical inputs, assertion targets or computation budget."
+                "Check whether a bench report or artifact still matches the project: pass the `input_hashes` it returned (and the draft bench it was computed from, if any). Reports which parts changed: physical inputs, assertion targets, computation budget or the engine's numerical tolerances."
             ),
             tool!(
                 bench_alignment_guide,

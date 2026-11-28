@@ -29,11 +29,12 @@ use super::{
     C, DISTINCT_MODE, Detected, Keep, Network, Pol, RESOLUTION, detected, launch, rotate, round,
     scattered,
 };
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 
 /// Absolute tolerance on powers, as fractions of the source power; the matrix
 /// entries are rounded to 1e-9.
-const POWER_TOLERANCE: f64 = 1e-6;
+const POWER_TOLERANCE: f64 = TOLERANCES.network.classical_power;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct ClassicalCheck {

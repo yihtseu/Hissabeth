@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sequential intersections, refraction, and stop aiming share one tracing path.
 use super::*;
+use crate::optics::epsilon::TOLERANCES;
 use std::fmt;
 
 #[derive(schemars::JsonSchema, Clone, Copy, Debug, Serialize)]
@@ -118,7 +119,8 @@ impl System {
         if check_apertures
             && self.object_surface.clear_aperture
             && let Some(point) = object_point
-            && point[0].hypot(point[1]) > self.object_surface.aperture + 1e-9
+            && point[0].hypot(point[1])
+                > self.object_surface.aperture + TOLERANCES.geometry.aperture_mm
         {
             return Err(TraceFailure::path(
                 FailureKind::Blocked,
@@ -138,7 +140,7 @@ impl System {
                 frame = frame.apply(t);
             }
             let (hit, normal, distance) = if frame.is_centered() {
-                if v[2].abs() < 1e-14 {
+                if v[2].abs() < TOLERANCES.sequential.axial_zero {
                     return Err(TraceFailure::path(
                         FailureKind::Intersection,
                         Some(i),
@@ -161,7 +163,8 @@ impl System {
                 };
                 if check_apertures
                     && s.clear_aperture
-                    && intersection.point[0].hypot(intersection.point[1]) > s.aperture + 1e-9
+                    && intersection.point[0].hypot(intersection.point[1])
+                        > s.aperture + TOLERANCES.geometry.aperture_mm
                 {
                     return Err(TraceFailure::path(
                         FailureKind::Blocked,
@@ -179,7 +182,7 @@ impl System {
             } else {
                 let pl = frame.to_local_point(p);
                 let vl = frame.to_local_vec(v);
-                if vl[2].abs() < 1e-14 {
+                if vl[2].abs() < TOLERANCES.sequential.axial_zero {
                     return Err(TraceFailure::path(
                         FailureKind::Intersection,
                         Some(i),
@@ -203,7 +206,8 @@ impl System {
                 let global_hit = frame.to_global_point(intersection.point);
                 if check_apertures
                     && s.clear_aperture
-                    && intersection.point[0].hypot(intersection.point[1]) > s.aperture + 1e-9
+                    && intersection.point[0].hypot(intersection.point[1])
+                        > s.aperture + TOLERANCES.geometry.aperture_mm
                 {
                     return Err(TraceFailure::path(
                         FailureKind::Blocked,
@@ -303,7 +307,8 @@ impl System {
                 };
                 if check_apertures
                     && self.image_surface.clear_aperture
-                    && hit.point[0].hypot(hit.point[1]) > self.image_surface.aperture + 1e-9
+                    && hit.point[0].hypot(hit.point[1])
+                        > self.image_surface.aperture + TOLERANCES.geometry.aperture_mm
                 {
                     return Err(TraceFailure::path(
                         FailureKind::Blocked,
@@ -334,7 +339,8 @@ impl System {
                 let global_hit = frame.to_global_point(hit.point);
                 if check_apertures
                     && self.image_surface.clear_aperture
-                    && hit.point[0].hypot(hit.point[1]) > self.image_surface.aperture + 1e-9
+                    && hit.point[0].hypot(hit.point[1])
+                        > self.image_surface.aperture + TOLERANCES.geometry.aperture_mm
                 {
                     return Err(TraceFailure::path(
                         FailureKind::Blocked,
@@ -376,7 +382,7 @@ impl System {
             return Err("Field angle outside ±80 degrees".into());
         }
         let ep = self.pupil_matrix(w)?;
-        if ep.a.abs() < 1e-14 {
+        if ep.a.abs() < TOLERANCES.sequential.axial_zero {
             return Err("Entrance pupil lies at infinity".into());
         }
         let radius = self.pupil_radius(w)?;
@@ -403,7 +409,7 @@ impl System {
             let obj = self.object_point(field, w)?;
             let d = -obj[2];
             let den = d + shift;
-            if den.abs() < 1e-12 {
+            if den.abs() < TOLERANCES.geometry.zero {
                 return Err("Object lies at entrance pupil".into());
             }
             [
@@ -428,10 +434,13 @@ impl System {
         for _ in 0..20 {
             let h = hit_at_stop(first)?;
             let error = [h[0] - target[0], h[1] - target[1]];
-            if error[0].hypot(error[1]) < 1e-9 {
+            if error[0].hypot(error[1]) < TOLERANCES.sequential.aim_mm {
                 return self.launch(first, field, w);
             }
-            let delta = 1e-5_f64.max(radius * 1e-6);
+            let delta = TOLERANCES
+                .sequential
+                .aim_step_mm
+                .max(radius * TOLERANCES.sequential.aim_step_relative);
             let hx = hit_at_stop([first[0] + delta, first[1]])?;
             let hy = hit_at_stop([first[0], first[1] + delta])?;
             let (a, b, c, d) = (
@@ -441,7 +450,7 @@ impl System {
                 (hy[1] - h[1]) / delta,
             );
             let det = a * d - b * c;
-            if det.abs() < 1e-15 {
+            if det.abs() < TOLERANCES.sequential.aim_singular {
                 break;
             }
             first[0] -= (d * error[0] - b * error[1]) / det;
@@ -488,11 +497,11 @@ impl System {
         let scale = if self.object_distance.is_some() {
             let distance = -self.object_point(field, reference)?[2];
             let ep = self.pupil_matrix(reference)?;
-            if ep.a.abs() < 1e-14 {
+            if ep.a.abs() < TOLERANCES.sequential.axial_zero {
                 return Err("Entrance pupil lies at infinity".into());
             }
             let den = distance + self.entrance_pupil_distance(reference)?;
-            if den.abs() < 1e-12 {
+            if den.abs() < TOLERANCES.geometry.zero {
                 return Err("Object lies at entrance pupil".into());
             }
             distance / den

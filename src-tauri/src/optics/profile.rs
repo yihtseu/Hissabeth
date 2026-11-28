@@ -2,6 +2,7 @@
 // Vertex-referenced profiles and signed line intersections.
 use super::zernike::{fringe, fringe_derivatives};
 use super::{SagZernike, Surface, Toroid, math::*};
+use crate::optics::epsilon::TOLERANCES;
 use serde::{Deserialize, Serialize};
 
 #[derive(schemars::JsonSchema, Clone, Debug, Serialize, Deserialize)]
@@ -224,7 +225,7 @@ impl Profile<'_> {
             None => {
                 let r = x.hypot(y);
                 let (z, dz, _) = self.radial_sag2(r)?;
-                let (gx, gy) = if r > 1e-15 {
+                let (gx, gy) = if r > TOLERANCES.geometry.vanishing {
                     (dz * x / r, dz * y / r)
                 } else {
                     (0., 0.)
@@ -302,7 +303,7 @@ impl Profile<'_> {
             None => {
                 let r = x.hypot(y);
                 let (_, dz, d2z) = self.radial_sag2(r)?;
-                if r > 1e-15 {
+                if r > TOLERANCES.geometry.vanishing {
                     let (ux, uy) = (x / r, y / r);
                     let transverse = dz / r;
                     (
@@ -480,7 +481,7 @@ impl Profile<'_> {
         let radius = hit[0].hypot(hit[1]);
         let (z, slope) = self.sag(radius)?;
         let derivative = v[2]
-            - if radius > 1e-15 {
+            - if radius > TOLERANCES.geometry.vanishing {
                 slope * (hit[0] * v[0] + hit[1] * v[1]) / radius
             } else {
                 0.
@@ -490,10 +491,10 @@ impl Profile<'_> {
     fn refine(self, p: V3, v: V3, mut t: f64) -> Option<f64> {
         for _ in 0..50 {
             let (_, error, derivative) = self.residual(p, v, t).ok()?;
-            if error.abs() < 1e-10 {
+            if error.abs() < TOLERANCES.surface.intersect_mm {
                 return Some(t);
             }
-            if !derivative.is_finite() || derivative.abs() < 1e-14 {
+            if !derivative.is_finite() || derivative.abs() < TOLERANCES.surface.derivative_zero {
                 return None;
             }
             let step = error / derivative;
@@ -516,7 +517,7 @@ impl Profile<'_> {
     pub fn intersect(self, p: V3, v: V3, vertex: f64) -> Result<Intersection, String> {
         let relative = [p[0], p[1], p[2] - vertex];
         if self.is_plane() {
-            if v[2].abs() < 1e-14 {
+            if v[2].abs() < TOLERANCES.sequential.axial_zero {
                 return Err("Ray parallel to surface plane".into());
             }
             let distance = -relative[2] / v[2];
@@ -534,7 +535,7 @@ impl Profile<'_> {
         // construction, so a distant source does not square its axial gap.
         let origin_distance = -dot(relative, v) / dot(v, v);
         let relative = add(relative, scale(v, origin_distance));
-        let plane = if v[2].abs() > 1e-14 {
+        let plane = if v[2].abs() > TOLERANCES.sequential.axial_zero {
             -relative[2] / v[2]
         } else {
             0.
@@ -562,8 +563,9 @@ impl Profile<'_> {
         let distance = candidates
             .into_iter()
             .filter(|t| {
-                self.residual(relative, v, *t)
-                    .is_ok_and(|(hit, error, _)| error.abs() <= 1e-8 * (1. + hit[2].abs()))
+                self.residual(relative, v, *t).is_ok_and(|(hit, error, _)| {
+                    error.abs() <= TOLERANCES.surface.residual_relative * (1. + hit[2].abs())
+                })
             })
             .min_by(|a, b| (a - plane).abs().total_cmp(&(b - plane).abs()))
             .ok_or("Ray misses surface profile")?;
@@ -591,7 +593,7 @@ impl Profile<'_> {
             let c = 1. / self.radius;
             unit([-c * local[0], -c * local[1], 0.])
         } else {
-            unit(if radial > 1e-15 {
+            unit(if radial > TOLERANCES.geometry.vanishing {
                 [-slope * local[0] / radial, -slope * local[1] / radial, 1.]
             } else {
                 [0., 0., 1.]

@@ -14,27 +14,28 @@
 //! drawing; rays, as in the shaded style, hide only behind opaque parts.
 
 use super::*;
+use crate::optics::epsilon::TOLERANCES;
 
 /// Faces meeting at more than this angle draw their shared edge. It lies
 /// above the 11.25° between neighbouring facets of a revolved surface
 /// (`SEGMENTS` = 32 about the axis, and finer along the profile), so curved
 /// faces show only their silhouettes, and well below the right angles where
 /// caps, rims and box faces meet.
-const CREASE_DEG: f64 = 30.;
+const CREASE_DEG: f64 = TOLERANCES.drawing.crease_deg;
 /// Page spacing (mm) of the visibility samples along an edge: about twice a
 /// visible line width, so an occluder narrower than this on the page may be
 /// missed between two samples; at 0.5 mm that is below drawing resolution.
-const SAMPLE_MM: f64 = 0.5;
+const SAMPLE_MM: f64 = TOLERANCES.drawing.sample_mm;
 /// Bisection stops once the switching point is known to this page distance
 /// (mm), far below a line width.
-const LOCATE_MM: f64 = 1e-4;
+const LOCATE_MM: f64 = TOLERANCES.drawing.locate_mm;
 /// A surface hides a point only when nearer than it by more than this (bench
 /// mm), so surfaces through the point itself (faces sharing its vertex,
 /// coplanar neighbours) do not hide it, while hole decals 0.02 mm above the
 /// table still show over it.
-const DEPTH_MM: f64 = 1e-6;
+const DEPTH_MM: f64 = TOLERANCES.drawing.depth_mm;
 /// Vertex positions are matched after rounding to this (bench mm).
-const WELD_MM: f64 = 1e-7;
+const WELD_MM: f64 = TOLERANCES.drawing.weld_mm;
 
 /// A projected surface triangle that can hide what lies behind it.
 struct Occluder {
@@ -64,8 +65,8 @@ impl<'a> Scene<'a> {
         let side = ((occluders.len() as f64).sqrt().ceil() as usize).clamp(1, 256);
         let size = [side, side];
         let cell = [
-            ((high[0] - low[0]) / side as f64).max(1e-9),
-            ((high[1] - low[1]) / side as f64).max(1e-9),
+            ((high[0] - low[0]) / side as f64).max(TOLERANCES.geometry.on_boundary),
+            ((high[1] - low[1]) / side as f64).max(TOLERANCES.geometry.on_boundary),
         ];
         let mut scene = Self {
             camera,

@@ -50,10 +50,15 @@ const HASH = /^[0-9a-f]{16}$/;
 /** The input hashes a tool result reports, if well formed. */
 export function hashesOf(value: unknown): InputHashes | undefined {
     if (!value || typeof value !== 'object') return undefined;
-    const { physical, targets, budget } = value as Record<string, unknown>;
-    return [physical, targets, budget].every((h) => typeof h === 'string' && HASH.test(h))
-        ? ({ physical, targets, budget } as InputHashes)
-        : undefined;
+    const { physical, targets, budget, tolerances } = value as Record<string, unknown>;
+    if (![physical, targets, budget].every((h) => typeof h === 'string' && HASH.test(h))) {
+        return undefined;
+    }
+    // Results recorded before the tolerances were hashed omit them.
+    if (tolerances !== undefined && !(typeof tolerances === 'string' && HASH.test(tolerances))) {
+        return undefined;
+    }
+    return { physical, targets, budget, ...(tolerances ? { tolerances } : {}) } as InputHashes;
 }
 
 /** One failed or undecided assertion, interrupted branch or lab issue, with

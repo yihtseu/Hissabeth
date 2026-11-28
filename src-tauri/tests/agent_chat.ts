@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTurn, type BridgeRequest } from '../../scripts/agent-bridge';
-import { CHECK_ITEMS, READING_ITEMS, FIGURE_LIMIT, FIGURE_MAX, checksOf, figureOf, storeFigure, toolName } from '../../scripts/chat-figures';
+import { CHECK_ITEMS, READING_ITEMS, FIGURE_LIMIT, FIGURE_MAX, checksOf, figureOf, hashesOf, storeFigure, toolName } from '../../scripts/chat-figures';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,7 +139,7 @@ test('cancellation reaches both SDKs', async () => {
 
 test('tool results carry their drawing as a chat figure from either SDK', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
-    const exported = { content: [{ type: 'text', text: JSON.stringify({ revision: 3, saved: true, input_hashes: { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff' }, format: 'layout3d', filename: 'hissabeth-layout3d.svg', mime: 'image/svg+xml', content: svg }) }] };
+    const exported = { content: [{ type: 'text', text: JSON.stringify({ revision: 3, saved: true, input_hashes: { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff', tolerances: '1111222233334444' }, format: 'layout3d', filename: 'hissabeth-layout3d.svg', mime: 'image/svg+xml', content: svg }) }] };
     const events: Record<string, any>[] = [];
     class Codex {
         startThread() { return { runStreamed: async () => ({ events: (async function* () {
@@ -153,7 +153,7 @@ test('tool results carry their drawing as a chat figure from either SDK', async 
     await runTurn({ ...request, workspace }, new AbortController().signal, event => events.push(event), { Codex } as unknown as Sdk);
     assert.equal(events[0]!.figure, undefined);
     const { file, ...shown } = events[1]!.figure;
-    assert.deepEqual(shown, { mime: 'image/svg+xml', filename: 'hissabeth-layout3d.svg', bytes: svg.length, data: Buffer.from(svg).toString('base64'), revision: 3, saved: true, inputHashes: { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff' } });
+    assert.deepEqual(shown, { mime: 'image/svg+xml', filename: 'hissabeth-layout3d.svg', bytes: svg.length, data: Buffer.from(svg).toString('base64'), revision: 3, saved: true, inputHashes: { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff', tolerances: '1111222233334444' } });
     // The stored copy is named by its content hash.
     assert.match(file, /^[0-9a-f]{32}\.svg$/);
     assert.equal(readFileSync(join(workspace, 'chat-figures', file), 'utf8'), svg);
@@ -275,4 +275,11 @@ test('chat figures keep only displayable, well-formed and bounded images', () =>
     assert.equal(big?.omitted, 'too_large');
     assert.equal(big?.data, undefined);
     assert.equal(toolName('mcp__hissabeth__bench_lab_check'), 'bench_lab_check');
+});
+test('input hashes keep the tolerances part when present and accept results without it', () => {
+    const base = { physical: '0123456789abcdef', targets: 'fedcba9876543210', budget: '00000000ffffffff' };
+    assert.deepEqual(hashesOf(base), base);
+    assert.deepEqual(hashesOf({ ...base, tolerances: '1111222233334444' }), { ...base, tolerances: '1111222233334444' });
+    assert.equal(hashesOf({ ...base, tolerances: 'not-a-hash' }), undefined);
+    assert.equal(hashesOf({ ...base, budget: 'y' }), undefined);
 });

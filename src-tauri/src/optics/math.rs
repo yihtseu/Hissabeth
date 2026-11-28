@@ -16,7 +16,7 @@ pub fn norm(a: V3) -> f64 {
 }
 pub fn unit(a: V3) -> Result<V3, String> {
     let n = norm(a);
-    if n.is_finite() && n > 1e-15 {
+    if n.is_finite() && n > super::epsilon::TOLERANCES.geometry.vanishing {
         Ok(scale(a, 1. / n))
     } else {
         Err("Degenerate ray direction".into())

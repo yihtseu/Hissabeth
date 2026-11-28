@@ -12,6 +12,7 @@ use super::{
     interval::{Dual, Iv, Real},
     math::{Matrix, V3, add, dot, norm, scale, sub, unit},
 };
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -36,8 +37,8 @@ mod recovery;
 mod relay;
 use alignment_solver::{AimResidual, Combiner, Separation, measure};
 
-const FORK_REACH: f64 = 22.;
-const DIRECT_REACH: f64 = 1.5;
+const FORK_REACH: f64 = TOLERANCES.lab.fork_reach_mm;
+const DIRECT_REACH: f64 = TOLERANCES.lab.direct_reach_mm;
 
 #[derive(Clone, Copy)]
 struct Hardware {
@@ -989,7 +990,7 @@ pub(crate) fn aim(
                 .map_err(|_| format!("{} and {} have coincident positions", source.id, link.to))?;
             if source.aim_direction {
                 source.direction = direction;
-            } else if dot(unit(source.direction)?, direction) < 1. - 1e-9 {
+            } else if dot(unit(source.direction)?, direction) < 1. - TOLERANCES.geometry.parallel {
                 warnings.push(format!(
                     "{}: fixed launch direction differs from its nominal connection",
                     source.id
@@ -1003,7 +1004,7 @@ pub(crate) fn aim(
         let element = &scene.elements[i];
         let combiner = combiners.iter().find(|c| c.index == i);
         if let Some(&first) = incoming.get(&i) {
-            if combiner.is_none() && dot(first, direction) < 1. - 1e-9 {
+            if combiner.is_none() && dot(first, direction) < 1. - TOLERANCES.geometry.parallel {
                 warnings.push(format!(
                     "{} receives multiple directions; aimed for the first path",
                     element.id
@@ -1036,7 +1037,9 @@ pub(crate) fn aim(
                         element.id
                     ));
                 }
-            } else if element.kind != Kind::LensGroup && dot(out, direction) < 1. - 1e-9 {
+            } else if element.kind != Kind::LensGroup
+                && dot(out, direction) < 1. - TOLERANCES.geometry.parallel
+            {
                 warnings.push(format!(
                     "{} / {}: straight-through target is off the incoming axis",
                     element.id, link.to
@@ -1081,7 +1084,7 @@ pub(crate) fn aim(
         .filter(|e| stage_members.contains(&e.id) && !mirrors.contains(&e.id))
     {
         if let Some(height) = scene.layer_height(e)
-            && (e.position[2] - height).abs() > 1e-9
+            && (e.position[2] - height).abs() > TOLERANCES.geometry.height_mm
         {
             warnings.push(format!(
                 "{}: stage member sits at Z = {} mm, off layer {} at {height} mm",
@@ -1570,7 +1573,7 @@ impl Grid {
     fn new(bench: &Bench) -> Result<Self, String> {
         let count = bench
             .table_size
-            .map(|width| (width / bench.hole_pitch + 1e-9).floor());
+            .map(|width| (width / bench.hole_pitch + TOLERANCES.geometry.count_rounding).floor());
         if count.iter().any(|&n| n > (1u64 << 52) as f64) {
             return Err("Breadboard hole indices exceed numeric precision".into());
         }
@@ -1706,7 +1709,7 @@ fn dump_position(bench: &Bench, start: V3, direction: V3) -> Option<V3> {
     let p = sub(start, bench.origin);
     for i in 0..3 {
         let (lo, hi) = if i == 2 {
-            (1e-6, f64::INFINITY)
+            (TOLERANCES.lab.dump_clearance_mm, f64::INFINITY)
         } else {
             let margin = 20_f64.min(bench.table_size[i] / 4.);
             (margin, bench.table_size[i] - margin)
@@ -2459,8 +2462,8 @@ fn dispersion_delta<T: Real>(
 /// (outward rounded), intersected with the mean-value form Δ(m) + Δ'([a, b])·([a, b] − m),
 /// so its upper bound holds for every wavelength in the cell, not only for samples.
 /// The band starts as 64 cells; the cell with the highest bound is halved until that
-/// bound is within 1e-10 (relative) of the best midpoint sample. Cells narrower than
-/// 1e-9 nm stop splitting, the search also stops once no cell's bound exceeds the
+/// bound is within 1e-10 (relative, `lab.dispersion_relative`) of the best midpoint sample. Cells narrower than
+/// 1e-9 nm (`lab.dispersion_cell_nm`) stop splitting, the search also stops once no cell's bound exceeds the
 /// largest bound of such an unsplittable cell, and evaluations are capped at 200 000. The reported Δ is the
 /// best sample and `deviation_bound` the largest bound left, so the assertion passes
 /// only if every wavelength in the band is within tolerance. If the model cannot be
@@ -2564,12 +2567,13 @@ fn dispersion(
         // Cells at the minimum width can no longer be refined, so the bound cannot
         // drop below `settled`; refining further only matters above it.
         let best = deviation(worst.0).max(settled);
-        if top.upper - best <= 1e-10 * best.max(1.) || evaluations + 8 > DISPERSION_MAX_EVALUATIONS
+        if top.upper - best <= TOLERANCES.lab.dispersion_relative * best.max(1.)
+            || evaluations + 8 > DISPERSION_MAX_EVALUATIONS
         {
             break;
         }
         let Cell { a, b, upper } = heap.pop().unwrap();
-        if b - a < 1e-9 {
+        if b - a < TOLERANCES.lab.dispersion_cell_nm {
             settled = settled.max(upper);
             continue;
         }

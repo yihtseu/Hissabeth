@@ -55,6 +55,7 @@ use super::super::{
 };
 use super::relay::{Frame, carry, exit_tilt, frames_along};
 use super::{Basis, coherent_basis};
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -628,7 +629,7 @@ fn refraction(
     after: V3,
     [u, v]: [V3; 2],
 ) -> Option<([f64; 2], f64)> {
-    if dot(d1, d2) > 1. - 1e-12 {
+    if dot(d1, d2) > 1. - TOLERANCES.field.same_direction {
         return None;
     }
     let normal = unit(sub(scale(d2, n2), scale(d1, n1))).ok()?;
@@ -645,7 +646,7 @@ fn refraction(
         }
         Err(_) => t,
     };
-    (cos_i > 1e-9).then(|| ([dot(t, u), dot(t, v)], cos_t / cos_i))
+    (cos_i > TOLERANCES.field.grazing).then(|| ([dot(t, u), dot(t, v)], cos_t / cos_i))
 }
 
 /// The chief ray of a traced path, from its source launch to segment `end`.
@@ -785,7 +786,7 @@ fn arm<'a>(
             .and_then(|e| lens_face(e, trace.segments[chain[step - 1]].to))
             .and_then(|face| bench::refract(a.direction, face.normal, before.index / f.index));
         if a.reflections == b.reflections
-            && (f.index - before.index).abs() > 1e-12
+            && (f.index - before.index).abs() > TOLERANCES.geometry.index_match
             && let Some((axis, stretch)) = refraction(
                 before.index,
                 a.direction,
@@ -1014,7 +1015,7 @@ fn group(
     // sagittal and tangential gaps differ (a tilted plate's astigmatism) by a
     // fraction of order θ²: within 1 mrad that is below 10⁻⁶.
     let along = local(entry, e.rotation());
-    if along[1].hypot(along[2]) > 1e-3 * along[0] {
+    if along[1].hypot(along[2]) > TOLERANCES.field.tilt_limit_rad * along[0] {
         return Err(format!(
             "Branch {label} enters lens group {} {:.3} mrad off its axis; bench_field follows on-axis passes (within 1 mrad) only",
             e.id,
@@ -1035,7 +1036,8 @@ fn group(
     // decenter, toroid, or Zernike adding vertex power or a piston.
     for (i, s) in system.surfaces.iter().enumerate() {
         let c = if s.radius == 0. { 0. } else { 1. / s.radius };
-        let tolerance = 1e-9 * c.abs().max(1e-6);
+        let tolerance =
+            TOLERANCES.field.vertex_relative * c.abs().max(TOLERANCES.field.flat_curvature);
         let centred = s.transform.as_ref().is_none_or(|t| t.is_identity());
         let profile = s.profile();
         let symmetric = profile.is_radial()
@@ -1183,7 +1185,7 @@ fn interact(
     let d = event.incoming.direction;
     let [bu, bv] = event.incoming.basis;
     let cos = dot(d, normal);
-    if cos.abs() < 1e-9 {
+    if cos.abs() < TOLERANCES.field.grazing {
         return Err(format!("Field meets {} at grazing incidence", e.id));
     }
     let hit = local(sub(event.hit, e.position), r);
@@ -1258,7 +1260,7 @@ fn interact(
     };
     let point = |p: [f64; 2]| add(local(sub(on_surface(p), e.position), r), walk);
     let entry_face = lens_face(e, event.action_at).map_or(rotate([1., 0., 0.], r), |f| f.normal);
-    if event.ramps == Ramps::AtExit && dot(d, entry_face).abs() < 1e-9 {
+    if event.ramps == Ramps::AtExit && dot(d, entry_face).abs() < TOLERANCES.field.grazing {
         return Err(format!("Field crosses {} glass parallel to its face", e.id));
     }
     let lookup = |p: [f64; 2]| match event.ramps {
@@ -1442,8 +1444,8 @@ fn band(a: &[C], grid: Grid) -> [[f64; 2]; 2] {
                 .map_or(0., |(f, _)| *f)
         }
         [
-            edge(ordered.iter(), 1e-4 * total),
-            edge(ordered.iter().rev(), 1e-4 * total),
+            edge(ordered.iter(), TOLERANCES.field.spectrum_tail * total),
+            edge(ordered.iter().rev(), TOLERANCES.field.spectrum_tail * total),
         ]
     })
 }
@@ -1626,7 +1628,7 @@ fn map(arm: &Arm, reference: &Arm, (a, g): (Vec<C>, M2), carrier: bool) -> Resul
     }
     let d = arm.end.direction;
     let cos = dot(d, reference.end.direction);
-    if cos < 0.05 {
+    if cos < TOLERANCES.field.steep_cos {
         return Err(format!(
             "Branch {} crosses the plane of branch {} at grazing or reversed incidence",
             arm.label, reference.label
@@ -1686,7 +1688,8 @@ fn map(arm: &Arm, reference: &Arm, (a, g): (Vec<C>, M2), carrier: bool) -> Resul
 fn resample(a: &[C], grid: Grid, linear: M2, offset: [f64; 2]) -> Vec<C> {
     let [nx, ny] = grid.n;
     let steps = offset.map(|o| o / grid.pitch);
-    let identity = (0..2).all(|r| (0..2).all(|c| (linear[r][c] - IDENTITY[r][c]).abs() < 1e-12));
+    let identity = (0..2)
+        .all(|r| (0..2).all(|c| (linear[r][c] - IDENTITY[r][c]).abs() < TOLERANCES.geometry.zero));
     if identity {
         let whole = steps.map(f64::round);
         let fraction = [steps[0] - whole[0], steps[1] - whole[1]];
@@ -1812,7 +1815,7 @@ fn interpolant(spectrum: &[C], position: f64) -> C {
 }
 
 fn coherence(a: &Arm, b: &Arm) -> f64 {
-    if (a.wavelength_nm - b.wavelength_nm).abs() > 1e-9 {
+    if (a.wavelength_nm - b.wavelength_nm).abs() > TOLERANCES.field.coherent_nm {
         return 0.;
     }
     fn group(s: &Source) -> Option<&str> {
@@ -1884,7 +1887,7 @@ fn select<'t>(
         for (i, path) in report.paths.iter().enumerate() {
             if request
                 .wavelength
-                .is_some_and(|w| (path.wavelength_nm - w).abs() > 1e-6)
+                .is_some_and(|w| (path.wavelength_nm - w).abs() > TOLERANCES.network.wavelength_nm)
                 || paths.iter().any(|(_, p)| p.end_segment == path.end_segment)
             {
                 continue;
@@ -1895,10 +1898,9 @@ fn select<'t>(
     if paths.is_empty() {
         return Err("No traced path matches the requested target and wavelength".into());
     }
-    if paths
-        .iter()
-        .any(|(_, p)| (p.wavelength_nm - paths[0].1.wavelength_nm).abs() > 1e-6)
-    {
+    if paths.iter().any(|(_, p)| {
+        (p.wavelength_nm - paths[0].1.wavelength_nm).abs() > TOLERANCES.network.wavelength_nm
+    }) {
         return Err(
             "Arms at the target carry several wavelengths; choose one with wavelength".into(),
         );
@@ -1967,7 +1969,7 @@ fn couple_on(arms: &[Arm], reference: &Arm) -> Result<Coupling, String> {
         if step < PI {
             continue;
         }
-        if (0..n).any(|b| b != a && weights[a][b].norm2() > 1e-24) {
+        if (0..n).any(|b| b != a && weights[a][b].norm2() > TOLERANCES.field.coupling.powi(2)) {
             return Err(format!(
                 "Branch {} interferes with others but crosses the plane of branch {} too steeply for the {:.1} µm grid (carrier {:.2}π per sample); refine pitch_um",
                 arm.label,
@@ -2144,7 +2146,11 @@ pub(crate) fn field(
         })
     };
     let peak = near.iter().copied().fold(0., f64::max);
-    let lit: Vec<f64> = near.iter().copied().filter(|v| *v > 1e-6 * peak).collect();
+    let lit: Vec<f64> = near
+        .iter()
+        .copied()
+        .filter(|v| *v > TOLERANCES.field.lit_fraction * peak)
+        .collect();
     let contrast = if lit.is_empty() {
         0.
     } else {
@@ -2167,13 +2173,13 @@ pub(crate) fn field(
         .iter()
         .map(|label| format!("Branch {label} crosses the reference plane too steeply to sample its carrier; it adds incoherently and its far field is centred on its own axis"))
         .collect();
-    if edge_fraction > 1e-3 {
+    if edge_fraction > TOLERANCES.field.warn_fraction {
         warnings.push(format!(
             "{:.2}% of the power reaches the window edge, where the periodic angular spectrum wraps it; enlarge the grid or pitch",
             100. * edge_fraction
         ));
     }
-    if band.dropped > 1e-3 {
+    if band.dropped > TOLERANCES.field.warn_fraction {
         warnings.push(format!(
             "A flight dropped {:.2}% of its power beyond the band limit of {:.3} mrad; enlarge the window",
             100. * band.dropped,

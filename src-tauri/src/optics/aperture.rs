@@ -172,7 +172,7 @@ pub struct VignettingReport {
     pub tolerance: f64,
     pub fields: Vec<FieldVignetting>,
 }
-const FACTOR_TOLERANCE: f64 = 1e-9;
+const FACTOR_TOLERANCE: f64 = super::epsilon::TOLERANCES.aperture.vignetting_factor;
 const DIRECTIONS: [(&str, [f64; 2]); 4] = [
     ("upper_y", [0., 1.]),
     ("lower_y", [0., -1.]),
@@ -225,7 +225,7 @@ fn boundary(
     let mut failed =
         failed.ok_or_else(|| format!("{direction}: no finite aperture boundary found"))?;
     for _ in 0..80 {
-        if upper - lower <= 1e-10 * upper {
+        if upper - lower <= super::epsilon::TOLERANCES.aperture.pupil_relative * upper {
             break;
         }
         let middle = (lower + upper) / 2.;

@@ -8,6 +8,7 @@ use super::super::{
     },
     math::{V3, add, dot, norm, scale, sub, unit},
 };
+use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -144,7 +145,7 @@ impl Solid {
     /// the projections onto each face, edge and corner.
     fn distance(&self, q: V3) -> f64 {
         let (r, n, b) = (self.radius, self.back_normal, self.back);
-        let tol = 1e-9 * (1. + r + self.front.abs() + norm(b));
+        let tol = TOLERANCES.geometry.on_boundary * (1. + r + self.front.abs() + norm(b));
         if self.contains(q, 0.) {
             return 0.;
         }
@@ -163,7 +164,7 @@ impl Solid {
             rim(self.front),
         ];
         // Back face rim: the ellipse where the back plane meets the cylinder.
-        if n[0].abs() > 1e-12 {
+        if n[0].abs() > TOLERANCES.geometry.zero {
             let at = |t: f64| {
                 let (c, s) = (t.cos(), t.sin());
                 [b[0] - n[1] / n[0] * (r * c - b[1]), r * c, r * s]
@@ -183,7 +184,7 @@ impl Solid {
             candidates.push(at((lo + hi) / 2.));
         }
         // Edge where the front and back planes meet (x = front), and its corners on the cylinder.
-        if n[1].abs() > 1e-12 {
+        if n[1].abs() > TOLERANCES.geometry.zero {
             let y = b[1] - n[0] * (self.front - b[0]) / n[1];
             candidates.push([self.front, y, q[2]]);
             if y.abs() <= r {
@@ -361,7 +362,7 @@ fn disc_min(f: impl Fn(f64, f64) -> f64, radius: f64) -> f64 {
         }
     }
     let mut step = radius / f64::from(rings);
-    while step > radius * 1e-13 {
+    while step > radius * TOLERANCES.lab.clearance_search {
         let moved = [(step, 0.), (-step, 0.), (0., step), (0., -step)]
             .into_iter()
             .map(|(dy, dz)| (f(best.1 + dy, best.2 + dz), best.1 + dy, best.2 + dz))
@@ -509,8 +510,8 @@ pub(crate) fn periscopes(
         let receiver = bench.connections.iter()
             .find(|c| c.from == p.upper && c.port == "reflected")
             .map(|c| c.to.as_str());
-        let level = |s: &Segment| unit(sub(s.to, s.from)).is_ok_and(|d| d[2].abs() <= 1e-9);
-        let vertical = |s: &Segment| unit(sub(s.to, s.from)).is_ok_and(|d| d[0].abs() <= 1e-9 && d[1].abs() <= 1e-9);
+        let level = |s: &Segment| unit(sub(s.to, s.from)).is_ok_and(|d| d[2].abs() <= TOLERANCES.geometry.on_boundary);
+        let vertical = |s: &Segment| unit(sub(s.to, s.from)).is_ok_and(|d| d[0].abs() <= TOLERANCES.geometry.on_boundary && d[1].abs() <= TOLERANCES.geometry.on_boundary);
         let blocked = receiver.and_then(|r| exits.iter().find(|s| !reached(s, r)));
         if rises.is_empty() || rises.iter().any(|s| !reached(s, &p.upper)) {
             reading.interruption = Some(PathBreak::new(&p.lower, "reflected", "periscope_leg_not_traced"));
@@ -564,7 +565,7 @@ pub(crate) fn periscopes(
                     reading.min_clearance_mm = Some(gap);
                     reading.nearest_element = Some(e.id.clone());
                 }
-                if gap < beam.max(1e-9) && !reading.conflicts.contains(&e.id) {
+                if gap < beam.max(TOLERANCES.lab.beam_floor_mm) && !reading.conflicts.contains(&e.id) {
                     reading.conflicts.push(e.id.clone());
                 }
             }
@@ -610,8 +611,8 @@ fn edge_inside(outline: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> bool {
         let q = [c[0] - a[0], c[1] - a[1]];
         let den = cross2(r, s);
         let scale = rr.sqrt() * s[0].hypot(s[1]);
-        if den.abs() <= 1e-12 * scale {
-            if cross2(q, r).abs() <= 1e-12 * rr.max(1e-300) {
+        if den.abs() <= TOLERANCES.geometry.zero * scale {
+            if cross2(q, r).abs() <= TOLERANCES.geometry.zero * rr.max(1e-300) {
                 for p in [c, d] {
                     let t = ((p[0] - a[0]) * r[0] + (p[1] - a[1]) * r[1]) / rr;
                     if (0. ..=1.).contains(&t) {
@@ -621,7 +622,9 @@ fn edge_inside(outline: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> bool {
             }
         } else {
             let (t, u) = (cross2(q, s) / den, cross2(q, r) / den);
-            if (-1e-12..=1. + 1e-12).contains(&u) && (0. ..=1.).contains(&t) {
+            if (-TOLERANCES.geometry.zero..=1. + TOLERANCES.geometry.zero).contains(&u)
+                && (0. ..=1.).contains(&t)
+            {
                 cuts.push(t);
             }
         }
@@ -629,7 +632,8 @@ fn edge_inside(outline: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> bool {
     cuts.sort_by(f64::total_cmp);
     cuts.windows(2).all(|w| {
         let t = (w[0] + w[1]) / 2.;
-        w[1] - w[0] <= 1e-12 || inside_polygon(outline, [a[0] + r[0] * t, a[1] + r[1] * t])
+        w[1] - w[0] <= TOLERANCES.geometry.zero
+            || inside_polygon(outline, [a[0] + r[0] * t, a[1] + r[1] * t])
     })
 }
 
@@ -640,7 +644,8 @@ fn contains(outline: &[[f64; 2]], corners: &[[f64; 2]]) -> bool {
     let strictly_inside = |p: [f64; 2]| {
         (0..m).all(|i| {
             let (a, b) = (corners[i], corners[(i + 1) % m]);
-            cross2([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]) > 1e-9
+            cross2([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]])
+                > TOLERANCES.geometry.on_boundary
         })
     };
     (0..m).all(|i| edge_inside(outline, corners[i], corners[(i + 1) % m]))

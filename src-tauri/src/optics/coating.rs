@@ -39,7 +39,9 @@ pub fn stack(
     layers: &[(f64, f64)],
     substrate: f64,
 ) -> Option<(f64, f64)> {
-    let ci = cos_i.abs().clamp(1e-15, 1.);
+    let ci = cos_i
+        .abs()
+        .clamp(super::epsilon::TOLERANCES.geometry.vanishing, 1.);
     let sin0 = (1. - ci * ci).sqrt();
     let indices: Vec<f64> = layers.iter().map(|l| l.0).collect();
     let mut cosines = Vec::with_capacity(indices.len() + 1);
