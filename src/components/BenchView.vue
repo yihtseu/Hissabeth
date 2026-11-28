@@ -245,7 +245,15 @@ const connPort = ref('reflected');
 const connTo = ref('');
 const templateChoice = ref('mach_zehnder');
 /** Export choice: a blueprint format, coordinates CSV, or the 3-D layout as PDF or PNG. */
-const exportFormat = ref<BlueprintFormat | 'csv' | 'layout3d-pdf' | 'layout3d-png'>('svg');
+const exportFormat = ref<
+    | BlueprintFormat
+    | 'csv'
+    | 'layout3d-pdf'
+    | 'layout3d-png'
+    | 'lines3d'
+    | 'lines3d-pdf'
+    | 'lines3d-png'
+>('svg');
 /** PNG resolution in pixels per drawing millimetre (4 px/mm ≈ 102 dpi). */
 const exportPxPerMm = ref(4);
 
@@ -1289,12 +1297,21 @@ async function exportDeliverable(): Promise<void> {
             return;
         }
         const choice = exportFormat.value;
-        const layout = choice === 'layout3d' || choice.startsWith('layout3d-');
-        const format: BlueprintFormat =
-            choice === 'layout3d-pdf' ? 'pdf' : choice === 'layout3d-png' ? 'png' : choice;
+        const lines = choice.startsWith('lines3d');
+        const layout = lines || choice.startsWith('layout3d');
+        const format: BlueprintFormat = choice.endsWith('-pdf')
+            ? 'pdf'
+            : choice.endsWith('-png')
+              ? 'png'
+              : layout
+                ? 'layout3d'
+                : (choice as BlueprintFormat);
         // The 3-D layout follows the 3D view; from 2D it uses the iso preset.
-        const layoutOptions: Layout3dOptions =
-            props.mode === '3d' ? { layout3d: true, ...currentView() } : { layout3d: true };
+        const layoutOptions: Layout3dOptions = {
+            layout3d: true,
+            ...(lines ? { style: 'hidden_line' as const } : {}),
+            ...(props.mode === '3d' ? currentView() : {}),
+        };
         const params = {
             ...(benchDirty.value ? { bench: input.bench } : {}),
             ...(format === 'png' ? { px_per_mm: exportPxPerMm.value } : {}),
@@ -1431,15 +1448,15 @@ defineExpose({ saveBench, discardBench, locate });
                     <option value="layout3d">3D layout SVG</option>
                     <option value="layout3d-pdf">3D layout PDF</option>
                     <option value="layout3d-png">3D layout PNG</option>
+                    <option value="lines3d">3D hidden-line SVG</option>
+                    <option value="lines3d-pdf">3D hidden-line PDF</option>
+                    <option value="lines3d-png">3D hidden-line PNG</option>
                     <option value="dxf">AutoCAD DXF</option>
                     <option value="stl">3D CAD STL</option>
                     <option value="alignment_md">Lab SOP (Markdown)</option>
                     <option value="csv">Coordinates CSV</option>
                 </select>
-                <label
-                    v-if="exportFormat === 'png' || exportFormat === 'layout3d-png'"
-                    class="export-resolution"
-                >
+                <label v-if="exportFormat.endsWith('png')" class="export-resolution">
                     <input
                         v-model.number="exportPxPerMm"
                         type="number"

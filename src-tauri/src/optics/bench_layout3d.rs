@@ -22,6 +22,9 @@ use std::{
     fmt::Write,
 };
 
+#[path = "bench_hidden_line.rs"]
+mod hidden;
+
 /// Shaded 3-D layout options, given beside `format` in the export call.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Layout3dOptions {
@@ -56,9 +59,19 @@ pub struct Layout3dOptions {
     /// Optional bench hardware, all hidden by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show: Option<Show3d>,
-    /// Outline every face with a darker edge.
+    /// Outline every face with a darker edge (shaded style only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<bool>,
+    /// shaded (the default): shaded faces painted back to front.
+    /// hidden_line: an engineering drawing of the solids' feature, boundary
+    /// and silhouette edges, each point tested for occlusion, so parts that
+    /// interpenetrate or overlap in a cycle still draw correctly; the
+    /// background defaults to white.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style3d>,
+    /// With style hidden_line: hidden edges dashed (the default) or omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_lines: Option<HiddenLines>,
     /// Solid thickness overrides by element id (mm): mirror and plate
     /// thickness, lens edge thickness, barrel length, camera or SLM body depth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +92,8 @@ impl Layout3dOptions {
             || self.background.is_some()
             || self.show.is_some()
             || self.stroke.is_some()
+            || self.style.is_some()
+            || self.hidden_lines.is_some()
             || self.thickness_mm.is_some()
             || self.lens_shape.is_some();
         (self.layout3d.unwrap_or(any)).then_some(self)
@@ -159,6 +174,27 @@ pub enum Background {
     #[default]
     Gradient,
     White,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Style3d {
+    #[default]
+    Shaded,
+    HiddenLine,
+}
+
+/// What becomes of the hidden parts of edges in the hidden-line style.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HiddenLines {
+    #[default]
+    Dashed,
+    Omitted,
 }
 
 /// Optional bench hardware, all hidden by default.
@@ -1315,6 +1351,13 @@ pub(crate) enum Mark {
         color: String,
         stray: bool,
     },
+    /// A visible or hidden piece of a solid's edge (hidden-line style).
+    Edge {
+        from: P2,
+        to: P2,
+        hidden: bool,
+        part: String,
+    },
 }
 
 /// The page-projected face with its plane, for depth queries.
@@ -2022,6 +2065,15 @@ fn check_options(bench: &Bench, options: &Layout3dOptions) -> Result<(), String>
     {
         return Err("layout3d rays_per_source must be 1 to 101".into());
     }
+    if options.style.unwrap_or_default() == Style3d::Shaded {
+        if options.hidden_lines.is_some() {
+            return Err("layout3d hidden_lines needs style hidden_line".into());
+        }
+    } else if options.stroke.is_some() {
+        return Err(
+            "layout3d stroke outlines shaded faces; style hidden_line draws edges already".into(),
+        );
+    }
     Ok(())
 }
 
@@ -2093,7 +2145,12 @@ pub(crate) fn render(
         (AREA_MIN[0] + AREA_MAX[0]) / 2. - camera.scale * middle[0] + pan[0],
         (AREA_MIN[1] + AREA_MAX[1]) / 2. - camera.scale * middle[1] + pan[1],
     ];
-    let marks = paint(&solids, &rays, &camera, camera.ez[2] < 0.);
+    let style = options.style.unwrap_or_default();
+    let hidden_lines = options.hidden_lines.unwrap_or_default();
+    let marks = match style {
+        Style3d::Shaded => paint(&solids, &rays, &camera, camera.ez[2] < 0.),
+        Style3d::HiddenLine => hidden::draw(&solids, &rays, &camera, hidden_lines),
+    };
     let length = bar_length(camera.scale, 60.);
     let revision = version.map_or(String::new(), |v| {
         format!(
@@ -2109,12 +2166,20 @@ pub(crate) fn render(
         legend,
         title: format!("{} — 3D layout{revision}", bench.name),
         caption: format!(
-            "azimuth {}° · elevation {}° · {} rays per source · scale bar true for lengths parallel to the page",
+            "{}azimuth {}° · elevation {}° · {} rays per source · scale bar true for lengths parallel to the page",
+            match (style, hidden_lines) {
+                (Style3d::Shaded, _) => "",
+                (Style3d::HiddenLine, HiddenLines::Dashed) => "hidden lines dashed · ",
+                (Style3d::HiddenLine, HiddenLines::Omitted) => "hidden lines removed · ",
+            },
             number(azimuth),
             number(elevation),
             options.rays()
         ),
-        background: options.background.unwrap_or_default(),
+        background: options.background.unwrap_or(match style {
+            Style3d::Shaded => Background::Gradient,
+            Style3d::HiddenLine => Background::White,
+        }),
         stroke: options.stroke.unwrap_or_default(),
     })
 }
@@ -2129,9 +2194,16 @@ impl Layout {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="{pw}mm" height="{ph}mm" viewBox="0 0 {pw} {ph}" font-family="Helvetica, Arial, sans-serif">"##
         )
         .unwrap();
+        // The gradient is defined only where the background uses it.
+        let sky = match self.background {
+            Background::Gradient => {
+                r##"<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d83bd"/><stop offset="1" stop-color="#ffffff"/></linearGradient>"##
+            }
+            Background::White => "",
+        };
         writeln!(
             svg,
-            r##"<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d83bd"/><stop offset="1" stop-color="#ffffff"/></linearGradient><clipPath id="area"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath></defs>"##,
+            r##"<defs>{sky}<clipPath id="area"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath></defs>"##,
             AREA_MIN[0], AREA_MIN[1], AREA_MAX[0] - AREA_MIN[0], AREA_MAX[1] - AREA_MIN[1]
         )
         .unwrap();
@@ -2193,6 +2265,25 @@ impl Layout {
                         ""
                     };
                     writeln!(svg, r#"<path class="ray" d="{}" stroke="{color}" stroke-width="0.3" fill="none"{dash}/>"#, path(&[*from, *to], false)).unwrap();
+                }
+                Mark::Edge {
+                    from,
+                    to,
+                    hidden,
+                    part,
+                } => {
+                    let look = if *hidden {
+                        r##"class="hidden" stroke="#1d2129" stroke-width="0.13" stroke-dasharray="0.9 0.6""##
+                    } else {
+                        r##"class="edge" stroke="#1d2129" stroke-width="0.25""##
+                    };
+                    writeln!(
+                        svg,
+                        r#"<path data-part="{}" d="{}" {look} fill="none"/>"#,
+                        xml(part),
+                        path(&[*from, *to], false)
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -3391,7 +3482,7 @@ mod tests {
             .iter()
             .map(|m| match m {
                 Mark::Face { part, .. } => part.clone(),
-                Mark::Ray { .. } => unreachable!(),
+                Mark::Ray { .. } | Mark::Edge { .. } => unreachable!(),
             })
             .collect();
         // The cycle breaks at its farthest mark, 0; the rest follow the edges.
@@ -3459,7 +3550,7 @@ mod tests {
                         };
                         flat.contains(at).then(|| part.clone())
                     }
-                    Mark::Ray { .. } => None,
+                    Mark::Ray { .. } | Mark::Edge { .. } => None,
                 });
                 assert_eq!(top, nearest, "at x {x}, z {z}");
                 fronts.extend(top);
@@ -3833,6 +3924,489 @@ mod tests {
         );
     }
 
+    /// Brute-force visibility of bench point `p` on an edge whose own faces
+    /// (global indices) are `own`: Some(Some(solid)) when a face of that
+    /// solid clearly covers it nearer on the page, Some(None) when clearly
+    /// nothing does, None when it lies too close to an occluder's outline or
+    /// depth to decide. Hole decals hide nothing; `opaque` keeps only opaque faces.
+    fn oracle(
+        solids: &[Solid],
+        camera: &Camera,
+        p: V3,
+        own: &[usize],
+        opaque: bool,
+    ) -> Option<Option<usize>> {
+        const MARGIN: f64 = 0.02;
+        let (page, depth) = (camera.page(p), camera.depth(p));
+        let mut doubtful = false;
+        let faces = solids
+            .iter()
+            .enumerate()
+            .flat_map(|(s, solid)| solid.faces.iter().map(move |f| (s, solid.ground, f)));
+        for (i, (s, ground, face)) in faces.enumerate() {
+            if own.contains(&i) || ground == Ground::Holes || (opaque && face.alpha < OPAQUE) {
+                continue;
+            }
+            let points: Vec<P2> = face.points.iter().map(|&q| camera.page(q)).collect();
+            let orient = area2(&points).signum();
+            if orient == 0. {
+                continue;
+            }
+            // Signed page distance inside each edge.
+            let inside = (0..points.len())
+                .map(|k| {
+                    let (a, b) = (points[k], points[(k + 1) % points.len()]);
+                    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    orient * ((b[0] - a[0]) * (page[1] - a[1]) - (b[1] - a[1]) * (page[0] - a[0]))
+                        / length
+                })
+                .fold(f64::INFINITY, f64::min);
+            if inside < -MARGIN {
+                continue;
+            }
+            let flat = Flat {
+                low: [f64::NEG_INFINITY; 2],
+                high: [f64::INFINITY; 2],
+                points,
+                plane: (face.points[0], face.normal),
+                alpha: face.alpha,
+            };
+            let Some(nearer) = flat.depth_at(camera, page).map(|d| d - depth) else {
+                continue;
+            };
+            if nearer < -1e-3 {
+                continue;
+            }
+            if inside > MARGIN && nearer > 1e-3 {
+                return Some(Some(s));
+            }
+            doubtful = true;
+        }
+        (!doubtful).then_some(None)
+    }
+
+    /// Parameter range on the page segment pa → pb that the mark from → to
+    /// covers, when the mark lies on it.
+    fn on_segment(pa: P2, pb: P2, from: P2, to: P2) -> Option<(f64, f64)> {
+        let d = [pb[0] - pa[0], pb[1] - pa[1]];
+        let length2 = d[0] * d[0] + d[1] * d[1];
+        let at = |p: P2| {
+            let along = [p[0] - pa[0], p[1] - pa[1]];
+            let t = (d[0] * along[0] + d[1] * along[1]) / length2;
+            let off = (d[0] * along[1] - d[1] * along[0]).abs() / length2.sqrt();
+            ((-1e-9..=1. + 1e-9).contains(&t) && off < 1e-6).then_some(t)
+        };
+        let (t0, t1) = (at(from)?, at(to)?);
+        Some((t0.min(t1), t0.max(t1)))
+    }
+
+    /// Draws the solids in hidden-line style and checks every edge mark
+    /// against the brute-force oracle at points inside it: the mark's state
+    /// (solid or dashed) must be the oracle's at each point it can decide.
+    /// The marks on each drawn edge must also cover it whole. Returns per
+    /// solid (visible, hidden) checked points, and every (hidden solid,
+    /// hiding solid) pair seen.
+    fn check_hidden_lines(
+        solids: &[Solid],
+        camera: &Camera,
+    ) -> (Vec<[usize; 2]>, std::collections::BTreeSet<(usize, usize)>) {
+        let marks = hidden::draw(solids, &[], camera, HiddenLines::Dashed);
+        // Hidden pieces first, then visible ones.
+        let first_visible = marks
+            .iter()
+            .position(|m| matches!(m, Mark::Edge { hidden: false, .. }))
+            .unwrap_or(marks.len());
+        assert!(
+            marks[first_visible..]
+                .iter()
+                .all(|m| matches!(m, Mark::Edge { hidden: false, .. }))
+        );
+        let omitted = hidden::draw(solids, &[], camera, HiddenLines::Omitted);
+        assert_eq!(omitted.len(), marks.len() - first_visible);
+        assert!(
+            omitted
+                .iter()
+                .all(|m| matches!(m, Mark::Edge { hidden: false, .. }))
+        );
+        let (edges, _) = hidden::edges(solids, camera);
+        let mut counts = vec![[0; 2]; solids.len()];
+        let mut pairs = std::collections::BTreeSet::new();
+        let mut covered: Vec<Vec<(f64, f64)>> = vec![vec![]; edges.len()];
+        for mark in &marks {
+            let Mark::Edge {
+                from,
+                to,
+                hidden,
+                part,
+            } = mark
+            else {
+                panic!("an edge drawing without rays has only edge marks");
+            };
+            // The source edges the mark lies on; collinear edges of one part
+            // can share a page line, so any of them may have drawn it.
+            let sources: Vec<(usize, (f64, f64))> = edges
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| solids[e.part].part == *part)
+                .filter_map(|(i, e)| {
+                    on_segment(camera.page(e.a), camera.page(e.b), *from, *to).map(|r| (i, r))
+                })
+                .collect();
+            assert!(
+                !sources.is_empty(),
+                "{part} mark {from:?}–{to:?} has no source edge"
+            );
+            for &(i, range) in &sources {
+                covered[i].push(range);
+            }
+            let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+            let n = ((length / 0.1).ceil() as usize).max(3);
+            let mut agreed = false;
+            for &(i, (t0, t1)) in &sources {
+                let edge = &edges[i];
+                let mut verdicts = vec![];
+                let agrees = (0..n).all(|k| {
+                    let t = t0 + (t1 - t0) * (k as f64 + 0.5) / n as f64;
+                    let p = add(edge.a, scale(sub(edge.b, edge.a), t));
+                    match oracle(solids, camera, p, &edge.faces, false) {
+                        Some(hider) => {
+                            verdicts.push((edge.part, hider));
+                            hider.is_some() == *hidden
+                        }
+                        None => true,
+                    }
+                });
+                if agrees {
+                    agreed = true;
+                    for (s, hider) in verdicts {
+                        counts[s][usize::from(hider.is_some())] += 1;
+                        if let Some(h) = hider {
+                            pairs.insert((s, h));
+                        }
+                    }
+                    break;
+                }
+            }
+            assert!(
+                agreed,
+                "{part} mark {from:?}–{to:?} drawn {} disagrees with the oracle",
+                if *hidden { "hidden" } else { "visible" }
+            );
+        }
+        // Every drawn edge long enough to draw is covered end to end.
+        for (edge, mut ranges) in edges.iter().zip(covered) {
+            let (pa, pb) = (camera.page(edge.a), camera.page(edge.b));
+            if (pb[0] - pa[0]).hypot(pb[1] - pa[1]) < 1e-4 {
+                continue;
+            }
+            ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let reach = ranges.iter().fold(0., |reach: f64, &(t0, t1)| {
+                assert!(
+                    t0 <= reach + 1e-9,
+                    "gap in an edge of {}",
+                    solids[edge.part].part
+                );
+                reach.max(t1)
+            });
+            assert!(
+                reach >= 1. - 1e-9,
+                "edge of {} drawn short",
+                solids[edge.part].part
+            );
+        }
+        (counts, pairs)
+    }
+
+    /// Visible page length of the drawn rays.
+    fn ray_length(marks: &[Mark]) -> f64 {
+        marks
+            .iter()
+            .map(|m| match m {
+                Mark::Ray { from, to, .. } => (to[0] - from[0]).hypot(to[1] - from[1]),
+                _ => 0.,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn hidden_lines_hide_behind_a_part_in_front() {
+        // The scene of a_part_in_front_paints_over_the_part_behind, with B
+        // shifted so A covers part of its outline: A at y = 100 in front of
+        // the beam at y = 200 and of B at y = 300.
+        let toward_y = [0., 0., 90.];
+        let solids = [
+            element_solid(
+                &named(Kind::Blocker, "B", [270., 300., 0.], toward_y, 20.),
+                None,
+                1.,
+            ),
+            element_solid(
+                &named(Kind::Blocker, "A", [250., 100., 0.], toward_y, 20.),
+                None,
+                1.,
+            ),
+        ];
+        let ray = Ray {
+            from: [0., 200., 0.],
+            to: [500., 200., 0.],
+            color: "#ff0000".into(),
+            stray: false,
+        };
+        let side = Camera {
+            scale: 1.,
+            ..Camera::new(0., 0., [0.; 3])
+        };
+        let marks = hidden::draw(
+            &solids,
+            std::slice::from_ref(&ray),
+            &side,
+            HiddenLines::Dashed,
+        );
+        // The beam shows only outside A's outline, as in the shaded style.
+        assert!(
+            close(ray_length(&marks), 460., 1e-3),
+            "{}",
+            ray_length(&marks)
+        );
+        for m in &marks {
+            if let Mark::Ray { from, to, .. } = m {
+                assert!(((from[0] + to[0]) / 2. - 250.).abs() > 20.);
+            }
+        }
+        // In the side view B's outline is solid outside A and dashed inside.
+        let (counts, pairs) = check_hidden_lines(&solids, &side);
+        assert!(counts[0][0] > 0 && counts[0][1] > 0, "{counts:?}");
+        assert!(
+            pairs.contains(&(0, 1)) && !pairs.contains(&(1, 0)),
+            "{pairs:?}"
+        );
+        // So in a slightly oblique view, where back edges show too.
+        let oblique = Camera {
+            scale: 1.,
+            ..Camera::new(3., 3., [260., 200., 0.])
+        };
+        let (counts, pairs) = check_hidden_lines(&solids, &oblique);
+        assert!(counts.iter().all(|c| c[0] > 0 && c[1] > 0), "{counts:?}");
+        assert!(
+            pairs.contains(&(0, 1)) && !pairs.contains(&(1, 0)),
+            "{pairs:?}"
+        );
+        // Edges that are hidden are left out on request; rays are unaffected.
+        let omitted = hidden::draw(
+            &solids,
+            std::slice::from_ref(&ray),
+            &side,
+            HiddenLines::Omitted,
+        );
+        assert!(
+            omitted
+                .iter()
+                .all(|m| !matches!(m, Mark::Edge { hidden: true, .. }))
+        );
+        assert!(close(ray_length(&omitted), 460., 1e-3));
+    }
+
+    #[test]
+    fn hidden_lines_resolve_tilted_and_interpenetrating_plates() {
+        let side = Camera {
+            scale: 1.,
+            ..Camera::new(0., 0., [0.; 3])
+        };
+        // The tilted plates of tilted_plates_order_by_depth_where_they_overlap:
+        // A is nearer along every page column, though B's centre is nearer.
+        let turn = [0., 0., 135.];
+        let plates = [
+            element_solid(
+                &named(Kind::Waveplate, "A", [100., 200., 0.], turn, 40.),
+                None,
+                1.,
+            ),
+            element_solid(
+                &named(Kind::Waveplate, "B", [80., 190., 0.], turn, 40.),
+                None,
+                1.,
+            ),
+        ];
+        let (counts, pairs) = check_hidden_lines(&plates, &side);
+        assert!(counts[1][1] > 0, "{counts:?}");
+        assert!(
+            pairs.contains(&(1, 0)) && !pairs.contains(&(0, 1)),
+            "{pairs:?}"
+        );
+        // Glass hides edges but not rays.
+        let ray = Ray {
+            from: [90., 195., -30.],
+            to: [90., 195., 30.],
+            color: "#ff0000".into(),
+            stray: false,
+        };
+        let marks = hidden::draw(
+            &plates,
+            std::slice::from_ref(&ray),
+            &side,
+            HiddenLines::Dashed,
+        );
+        assert!(close(ray_length(&marks), 60., 1e-6));
+        // The interpenetrating cross of cyclic_overlaps_still_paint_every_mark_once:
+        // either plate is in front on one side of the crossing.
+        let cross = [
+            element_solid(
+                &named(Kind::Blocker, "X", [0., 0., 0.], [0., 0., 45.], 20.),
+                None,
+                1.,
+            ),
+            element_solid(
+                &named(Kind::Blocker, "Y", [0., 0., 0.], [0., 0., -45.], 20.),
+                None,
+                1.,
+            ),
+        ];
+        for camera in [
+            side,
+            Camera {
+                scale: 1.,
+                ..Camera::new(10., 30., [0.; 3])
+            },
+        ] {
+            let (counts, pairs) = check_hidden_lines(&cross, &camera);
+            assert!(counts.iter().all(|c| c[0] > 0 && c[1] > 0), "{counts:?}");
+            assert!(
+                pairs.contains(&(0, 1)) && pairs.contains(&(1, 0)),
+                "{pairs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hidden_lines_draw_a_cyclic_overlap() {
+        // Three planks along the sides of a triangle, each rising along its
+        // length, so at every corner the plank arriving lies over the plank
+        // leaving: 0 over 1 over 2 over 0, which no paint order can draw.
+        let corner = |i: usize| {
+            let a = (90. + 120. * i as f64).to_radians();
+            [40. * a.cos(), 40. * a.sin(), 0.]
+        };
+        let planks: Vec<Solid> = (0..3)
+            .map(|i| {
+                let (a, b) = (corner(i), corner((i + 1) % 3));
+                let middle = scale(add(a, b), 0.5);
+                let along = add(unit(sub(b, a)).unwrap(), [0., 0., 0.12]);
+                let frame = Frame::along(middle, along).unwrap();
+                let mut solid = Solid::new(&format!("P{i}"), middle);
+                solid.cuboid(
+                    &frame,
+                    [-52., -5., -1.],
+                    [52., 5., 1.],
+                    palette::BODY,
+                    OPAQUE,
+                );
+                solid
+            })
+            .collect();
+        for camera in [
+            Camera {
+                scale: 1.,
+                ..Camera::new(0., 90., [0.; 3])
+            },
+            Camera {
+                scale: 1.,
+                ..Camera::new(-30., 60., [0.; 3])
+            },
+        ] {
+            let (counts, pairs) = check_hidden_lines(&planks, &camera);
+            assert!(counts.iter().all(|c| c[0] > 0 && c[1] > 0), "{counts:?}");
+            for i in 0..3 {
+                let next = (i + 1) % 3;
+                assert!(
+                    pairs.contains(&(next, i)) && !pairs.contains(&(i, next)),
+                    "plank {i} over {next}: {pairs:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_line_exports_share_the_vector_page() {
+        let bench = template("periscope_routing").unwrap();
+        let system = System::default();
+        let lines = Layout3dOptions {
+            style: Some(Style3d::HiddenLine),
+            show: Some(Show3d {
+                table: true,
+                holes: true,
+                mounts: true,
+            }),
+            ..Default::default()
+        };
+        let svg = render(&bench, &system, &lines, None).unwrap().svg();
+        assert!(svg.contains(r#"class="edge""#) && svg.contains(r#"class="hidden""#));
+        assert!(svg.contains(r#"class="ray""#) && svg.contains(r#"data-part="M1""#));
+        // No shaded faces; a white page by default; the caption names the style.
+        assert!(
+            !svg.contains("url(#sky)")
+                && !svg.contains("linearGradient")
+                && !svg.contains("fill-opacity")
+        );
+        assert!(svg.contains("hidden lines dashed"));
+        let omitted = Layout3dOptions {
+            hidden_lines: Some(HiddenLines::Omitted),
+            ..lines.clone()
+        };
+        let svg = render(&bench, &system, &omitted, None).unwrap().svg();
+        assert!(svg.contains(r#"class="edge""#) && !svg.contains(r#"class="hidden""#));
+        assert!(svg.contains("hidden lines removed"));
+        for (format, start) in [("pdf", "JVBERi0"), ("png", "iVBORw0")] {
+            let file = serde_json::to_value(
+                export_blueprint_file(
+                    &bench,
+                    &system,
+                    format,
+                    (format == "png").then_some(1.),
+                    Some(&lines),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(file["filename"], format!("hissabeth-layout3d.{format}"));
+            assert!(file["content"].as_str().unwrap().starts_with(start));
+        }
+        // hidden_lines needs the style, and stroke belongs to the shaded one.
+        let refusal = |options: Layout3dOptions| {
+            render(&bench, &system, &options, None)
+                .err()
+                .unwrap_or_default()
+        };
+        assert!(
+            refusal(Layout3dOptions {
+                hidden_lines: Some(HiddenLines::Dashed),
+                ..Default::default()
+            })
+            .contains("needs style hidden_line")
+        );
+        assert!(
+            refusal(Layout3dOptions {
+                stroke: Some(true),
+                ..lines.clone()
+            })
+            .contains("stroke outlines shaded faces")
+        );
+        assert!(
+            Layout3dOptions {
+                style: Some(Style3d::Shaded),
+                ..Default::default()
+            }
+            .requested()
+            .is_some()
+        );
+        let parsed: Layout3dOptions = serde_json::from_value(
+            serde_json::json!({"style": "hidden_line", "hidden_lines": "omitted"}),
+        )
+        .unwrap();
+        assert_eq!(parsed.style, Some(Style3d::HiddenLine));
+        assert_eq!(parsed.hidden_lines, Some(HiddenLines::Omitted));
+    }
+
     #[test]
     fn writes_samples_for_inspection() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/layout3d-samples");
@@ -3865,6 +4439,18 @@ mod tests {
                         }),
                         stroke: Some(true),
                         background: Some(Background::White),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "lines",
+                    Layout3dOptions {
+                        show: Some(Show3d {
+                            table: true,
+                            holes: true,
+                            mounts: true,
+                        }),
+                        style: Some(Style3d::HiddenLine),
                         ..Default::default()
                     },
                 ),

@@ -903,7 +903,7 @@ export interface BenchAlignmentGuide {
 /** Blueprint file formats of bench_export_blueprint and artifact_start. */
 export type BlueprintFormat = 'svg' | 'pdf' | 'png' | 'dxf' | 'stl' | 'alignment_md' | 'layout3d';
 /**
- * Options of the shaded 3-D layout, given beside `format`: they set up format
+ * Options of the 3-D layout, given beside `format`: they set up format
  * layout3d, and with pdf/png any of them (or layout3d true) delivers the 3-D
  * layout instead of the plan.
  */
@@ -916,7 +916,12 @@ export interface Layout3dOptions {
     color_by?: 'branch' | 'wavelength' | 'field';
     background?: 'gradient' | 'white';
     show?: { table?: boolean; holes?: boolean; mounts?: boolean };
+    /** Shaded style only. */
     stroke?: boolean;
+    /** Shaded faces (the default) or a hidden-line engineering drawing on white. */
+    style?: 'shaded' | 'hidden_line';
+    /** With style hidden_line: hidden edges dashed (the default) or omitted. */
+    hidden_lines?: 'dashed' | 'omitted';
     thickness_mm?: Record<string, number>;
     /** Surface radii (positive convex, 0 flat; front on +X) and centre thickness by lens id. */
     lens_shape?: Record<
