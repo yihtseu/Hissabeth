@@ -998,6 +998,100 @@ const statusBadge = {
                         </table>
                     </div>
                 </div>
+
+                <div v-if="guide.recovery" class="lab-section">
+                    <h4>{{ tr('benchLab.recoverability') }}</h4>
+                    <p class="note">
+                        {{
+                            tr('benchLab.recoveryRank', {
+                                rank: guide.recovery.rank,
+                                n: guide.recovery.actuators.length,
+                                resolvable: guide.recovery.resolvable_rank,
+                                cond:
+                                    guide.recovery.condition_number === null
+                                        ? '∞'
+                                        : guide.recovery.condition_number.toExponential(2),
+                            })
+                        }}
+                    </p>
+                    <p v-if="guide.recovery.unresolved.length" class="note">
+                        {{ tr('benchLab.unresolved') }}:
+                        <b>{{ guide.recovery.unresolved.join(', ') }}</b>
+                    </p>
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>{{ tr('benchLab.unit') }}</th>
+                                    <th>{{ tr('benchLab.travel') }}</th>
+                                    <th>{{ tr('benchLab.hidden') }}</th>
+                                    <th v-if="guide.recovery.simulation">
+                                        {{ tr('benchLab.residual') }}
+                                    </th>
+                                    <th v-if="guide.recovery.monte_carlo">
+                                        {{ tr('benchLab.mcRms') }}
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(a, i) in guide.recovery.actuators" :key="a.id">
+                                    <td>
+                                        <b>{{ a.id }}</b>
+                                    </td>
+                                    <td>{{ a.unit }}</td>
+                                    <td>{{ fmt(a.travel[0], 2) }} … {{ fmt(a.travel[1], 2) }}</td>
+                                    <td>{{ fmt(a.hidden, 3) }}</td>
+                                    <td v-if="guide.recovery.simulation">
+                                        {{ fmt(guide.recovery.simulation.residual[a.id] ?? 0, 4) }}
+                                    </td>
+                                    <td v-if="guide.recovery.monte_carlo">
+                                        {{
+                                            fmt(guide.recovery.monte_carlo.residual[i]?.rms ?? 0, 4)
+                                        }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p v-if="guide.recovery.simulation" class="note">
+                        {{
+                            tr('benchLab.simulationSummary', {
+                                found: guide.recovery.simulation.found
+                                    ? tr('benchLab.beamFound')
+                                    : tr('benchLab.beamLost'),
+                                iterations: guide.recovery.simulation.iterations,
+                                points: guide.recovery.simulation.scan?.points ?? 0,
+                                rms:
+                                    guide.recovery.simulation.readout_rms === null
+                                        ? '—'
+                                        : guide.recovery.simulation.readout_rms.toExponential(2),
+                            })
+                        }}
+                        <template v-if="guide.recovery.simulation.saturated.length">
+                            · {{ tr('benchLab.saturated') }}:
+                            {{ guide.recovery.simulation.saturated.join(', ') }}</template
+                        >
+                    </p>
+                    <p v-if="guide.recovery.monte_carlo" class="note">
+                        {{
+                            tr('benchLab.monteCarloSummary', {
+                                seed: guide.recovery.monte_carlo.seed,
+                                recovered: guide.recovery.monte_carlo.recovered,
+                                samples: guide.recovery.monte_carlo.samples,
+                                scanned: guide.recovery.monte_carlo.scanned,
+                                lost: guide.recovery.monte_carlo.lost,
+                            })
+                        }}
+                    </p>
+                    <p class="note">
+                        {{
+                            tr('benchLab.recoveryAssumptions', {
+                                stroke: guide.recovery.mount_stroke_mm,
+                            })
+                        }}
+                    </p>
+                </div>
             </template>
         </div>
 

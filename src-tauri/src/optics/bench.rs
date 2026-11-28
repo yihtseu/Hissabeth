@@ -78,11 +78,64 @@ pub struct Bench {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 128))]
     pub pending: Vec<PendingInput>,
+    /// Alignment-recovery study run with the alignment guide: an initial
+    /// misalignment to recover from, the axes scanned when the beam is lost
+    /// and a seeded Monte Carlo of misalignments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoverySpec>,
     #[schemars(range(min = 1, max = 128))]
     pub max_interactions: usize,
     #[schemars(range(min = 0.0, max = 1.0))]
     pub min_power: f64,
 }
+/// The alignment-recovery study. Actuator IDs are `<element>:pitch` and
+/// `<element>:yaw` for every reflective element with a declared `screw_tpi`
+/// (in quarter turns of the adjuster), `<stage>:position` (mm) and
+/// `<stage>:pzt` (µm).
+#[derive(schemars::JsonSchema, Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoverySpec {
+    /// Initial misalignment per actuator ID: the physical setting minus the
+    /// knob reading, so the knob must move by its negative within its travel.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub misalignment: BTreeMap<String, f64>,
+    /// Actuators scanned, in order, to find the beam again when a lit
+    /// detector goes dark. Empty scans every mount axis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 8))]
+    pub scan: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monte_carlo: Option<MonteCarloSpec>,
+}
+/// Normal misalignments drawn from an explicit seed.
+#[derive(schemars::JsonSchema, Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonteCarloSpec {
+    pub seed: u32,
+    #[schemars(range(min = 1, max = 256))]
+    pub samples: usize,
+    /// Standard deviation of each mount axis, in quarter turns.
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub sigma_quarter_turns: f64,
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub sigma_stage_mm: f64,
+    #[serde(default)]
+    #[schemars(range(min = 0.0, max = 1000.0))]
+    pub sigma_pzt_um: f64,
+}
+/// One declared actuator degree of freedom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Actuator {
+    /// Mount tilt of `elements[index]` about rotation axis 1 (pitch) or 2 (yaw).
+    Tilt {
+        element: usize,
+        axis: usize,
+    },
+    Stage(usize),
+    Pzt(usize),
+}
+
 /// A drawing note placed beside an element or source, or along a named branch.
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1661,6 +1714,67 @@ impl Bench {
         }
     }
 
+    /// The declared actuators with their IDs, in element then stage order.
+    pub(crate) fn actuators(&self) -> Vec<(String, Actuator)> {
+        let mut out = Vec::new();
+        for (index, e) in self.elements.iter().enumerate() {
+            if e.screw_tpi.is_some() && ports(e.kind).contains(&"reflected") {
+                for (axis, name) in [(1, "pitch"), (2, "yaw")] {
+                    out.push((
+                        format!("{}:{name}", e.id),
+                        Actuator::Tilt {
+                            element: index,
+                            axis,
+                        },
+                    ));
+                }
+            }
+        }
+        for (index, stage) in self.stages.iter().enumerate() {
+            out.push((format!("{}:position", stage.id), Actuator::Stage(index)));
+            if stage.pzt.is_some() {
+                out.push((format!("{}:pzt", stage.id), Actuator::Pzt(index)));
+            }
+        }
+        out
+    }
+
+    fn check_recovery(&self) -> Result<(), String> {
+        let Some(spec) = &self.recovery else {
+            return Ok(());
+        };
+        let ids: HashSet<_> = self.actuators().into_iter().map(|(id, _)| id).collect();
+        for (id, value) in &spec.misalignment {
+            if !ids.contains(id) || !value.is_finite() || value.abs() > 1e4 {
+                return Err(format!(
+                    "Recovery misalignment {id:?}: name a declared actuator (<element>:pitch or :yaw with screw_tpi, <stage>:position, <stage>:pzt) with a finite value"
+                ));
+            }
+        }
+        let mut seen = HashSet::new();
+        for id in &spec.scan {
+            if !ids.contains(id) || !seen.insert(id) || spec.scan.len() > 8 {
+                return Err(format!(
+                    "Recovery scan {id:?}: name at most 8 distinct declared actuators"
+                ));
+            }
+        }
+        if let Some(mc) = &spec.monte_carlo
+            && (!(1..=256).contains(&mc.samples)
+                || ![mc.sigma_quarter_turns, mc.sigma_stage_mm, mc.sigma_pzt_um]
+                    .iter()
+                    .all(|s| s.is_finite() && *s >= 0.)
+                || mc.sigma_quarter_turns > 100.
+                || mc.sigma_stage_mm > 100.
+                || mc.sigma_pzt_um > 1000.)
+        {
+            return Err(
+                "Recovery Monte Carlo needs 1–256 samples and finite non-negative sigmas".into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolved_stages(&self) -> Result<Cow<'_, Self>, String> {
         Ok(self.with_stage_poses(&self.stage_poses()?))
     }
@@ -2186,6 +2300,7 @@ impl Bench {
                 ));
             }
         }
+        self.check_recovery()?;
         let mut marked = HashSet::new();
         for (index, input) in self.pending.iter().enumerate() {
             let applies = match element(&input.target) {
@@ -4370,6 +4485,7 @@ pub fn example() -> Bench {
         relays: vec![],
         annotations: vec![],
         pending: vec![],
+        recovery: None,
         max_interactions: 32,
         min_power: 1e-8,
     }

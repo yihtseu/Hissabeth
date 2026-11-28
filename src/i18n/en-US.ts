@@ -2256,6 +2256,23 @@ export default {
         buildSteps: 'Step-by-step lab build & alignment order',
         instruction: 'Lab instruction',
         screwSensitivity: 'Kinematic mount screw sensitivity (¼ turn)',
+        recoverability: 'Alignment recoverability',
+        recoveryRank: 'Rank {rank}/{n} ({resolvable} resolvable), condition number {cond}',
+        unresolved: 'Not resolved by the readouts',
+        unit: 'Unit',
+        travel: 'Travel',
+        hidden: 'Unobservable share',
+        residual: 'Residual',
+        mcRms: 'Monte Carlo residual RMS',
+        beamFound: 'beam found',
+        beamLost: 'beam lost',
+        saturated: 'Saturated',
+        simulationSummary:
+            'Simulated alignment: {found}, {iterations} iteration(s), {points} scan point(s), readout RMS {rms} σ',
+        monteCarloSummary:
+            'Monte Carlo (seed {seed}): recovered {recovered}/{samples}, scanned {scanned}, beam not found {lost}',
+        recoveryAssumptions:
+            'Assumes ±{stroke} mm of adjuster stroke per kinematic mount; power is incoherent ray power, see bench_readout for interference fringes.',
         downstream: 'Downstream target',
         searchCatalog: 'Search parts (e.g. KM100, PBS, LA1509)…',
         allKinds: 'All component kinds',

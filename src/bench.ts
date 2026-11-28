@@ -295,6 +295,8 @@ export interface Bench {
     annotations?: BenchAnnotation[];
     /** Placeholder parameters awaiting the user's value (from a reference image). */
     pending?: BenchPendingInput[];
+    /** Alignment recoverability: a misalignment to align away and a seeded Monte Carlo. */
+    recovery?: BenchRecoverySpec;
     max_interactions: number;
     min_power: number;
 }
@@ -318,6 +320,68 @@ export type BenchPendingField =
     | 'power'
     | 'beam_radius'
     | 'waist';
+/**
+ * Actuators are `<element>:pitch` / `:yaw` (mounts with screw_tpi, quarter
+ * turns), `<stage>:position` (mm) and `<stage>:pzt` (µm).
+ */
+export interface BenchRecoverySpec {
+    /** Physical setting minus knob reading, per actuator. */
+    misalignment?: Record<string, number>;
+    /** Actuators searched when the beam is lost (≤ 8; default every mount axis). */
+    scan?: string[];
+    monte_carlo?: {
+        seed: number;
+        samples: number;
+        sigma_quarter_turns: number;
+        sigma_stage_mm?: number;
+        sigma_pzt_um?: number;
+    };
+}
+/** Recoverability of the declared actuators from detector centroids and power. */
+export interface BenchRecovery {
+    centroid_sigma_mm: number;
+    power_sigma: number;
+    mount_stroke_mm: number;
+    actuators: {
+        id: string;
+        unit: string;
+        scale: number;
+        travel: [number, number];
+        nominal: number;
+        difference: 'central' | 'forward' | 'backward' | 'none' | 'lost';
+        hidden: number;
+    }[];
+    readouts: { id: string; unit: string; sigma: number; nominal: number }[];
+    jacobian: number[][];
+    singular_values: number[];
+    rank: number;
+    resolvable_rank: number;
+    condition_number: number | null;
+    observable_condition_number: number | null;
+    unobservable: { singular_value: number; components: [string, number][] }[];
+    unresolved: string[];
+    simulation?: {
+        misalignment: Record<string, number>;
+        scan?: { actuators: string[]; steps: number[]; points: number; found: boolean };
+        found: boolean;
+        iterations: number;
+        knobs: Record<string, number>;
+        residual: Record<string, number>;
+        readout_rms: number | null;
+        saturated: string[];
+    };
+    monte_carlo?: {
+        seed: number;
+        samples: number;
+        recovered: number;
+        scanned: number;
+        lost: number;
+        residual: { id: string; rms: number; max_abs: number; saturated: number }[];
+        readout_rms_p50: number | null;
+        readout_rms_p90: number | null;
+        readout_rms_max: number | null;
+    };
+}
 /** A placeholder on an element or source the user still has to supply. */
 export interface BenchPendingInput {
     target: string;
@@ -811,6 +875,7 @@ export interface BenchAlignmentGuide {
             spot_shift_mm_per_quarter_turn: number;
         }[];
     }[];
+    recovery?: BenchRecovery;
     safety_notes: string[];
 }
 /** Blueprint file formats of bench_export_blueprint and artifact_start. */

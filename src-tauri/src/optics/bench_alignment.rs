@@ -258,7 +258,11 @@ fn squared(values: &[f64]) -> f64 {
     values.iter().map(|v| v * v).sum()
 }
 
-fn least_squares(columns: &[Vec<f64>], residual: &[f64], damping: f64) -> Option<Vec<f64>> {
+pub(super) fn least_squares(
+    columns: &[Vec<f64>],
+    residual: &[f64],
+    damping: f64,
+) -> Option<Vec<f64>> {
     let product = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
     let mut rows: Vec<Vec<_>> = columns
         .iter()

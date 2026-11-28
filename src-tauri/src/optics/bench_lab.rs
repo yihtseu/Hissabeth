@@ -30,6 +30,8 @@ pub(crate) mod field;
 mod layout;
 #[path = "bench_layout3d.rs"]
 pub(crate) mod layout3d;
+#[path = "bench_recovery.rs"]
+mod recovery;
 #[path = "bench_relay.rs"]
 mod relay;
 use alignment_solver::{AimResidual, Combiner, Separation, measure};
@@ -3150,6 +3152,10 @@ struct SpotShift {
 pub(crate) struct Guide {
     steps: Vec<Step>,
     sensitivities: Vec<Sensitivity>,
+    /// Which declared actuators the detector readouts resolve, with an
+    /// optional simulated alignment and Monte Carlo (`bench.recovery`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<recovery::Recovery>,
     safety_notes: &'static [&'static str],
 }
 
@@ -3305,6 +3311,7 @@ fn guide<'a>(bench: &'a Bench, gaussian: &'a Envelope<'_>) -> Result<Guide, Stri
     Ok(Guide {
         steps,
         sensitivities,
+        recovery: None,
         safety_notes: SAFETY_NOTES,
     })
 }
@@ -3317,7 +3324,9 @@ pub(crate) fn alignment(bench: &Bench, system: &System) -> Result<Guide, String>
     let bench = scene.as_ref();
     let trace = center_trace(bench, system)?;
     let gaussian = envelope(bench, system, &trace)?;
-    guide(bench, &gaussian)
+    let mut guide = guide(bench, &gaussian)?;
+    guide.recovery = recovery::recovery(bench, system)?;
+    Ok(guide)
 }
 
 pub(crate) const FORMATS: &[&str] = &[
@@ -4599,6 +4608,9 @@ fn alignment_md(bench: &Bench, system: &System, gaussian: &Envelope<'_>) -> Resu
             )
             .unwrap();
         }
+    }
+    if let Some(recovery) = recovery::recovery(bench, system)? {
+        out.push_str(&recovery::markdown(&recovery, markdown_cell));
     }
     out.push_str("\n## Lab clearance warnings\n\n");
     let mut findings = check
@@ -8462,6 +8474,45 @@ mod tests {
                 .unwrap()
                 .position,
             [300., 200., 155.]
+        );
+        // A pending layer height on a periscope mirror carried by a vertical
+        // stage leaves the recoverability analysis of the guide working.
+        let mut staged = result.bench.clone();
+        let pu = staged.elements.iter().find(|e| e.id == "PU").unwrap();
+        staged.stages.push(Stage {
+            id: "lift".into(),
+            members: vec!["PU".into()],
+            reference_pose: [(
+                "PU".to_owned(),
+                StagePose {
+                    position: pu.position,
+                    rotation: pu.rotation(),
+                },
+            )]
+            .into(),
+            axis: [0., 0., 1.],
+            travel: [-1., 1.],
+            position_mm: 0.,
+            pzt: None,
+        });
+        staged.pending = vec![pending("PU", PendingField::PositionZ)];
+        staged.validate().unwrap();
+        let guide = alignment_guide(&staged, &system).unwrap();
+        let lift = guide["recovery"]["actuators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|a| a["id"] == "lift:position")
+            .unwrap();
+        // Lifting the upper mirror raises the outgoing beam one for one.
+        assert!(
+            (guide["recovery"]["jacobian"][1][lift]
+                .as_f64()
+                .unwrap()
+                .abs()
+                - 1.)
+                .abs()
+                < 1e-6
         );
         // Aiming places the upper mirror over the lower one, and a mirror off
         // any layer at the height of the beam it meets: no input can hold.

@@ -2171,6 +2171,23 @@ export default {
         buildSteps: '实验室分步搭建与准直顺序',
         instruction: '装调说明',
         screwSensitivity: '调整架微调螺丝灵敏度（旋转 1/4 圈）',
+        recoverability: '装调可恢复性',
+        recoveryRank: '秩 {rank}/{n}（可分辨 {resolvable}），条件数 {cond}',
+        unresolved: '读数无法分辨',
+        unit: '单位',
+        travel: '行程',
+        hidden: '不可观测份额',
+        residual: '残差',
+        mcRms: '蒙特卡洛残差 RMS',
+        beamFound: '已找回光束',
+        beamLost: '光束丢失',
+        saturated: '饱和',
+        simulationSummary:
+            '模拟装调：{found}，迭代 {iterations} 次，扫描 {points} 点，读数 RMS {rms} σ',
+        monteCarloSummary:
+            '蒙特卡洛（种子 {seed}）：恢复 {recovered}/{samples}，需扫描 {scanned}，未找回 {lost}',
+        recoveryAssumptions:
+            '假设镜架调节螺丝行程为 ±{stroke} mm；功率为非相干光线功率，干涉条纹请查看 bench_readout。',
         downstream: '下游目标',
         searchCatalog: '搜索型号（如 KM100、PBS、LA1509）…',
         allKinds: '全部器件类型',
