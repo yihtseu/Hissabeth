@@ -90,6 +90,9 @@ export interface BenchElement {
     lens_form?: 'symmetric' | 'plano' | null;
     /** Scalar phase on transmitted outputs: exactly one of radians or waves. */
     phase?: BenchPhasePlate | null;
+    /** Declared splitter field phases (rad); without them π/2 on reflection, 0 on
+     * transmission. The engine rejects a non-passive pair. */
+    splitter_phase?: { reflected_rad: number; transmitted_rad: number } | null;
     /** Height layer ID. Its height fixes Z, except on periscope mirrors. */
     layer?: string | null;
     /** Field action on apertures and mirrors. Only `nd` changes traced power; the rest act in bench_field. */
@@ -611,7 +614,14 @@ export interface BenchLabIssue {
 export interface BenchValueBasis {
     kind: 'model' | 'lower_bound' | 'upper_bound' | 'estimate';
     assumptions?: {
-        code: 'thin_splitter' | 'thin_lens' | 'thin_plate' | 'paraxial' | 'in_phase_launch';
+        code:
+            | 'thin_splitter'
+            | 'thin_lens'
+            | 'thin_plate'
+            | 'paraxial'
+            | 'in_phase_launch'
+            | 'thin_filter'
+            | 'symmetric_splitter';
         elements?: string[];
     }[];
     omitted?: { code: 'band_enclosure'; detail: string }[];
@@ -1251,6 +1261,8 @@ export interface BenchReadoutReading {
         imag: number;
         modes: { index: string; real: number; imag: number }[];
     }[];
+    /** Basis of the interference between arms; absent for a plain model value. */
+    phase_basis?: BenchValueBasis;
     warnings: string[];
 }
 export interface BenchFieldReading {
@@ -1272,6 +1284,8 @@ export interface BenchFieldReading {
     contrast: number;
     arms: BenchFieldArm[];
     pairs: { arms: [number, number]; coherence: number; correlation: number }[];
+    /** Basis of the interference between arms; absent for a plain model value. */
+    phase_basis?: BenchValueBasis;
     sampling: {
         window_mm: [number, number];
         max_angle_mrad: number;

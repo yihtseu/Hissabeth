@@ -2,11 +2,11 @@
 use super::{
     System,
     bench::{
-        self, Assertion, AssertionKind, AssertionUnit, BalancedPair, Bench, Branch, BranchPath,
-        BranchReport, Connection, DispersionQuantity, Element, FieldProfile, FieldSampling,
-        GlassPass, Kind, LensForm, ModeBasis, ModeFamily, ModeNormalization, Mount, PathBreak,
-        PhasePlate, Polarization, Port, Quadrature, Readout, ReadoutPort, Region, RegionShape,
-        RelayCheckKind, Stage, StagePose, StagePzt, Trace, next_beam,
+        self, Action, Assertion, AssertionKind, AssertionUnit, BalancedPair, Bench, Branch,
+        BranchPath, BranchReport, Connection, DispersionQuantity, Element, FieldProfile,
+        FieldSampling, GlassPass, Kind, LensForm, ModeBasis, ModeFamily, ModeNormalization, Mount,
+        PathBreak, PhasePlate, Polarization, Port, Quadrature, Readout, ReadoutPort, Region,
+        RegionShape, RelayCheckKind, Stage, StagePose, StagePzt, Trace, next_beam,
     },
     blueprint_render,
     interval::{Dual, Iv, Real},
@@ -429,6 +429,7 @@ fn mount_element(id: &str, hardware: Hardware, position: V3, normal: V3) -> Elem
         substrate: None,
         lens_form: hardware.lens_form.filter(|_| hardware.kind == Kind::Lens),
         phase: None,
+        splitter_phase: None,
         layer: None,
         action: None,
         readout: None,
@@ -615,10 +616,13 @@ pub fn template(name: &str) -> Result<Bench, String> {
             // BS0 splits signal (transmitted, +x) from local oscillator (reflected,
             // +y). Tap chains along the row and column feed four combiners on the
             // diagonal, so each combiner sees equal signal and LO path lengths and
-            // reflection counts. A combiner's transmitted LO carries the port phase
-            // (0, π, π/2, 3π/2); steering mirrors fold the four +x outputs straight
-            // down (−y) onto separate ROIs of one camera at normal incidence, so
-            // I+ − I− ∝ cos φ and Q+ − Q− ∝ sin φ for a signal phase φ on BS0.
+            // reflection counts. A phase plate on each LO feed just before its
+            // combiner sets the port phase (0, π, π/2, 3π/2): a plate on the
+            // combiner itself would shift its transmission for both inputs and
+            // make it create power. Steering mirrors fold the four +x outputs
+            // straight down (−y) onto separate ROIs of one camera at normal
+            // incidence, so I+ − I− ∝ cos φ and Q+ − Q− ∝ sin φ for a signal
+            // phase φ on the signal arm.
             scene.sources[0].position = [50., 150., 75.];
             scene.sources[0].polarization = None;
             scene.sources[0].field = Some(FieldSampling {
@@ -653,7 +657,10 @@ pub fn template(name: &str) -> Result<Bench, String> {
                 };
                 element(format!("TS{}", k + 1), part, at(x, 150.), FOLD, tap, 0.);
                 element(format!("TL{}", k + 1), part, at(150., x), FOLD, tap, 0.);
-                element(format!("C{port}"), SPLITTER, at(x, x), FOLD, 0.5, phase);
+                element(format!("C{port}"), SPLITTER, at(x, x), FOLD, 0.5, 0.);
+                if phase != 0. {
+                    element(format!("P{port}"), MASK, at(x - 37.5, x), X, 0., phase);
+                }
                 // The combiner's +y output (signal transmitted, LO reflected)
                 // carries the complementary fringe; dump it before the next LO row.
                 dumps.push(mount_element(
@@ -717,9 +724,16 @@ pub fn template(name: &str) -> Result<Bench, String> {
             edge("BS0", "reflected", "TL1");
             for k in 1..=4 {
                 let port = HYBRID_PORTS[k - 1].0;
+                let (phase, combiner) = (HYBRID_PORTS[k - 1].1, format!("C{port}"));
                 for chain in ["TS", "TL"] {
                     let tap = format!("{chain}{k}");
-                    edge(&tap, "reflected", &format!("C{port}"));
+                    if chain == "TL" && phase != 0. {
+                        let plate = format!("P{port}");
+                        edge(&tap, "reflected", &plate);
+                        edge(&plate, "out", &combiner);
+                    } else {
+                        edge(&tap, "reflected", &combiner);
+                    }
                     if k < 4 {
                         edge(&tap, "transmitted", &format!("{chain}{}", k + 1));
                     }
@@ -1873,6 +1887,13 @@ pub(crate) enum AssumptionCode {
     /// Sources of one coherence group launch in phase, each at its own
     /// position: an OPL difference between their arms counts from the launches.
     InPhaseLaunch,
+    /// An ND filter, grey mask or partly transmitting region on an aperture
+    /// without a substrate attenuates with no thickness and no phase: the glass
+    /// or film a real one puts on the path is left out.
+    ThinFilter,
+    /// A splitter or PBS without `splitter_phase` is lossless and symmetric:
+    /// π/2 on reflection, 0 on transmission.
+    SymmetricSplitter,
 }
 
 #[derive(schemars::JsonSchema, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1944,6 +1965,27 @@ impl Basis {
     }
 }
 
+/// One crossing of a thin element. Two crossings add the same unmodelled
+/// phase when they name the same element and `port`; a crossing without a
+/// `key` never matches another, not even one of the same element.
+#[derive(Clone, PartialEq)]
+struct Crossing {
+    element: String,
+    key: Option<String>,
+}
+
+impl Crossing {
+    fn of(element: &Element) -> Self {
+        Self::at(element, "")
+    }
+    fn at(element: &Element, port: &str) -> Self {
+        Self {
+            element: element.id.clone(),
+            key: Some(port.into()),
+        }
+    }
+}
+
 /// Thin elements an arm crosses. Its ports list each element it meets as a
 /// run of input and output ports; the final run, the endpoint input where the
 /// comparison is made, is not crossed.
@@ -1952,50 +1994,128 @@ struct ThinCrossings {
     splitters: Vec<String>,
     /// Thin lenses and substrate-less waveplates and polarizers: glass a real
     /// element would add to this arm.
-    lenses: Vec<String>,
-    plates: Vec<String>,
+    lenses: Vec<Crossing>,
+    plates: Vec<Crossing>,
+    /// Substrate-less attenuators, whose phase the model does not define: a
+    /// uniform ND (matched by element), a partly transmitting region (matched
+    /// by region port) and a grey mask, whose transmission and so its unknown
+    /// phase vary across the aperture: matched only on the propagation two
+    /// arms share before they part, where both meet it at the same place. An
+    /// element with both a region and an action contributes both.
+    filters: Vec<Crossing>,
+    /// Outputs left through splitters without declared phases.
+    symmetric: Vec<Crossing>,
 }
 
-fn thin_crossings(bench: &Bench, path: &BranchPath) -> ThinCrossings {
+/// The filter crossings of a run of ports through `e` where `e` attenuates
+/// without a modelled phase: a partly transmitting region the run leaves by,
+/// and an ND or a mask whose used values include a partial transmission.
+/// `shared` names the run's place on propagation the compared arm shares,
+/// where a grey mask adds both arms the same phase.
+fn filter(e: &Element, run: &[Port], shared: Option<usize>) -> Vec<Crossing> {
+    let partial = |v: f64| v > 0. && v < 1.;
+    let mut found = vec![];
+    if let Some(r) = e
+        .regions
+        .iter()
+        .find(|r| run.iter().any(|p| p.port == r.port))
+        && partial(r.transmittance)
+    {
+        found.push(Crossing::at(e, &r.port));
+    }
+    let grey = || Crossing {
+        element: e.id.clone(),
+        key: shared.map(|at| format!("@{at}")),
+    };
+    match &e.action {
+        Some(Action::Nd { od }) if *od > 0. => found.push(Crossing::of(e)),
+        Some(Action::Mask {
+            shape: Some(_),
+            inside,
+            outside,
+            ..
+        }) if partial(*inside) || partial(*outside) => found.push(grey()),
+        Some(Action::Mask {
+            shape: None,
+            matrix: Some(rows),
+            outside,
+            ..
+        }) if partial(*outside) || rows.iter().flatten().any(|v| partial(*v)) => found.push(grey()),
+        _ => {}
+    }
+    found
+}
+
+/// How many leading ports two arms share: the propagation from one source
+/// before they part.
+fn shared_ports(a: &BranchPath, b: &BranchPath) -> usize {
+    if a.source != b.source || a.start_segment != b.start_segment {
+        return 0;
+    }
+    a.ports
+        .iter()
+        .zip(&b.ports)
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+/// The thin crossings of `path`, whose first `shared` ports it shares with
+/// the arm it is compared with.
+fn thin_crossings(bench: &Bench, path: &BranchPath, shared: usize) -> ThinCrossings {
     let mut crossings = ThinCrossings {
         splitters: vec![],
         lenses: vec![],
         plates: vec![],
+        filters: vec![],
+        symmetric: vec![],
     };
     let mut runs: Vec<&[Port]> = path.ports.chunk_by(|a, b| a.element == b.element).collect();
     if path.interruption.is_none() {
         runs.pop();
     }
+    let mut start = 0;
     for run in runs {
+        let at = start;
+        start += run.len();
         let Some(e) = bench.elements.iter().find(|e| e.id == run[0].element) else {
             continue;
         };
+        if matches!(e.kind, Kind::Splitter | Kind::Pbs) && e.splitter_phase.is_none() {
+            crossings.symmetric.extend(
+                run.iter()
+                    .filter(|p| p.port == "reflected" || p.port == "transmitted")
+                    .map(|p| Crossing::at(e, &p.port)),
+            );
+        }
         if e.substrate.is_some() {
             continue;
         }
+        crossings
+            .filters
+            .extend(filter(e, run, (start <= shared).then_some(at)));
         match e.kind {
             Kind::Splitter | Kind::Pbs if run.iter().any(|p| p.port == "transmitted") => {
                 crossings.splitters.push(e.id.clone())
             }
-            Kind::Lens => crossings.lenses.push(e.id.clone()),
-            Kind::Waveplate | Kind::Polarizer => crossings.plates.push(e.id.clone()),
+            Kind::Lens => crossings.lenses.push(Crossing::of(e)),
+            Kind::Waveplate | Kind::Polarizer => crossings.plates.push(Crossing::of(e)),
             _ => {}
         }
     }
     crossings
 }
 
-/// Removes the elements both lists hold (one crossing each), so what is left
-/// is the glass one arm has and the other lacks.
-fn unmatched(a: &[String], b: &[String]) -> [Vec<String>; 2] {
+/// Removes the crossings both lists share (one each), so what is left is the
+/// unmodelled phase one arm has and the other lacks.
+fn unmatched(a: &[Crossing], b: &[Crossing]) -> [Vec<Crossing>; 2] {
     let mut rest = b.to_vec();
     let mut only_a = Vec::new();
-    for id in a {
-        match rest.iter().position(|r| r == id) {
+    for c in a {
+        match rest.iter().position(|r| c.key.is_some() && r == c) {
             Some(i) => {
                 rest.remove(i);
             }
-            None => only_a.push(id.clone()),
+            None => only_a.push(c.clone()),
         }
     }
     [only_a, rest]
@@ -2007,29 +2127,30 @@ fn sorted_unique(mut ids: Vec<String>) -> Vec<String> {
     ids
 }
 
+fn elements(crossings: impl IntoIterator<Item = Crossing>) -> Vec<String> {
+    sorted_unique(crossings.into_iter().map(|c| c.element).collect())
+}
+
 /// The basis of a two-arm comparison, first arm minus second. Glass a thin
 /// element leaves out only ever lengthens its arm's optical path, so omitted
 /// glass on one arm bounds the difference from that side; on both arms it
 /// leaves an estimate. `bounded` is false for quantities whose sign the
 /// omitted glass does not fix (dispersion): any omission is an estimate.
 fn comparison_basis(bench: &Bench, paths: [&BranchPath; 2], bounded: bool) -> Basis {
-    let [a, b] = paths.map(|path| thin_crossings(bench, path));
-    let thick = |c: &ThinCrossings| [c.lenses.clone(), c.plates.clone()].concat();
-    let [only_a, only_b] = unmatched(&thick(&a), &thick(&b));
-    let kind = match (only_a.is_empty(), only_b.is_empty()) {
-        (true, true) => BasisKind::Model,
+    let shared = shared_ports(paths[0], paths[1]);
+    let [a, b] = paths.map(|path| thin_crossings(bench, path, shared));
+    let split = [
+        unmatched(&a.lenses, &b.lenses),
+        unmatched(&a.plates, &b.plates),
+        unmatched(&a.filters, &b.filters),
+    ];
+    let only = |side: usize| split.iter().any(|pair| !pair[side].is_empty());
+    let kind = match (only(0), only(1)) {
+        (false, false) => BasisKind::Model,
         _ if !bounded => BasisKind::Estimate,
-        (false, true) => BasisKind::LowerBound,
-        (true, false) => BasisKind::UpperBound,
-        (false, false) => BasisKind::Estimate,
-    };
-    let unmatched_of = |ids: &[String]| -> Vec<String> {
-        sorted_unique(
-            ids.iter()
-                .filter(|id| only_a.contains(id) || only_b.contains(id))
-                .cloned()
-                .collect(),
-        )
+        (true, false) => BasisKind::LowerBound,
+        (false, true) => BasisKind::UpperBound,
+        (true, true) => BasisKind::Estimate,
     };
     let mut basis = Basis {
         kind,
@@ -2037,16 +2158,59 @@ fn comparison_basis(bench: &Bench, paths: [&BranchPath; 2], bounded: bool) -> Ba
     };
     basis.assume(
         AssumptionCode::ThinSplitter,
-        sorted_unique([a.splitters.clone(), b.splitters.clone()].concat()),
+        sorted_unique([a.splitters, b.splitters].concat()),
     );
-    basis.assume(
-        AssumptionCode::ThinLens,
-        unmatched_of(&[a.lenses, b.lenses].concat()),
-    );
-    basis.assume(
-        AssumptionCode::ThinPlate,
-        unmatched_of(&[a.plates, b.plates].concat()),
-    );
+    let [lenses, plates, filters] = split.map(|pair| elements(pair.concat()));
+    basis.assume(AssumptionCode::ThinLens, lenses);
+    basis.assume(AssumptionCode::ThinPlate, plates);
+    basis.assume(AssumptionCode::ThinFilter, filters);
+    basis
+}
+
+/// The basis of the interference terms of a coherent reading: for every pair
+/// of arms that interfere, a thin element only one of them crosses (or crosses
+/// more often) puts phase on the difference that the model leaves out, so the
+/// reading is an estimate; an element crossed alike by both adds a common
+/// phase that cancels. Splitters without declared phases that the two arms
+/// leave by different outputs are listed as symmetric. `paths` run from the
+/// source, as the fields do.
+pub(crate) fn coherent_basis(
+    bench: &Bench,
+    paths: &[BranchPath],
+    interfere: impl Fn(usize, usize) -> bool,
+) -> Basis {
+    let (mut lenses, mut plates, mut filters, mut symmetric) = (vec![], vec![], vec![], vec![]);
+    for a in 0..paths.len() {
+        for b in a + 1..paths.len() {
+            if !interfere(a, b) {
+                continue;
+            }
+            let shared = shared_ports(&paths[a], &paths[b]);
+            let [x, y] = [a, b].map(|i| thin_crossings(bench, &paths[i], shared));
+            let (x, y) = (&x, &y);
+            for (list, of) in [
+                (&mut lenses, [&x.lenses, &y.lenses]),
+                (&mut plates, [&x.plates, &y.plates]),
+                (&mut filters, [&x.filters, &y.filters]),
+                (&mut symmetric, [&x.symmetric, &y.symmetric]),
+            ] {
+                list.extend(unmatched(of[0], of[1]).concat());
+            }
+        }
+    }
+    let kind = if lenses.is_empty() && plates.is_empty() && filters.is_empty() {
+        BasisKind::Model
+    } else {
+        BasisKind::Estimate
+    };
+    let mut basis = Basis {
+        kind,
+        ..Basis::default()
+    };
+    basis.assume(AssumptionCode::ThinLens, elements(lenses));
+    basis.assume(AssumptionCode::ThinPlate, elements(plates));
+    basis.assume(AssumptionCode::ThinFilter, elements(filters));
+    basis.assume(AssumptionCode::SymmetricSplitter, elements(symmetric));
     basis
 }
 
@@ -6562,6 +6726,218 @@ mod tests {
             (shift.abs() - wavelength * 1e-6 / 8.).abs() < 1e-9,
             "{shift}"
         );
+    }
+
+    #[test]
+    fn a_declared_splitter_phase_must_be_passive() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let with = |id: &str, r: f64, t: f64, edit: &dyn Fn(&mut Element)| {
+            let mut bench = template("mach_zehnder").unwrap();
+            let e = bench.elements.iter_mut().find(|e| e.id == id).unwrap();
+            e.splitter_phase = Some(bench::SplitterPhase {
+                reflected_rad: r,
+                transmitted_rad: t,
+            });
+            edit(e);
+            bench.validate()
+        };
+        let none = &|_: &mut Element| {};
+        // 50:50 needs quadrature, in either sign and any 2π offset.
+        for (r, t) in [
+            (FRAC_PI_2, 0.),
+            (-FRAC_PI_2, 0.),
+            (PI, FRAC_PI_2),
+            (3. * FRAC_PI_2, 0.),
+        ] {
+            with("BS1", r, t, none).unwrap();
+        }
+        let error = with("BS1", 0., 0., none).unwrap_err();
+        assert!(error.contains("BS1 is not passive"), "{error}");
+        // A lossy 40:40 splitter tolerates |cos Δφ| up to 1/4.
+        let lossy = &|e: &mut Element| {
+            e.reflectance = 0.4;
+            e.transmittance = 0.4;
+        };
+        with("BS1", 1.4, 0., lossy).unwrap();
+        assert!(with("BS1", 1., 0., lossy).is_err());
+        // A Fresnel splitter is lossless whatever its scalar split says.
+        let fresnel = &|e: &mut Element| {
+            lossy(e);
+            e.index = Some(1.5);
+        };
+        let error = with("BS1", 1.4, 0., fresnel).unwrap_err();
+        assert!(error.contains("lossless splitter needs"), "{error}");
+        for (id, r) in [("M1", FRAC_PI_2), ("BS1", f64::NAN), ("BS1", 2000.)] {
+            let error = with(id, r, 0., none).unwrap_err();
+            assert!(error.contains("Invalid splitter_phase"), "{error}");
+        }
+    }
+
+    #[test]
+    fn thin_filters_match_only_the_same_uniform_phase() {
+        let mut bench = template("mach_zehnder").unwrap();
+        let open = |id: &str| mount_element(id, MASK, [0.; 3], [1., 0., 0.]);
+        let mask = |id: &str, shape: bool, inside: f64, rows: Vec<Vec<f64>>| Element {
+            action: Some(Action::Mask {
+                shape: shape.then_some(RegionShape::Circle {
+                    center: [0., 0.],
+                    radius: 2.,
+                }),
+                matrix: (!shape).then_some(rows),
+                pitch_um: (!shape).then_some(100.),
+                inside,
+                outside: 0.,
+            }),
+            ..open(id)
+        };
+        let region = |port: &str, transmittance: f64| Region {
+            port: port.into(),
+            shape: RegionShape::Circle {
+                center: [0., 0.],
+                radius: 1.,
+            },
+            transmittance,
+            normal: None,
+        };
+        bench.elements.extend([
+            Element {
+                regions: vec![region("r1", 0.5), region("r2", 0.5)],
+                ..open("A")
+            },
+            mask("G", true, 0.5, vec![]),
+            mask("B", false, 0., vec![vec![0., 1.], vec![1., 0.]]),
+            mount_element("S/1", SPLITTER, [0.; 3], [1., 0., 0.]),
+            Element {
+                regions: vec![region("r1", 1.)],
+                action: Some(Action::Nd { od: 0.3 }),
+                ..open("RN")
+            },
+            Element {
+                action: Some(Action::Nd { od: 0.3 }),
+                ..open("N")
+            },
+        ]);
+        // An ND on a mirror attenuates its reflection.
+        let m1 = bench.elements.iter_mut().find(|e| e.id == "M1").unwrap();
+        m1.action = Some(Action::Nd { od: 0.3 });
+        let path = |crossed: &[(&str, &str)]| BranchPath {
+            source: "S1".into(),
+            wavelength_nm: 633.,
+            start_segment: None,
+            length_mm: 0.,
+            opl_mm: 0.,
+            phase_rad: 0.,
+            glass: vec![],
+            ports: [&[("S1", "out")], crossed, &[("D1", "in")]]
+                .concat()
+                .into_iter()
+                .map(|(e, p)| Port::new(e, p))
+                .collect(),
+            nominal_match: true,
+            interruption: None,
+            end_segment: None,
+            segment_indices: vec![],
+        };
+        let basis = |a: &[(&str, &str)], b: &[(&str, &str)]| {
+            coherent_basis(&bench, &[path(a), path(b)], |_, _| true)
+        };
+        let listed = |basis: &Basis, code: AssumptionCode| {
+            basis
+                .assumptions
+                .iter()
+                .find(|a| a.code == code)
+                .map(|a| a.elements.clone())
+                .unwrap_or_default()
+        };
+        type Arm<'a> = &'a [(&'a str, &'a str)];
+        let cases: [(Arm, Arm, BasisKind, &[&str]); 8] = [
+            (
+                &[("M1", "in"), ("M1", "out")],
+                &[],
+                BasisKind::Estimate,
+                &["M1"],
+            ),
+            (
+                &[("A", "in"), ("A", "r1")],
+                &[("A", "in"), ("A", "r2")],
+                BasisKind::Estimate,
+                &["A"],
+            ),
+            (
+                &[("A", "in"), ("A", "r1")],
+                &[("A", "in"), ("A", "r1")],
+                BasisKind::Model,
+                &[],
+            ),
+            // A grey mask's phase varies across it: common to two arms only
+            // where they have not yet parted.
+            (
+                &[("A", "in"), ("A", "r1"), ("G", "in"), ("G", "out")],
+                &[("A", "in"), ("A", "r2"), ("G", "in"), ("G", "out")],
+                BasisKind::Estimate,
+                &["A", "G"],
+            ),
+            (
+                &[("G", "in"), ("G", "out"), ("A", "in"), ("A", "r1")],
+                &[("G", "in"), ("G", "out"), ("A", "in"), ("A", "r2")],
+                BasisKind::Estimate,
+                &["A"],
+            ),
+            // A clear region does not hide the element's ND.
+            (
+                &[("RN", "in"), ("RN", "r1")],
+                &[],
+                BasisKind::Estimate,
+                &["RN"],
+            ),
+            (&[("B", "in"), ("B", "out")], &[], BasisKind::Model, &[]),
+            // A common ND after the arms combine adds the same phase to both.
+            (
+                &[("N", "in"), ("N", "out")],
+                &[("N", "in"), ("N", "out")],
+                BasisKind::Model,
+                &[],
+            ),
+        ];
+        for (a, b, kind, filters) in cases {
+            let got = basis(a, b);
+            assert_eq!(got.kind, kind, "{a:?} {b:?}: {got:?}");
+            assert_eq!(listed(&got, AssumptionCode::ThinFilter), filters, "{a:?}");
+        }
+        let split = basis(
+            &[("S/1", "in"), ("S/1", "reflected")],
+            &[("S/1", "in"), ("S/1", "transmitted")],
+        );
+        assert_eq!(listed(&split, AssumptionCode::SymmetricSplitter), ["S/1"]);
+    }
+
+    #[test]
+    fn a_phase_plate_on_a_splitter_counts_toward_its_passivity() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let with = |declared: Option<(f64, f64)>, plate: f64| {
+            let mut bench = template("mach_zehnder").unwrap();
+            let at_wavelength_nm = bench.sources[0].wavelength;
+            let e = bench.elements.iter_mut().find(|e| e.id == "BS1").unwrap();
+            e.splitter_phase = declared.map(|(r, t)| bench::SplitterPhase {
+                reflected_rad: r,
+                transmitted_rad: t,
+            });
+            e.phase = Some(PhasePlate {
+                radians: Some(plate),
+                waves: None,
+                at_wavelength_nm,
+            });
+            bench.validate()
+        };
+        // The default symmetric phases plus a π/2 plate on transmission leave
+        // no quadrature between the outputs.
+        let error = with(None, FRAC_PI_2).unwrap_err();
+        assert!(error.contains("BS1 is not passive"), "{error}");
+        assert!(error.contains("its own element"), "{error}");
+        assert!(with(Some((FRAC_PI_2, 0.)), FRAC_PI_2).is_err());
+        // A π plate keeps quadrature, in the other sign.
+        with(None, PI).unwrap();
+        with(Some((FRAC_PI_2, 0.)), PI).unwrap();
     }
 
     #[test]

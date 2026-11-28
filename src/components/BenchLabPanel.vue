@@ -353,6 +353,9 @@ const statusBadge = {
                             tr('benchLab.readings.revision', { revision: r.revision })
                         }}</span>
                     </h4>
+                    <small v-if="r.phase_basis" class="assertion-detail" data-basis>{{
+                        tr('benchLab.readings.basis', { basis: basisText(r.phase_basis) })
+                    }}</small>
                     <table class="modal-heatmap">
                         <thead>
                             <tr>

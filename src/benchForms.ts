@@ -619,6 +619,33 @@ export function setPhase(element: BenchElement, on: boolean): void {
     else delete element.phase;
 }
 
+/** Declare the splitter's output phases, starting from the symmetric π/2 the engine assumes. */
+export function setSplitterPhase(element: BenchElement, on: boolean): void {
+    if (on) element.splitter_phase = { reflected_rad: Math.PI / 2, transmitted_rad: 0 };
+    else delete element.splitter_phase;
+}
+
+/**
+ * Whether the splitter stays passive, as the engine checks (bench.rs):
+ * R + T + 2√(RT)·|cos(φr − φt)| ≤ 1 at each source wavelength, with R = T = ½
+ * for a lossless PBS, coated or Fresnel splitter. φr, φt are the declared
+ * phases or the symmetric π/2, 0; a phase plate on the element adds to φt.
+ */
+export function splitterPassive(element: BenchElement, wavelengths: number[] = []): boolean {
+    const plate = element.phase;
+    if (!element.splitter_phase && !plate) return true;
+    const phase = element.splitter_phase ?? { reflected_rad: Math.PI / 2, transmitted_rad: 0 };
+    const lossless = element.kind === 'pbs' || !!element.coating || element.index != null;
+    const [r, t] = lossless ? [0.5, 0.5] : [element.reflectance, element.transmittance];
+    const design = plate ? (plate.radians ?? 2 * Math.PI * (plate.waves ?? 0)) : 0;
+    const at = wavelengths.length ? wavelengths : [plate?.at_wavelength_nm ?? 1000];
+    return at.every((wavelength) => {
+        const added = plate ? (design * plate.at_wavelength_nm) / wavelength : 0;
+        const cos = Math.abs(Math.cos(phase.reflected_rad - phase.transmitted_rad - added));
+        return r + t + 2 * Math.sqrt(r * t) * cos - 1 <= 1e-9;
+    });
+}
+
 /** The engine's phase plate ranges (bench.rs, element validation). */
 export const PHASE_LIMITS = { radians: 1e6, waves: 1e5 } as const;
 

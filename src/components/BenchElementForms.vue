@@ -17,7 +17,9 @@ import {
     setPhase,
     setPhaseUnit,
     setRegionShape,
+    setSplitterPhase,
     setSubstrate,
+    splitterPassive,
 } from '../benchForms';
 
 const props = defineProps<{ bench: Bench; element: BenchElement; readonly?: boolean }>();
@@ -28,6 +30,12 @@ const regional = computed(() => REGION_KINDS.includes(props.element.kind));
 const coated = computed(() => props.element.kind === 'splitter' || props.element.kind === 'pbs');
 const blocked = computed(() => regionBlock(props.bench, props.element));
 const phaseUnit = computed(() => (props.element.phase?.radians != null ? 'radians' : 'waves'));
+const passive = computed(() =>
+    splitterPassive(
+        props.element,
+        props.bench.sources.map((s) => s.wavelength),
+    ),
+);
 
 function edit(change: () => void): void {
     change();
@@ -180,6 +188,36 @@ function setNormal(region: BenchRegion, on: boolean): void {
             </template>
         </fieldset>
 
+        <fieldset v-if="coated" class="bench-form" data-form="splitter-phase">
+            <legend>
+                <label>
+                    <input
+                        type="checkbox"
+                        :disabled="readonly"
+                        :checked="!!element.splitter_phase"
+                        @change="edit(() => setSplitterPhase(element, checked($event)))"
+                    />
+                    {{ tr('benchForms.splitterPhase') }}
+                </label>
+            </legend>
+            <template v-if="element.splitter_phase">
+                <label v-for="port in ['reflected_rad', 'transmitted_rad'] as const" :key="port">
+                    {{ tr(`benchForms.${port}`) }}
+                    <NumberField
+                        :model-value="element.splitter_phase[port]"
+                        :readonly="readonly"
+                        @update:model-value="
+                            (v: number) => edit(() => (element.splitter_phase![port] = v))
+                        "
+                    />
+                </label>
+            </template>
+            <small v-else class="note">{{ tr('benchForms.symmetricSplitter') }}</small>
+            <small v-if="!passive" class="bench-form-warning" data-passive>{{
+                tr('benchForms.notPassive')
+            }}</small>
+        </fieldset>
+
         <fieldset v-if="regional" class="bench-form" data-form="regions">
             <legend>{{ tr('benchForms.regions') }}</legend>
             <div
@@ -310,3 +348,9 @@ function setNormal(region: BenchRegion, on: boolean): void {
         </fieldset>
     </div>
 </template>
+
+<style scoped>
+.bench-form-warning {
+    color: var(--warning);
+}
+</style>

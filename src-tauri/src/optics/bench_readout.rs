@@ -83,6 +83,9 @@ pub struct ReadoutReading {
     pub normalization: ModeNormalization,
     pub ports: Vec<PortReading>,
     pub signals: Vec<SignalReading>,
+    /// Basis of the interference between arms, as in `bench_field`.
+    #[serde(default, skip_serializing_if = "super::super::Basis::is_plain")]
+    pub phase_basis: super::super::Basis,
     pub warnings: Vec<String>,
 }
 
@@ -299,7 +302,12 @@ pub(crate) fn readout(
         realizations: Some(realizations),
         arrays: false,
     };
-    let arms = select(bench, &trace, &request)?
+    let selected = select(bench, &trace, &request)?;
+    let paths: Vec<super::BranchPath> = selected
+        .iter()
+        .map(|(_, p)| p.rooted_at(bench, &trace.segments, None))
+        .collect();
+    let arms = selected
         .into_iter()
         .map(|(label, path)| arm(bench, system, &trace, label, path))
         .collect::<Result<Vec<_>, _>>()?;
@@ -458,6 +466,14 @@ pub(crate) fn readout(
             Ok(Some((members, coupling, reference, plane)))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // Arms interfere in the reading only within an ROI they both reach.
+    let phase_basis = super::super::coherent_basis(bench, &paths, |a, b| {
+        super::coherence(&arms[a], &arms[b]) > 0.
+            && plans
+                .iter()
+                .flatten()
+                .any(|(members, ..)| members.contains(&a) && members.contains(&b))
+    });
     let mut ports = Vec::new();
     let mut screens = Screens::new();
     let mut band = Band {
@@ -573,6 +589,7 @@ pub(crate) fn readout(
         normalization: config.modes.normalization,
         ports,
         signals,
+        phase_basis,
         warnings,
     })
 }
@@ -801,7 +818,7 @@ fn signals(config: &Readout, ports: &[PortReading]) -> Vec<SignalReading> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{DETECTOR, LENS, MIRROR, mount_element, template};
+    use super::super::super::{DETECTOR, LENS, MASK, MIRROR, mount_element, template};
     use super::*;
     use crate::optics::bench::{
         BalancedPair, Branch, Connection, CustomMode, FieldProfile, FieldSampling, ModeBasis,
@@ -809,14 +826,27 @@ mod tests {
         ReadoutPort,
     };
 
+    /// The modal hybrid with a signal phase plate PS between BS0 and TS1.
     fn hybrid(phi: f64) -> Bench {
         let mut bench = template("modal_hybrid").unwrap();
         let at_wavelength_nm = bench.sources[0].wavelength;
-        let bs0 = bench.elements.iter_mut().find(|e| e.id == "BS0").unwrap();
-        bs0.phase = Some(PhasePlate {
+        let mut plate = mount_element("PS", MASK, [190., 150., 75.], [1., 0., 0.]);
+        plate.phase = Some(PhasePlate {
             radians: Some(phi),
             waves: None,
             at_wavelength_nm,
+        });
+        bench.elements.push(plate);
+        let feed = bench
+            .connections
+            .iter_mut()
+            .find(|c| c.from == "BS0" && c.port == "transmitted")
+            .unwrap();
+        feed.to = "PS".into();
+        bench.connections.push(Connection {
+            from: "PS".into(),
+            port: "out".into(),
+            to: "TS1".into(),
         });
         bench
     }
@@ -1453,6 +1483,71 @@ mod tests {
         assert!(
             m_res < 1e-6 * ma.hypot(mb) && wrap((-mb).atan2(ma) - theta).abs() < 1e-6,
             "{m_res} {ma} {mb}"
+        );
+    }
+
+    #[test]
+    fn declaring_the_symmetric_splitter_phases_drops_the_assumption_only() {
+        use crate::optics::bench::SplitterPhase;
+        use crate::optics::bench_lab::{AssumptionCode, BasisKind};
+        let system = System::default();
+        let assumed = readout(&hybrid(0.7), &system, "CAM", None).unwrap();
+        assert_eq!(assumed.phase_basis.kind, BasisKind::Model);
+        let listed: Vec<_> = assumed
+            .phase_basis
+            .assumptions
+            .iter()
+            .map(|a| (a.code, a.elements.len()))
+            .collect();
+        assert_eq!(listed, [(AssumptionCode::SymmetricSplitter, 11)]);
+        let mut declared = hybrid(0.7);
+        for e in &mut declared.elements {
+            if matches!(e.kind, Kind::Splitter | Kind::Pbs) {
+                e.splitter_phase = Some(SplitterPhase {
+                    reflected_rad: PI / 2.,
+                    transmitted_rad: 0.,
+                });
+            }
+        }
+        let stated = readout(&declared, &system, "CAM", None).unwrap();
+        assert!(stated.phase_basis.is_plain(), "{:?}", stated.phase_basis);
+        // Declaring the phases the engine assumed changes no number, to the bit.
+        let bits = |r: &ReadoutReading| {
+            let mut bits = vec![];
+            for port in &r.ports {
+                bits.push(port.power.to_bits());
+                for m in &port.modes {
+                    bits.extend([m.intensity.to_bits(), m.fraction.to_bits()]);
+                }
+            }
+            for signal in &r.signals {
+                bits.extend([signal.real.to_bits(), signal.imag.to_bits()]);
+                for m in &signal.modes {
+                    bits.extend([m.real.to_bits(), m.imag.to_bits()]);
+                }
+            }
+            bits
+        };
+        assert!(!bits(&assumed).is_empty());
+        assert_eq!(bits(&assumed), bits(&stated));
+    }
+
+    #[test]
+    fn arms_in_different_rois_do_not_compare_phases() {
+        use crate::optics::bench::Action;
+        use crate::optics::bench_lab::BasisKind;
+        // An ND on the Q− fold mirror is crossed by both arms reaching the Q−
+        // ROI, so its phase cancels there; arms reaching other ROIs never
+        // interfere with them in the reading.
+        let mut bench = hybrid(0.7);
+        let fold = bench.elements.iter_mut().find(|e| e.id == "KQ-").unwrap();
+        fold.action = Some(Action::Nd { od: 0.3 });
+        let reading = readout(&bench, &System::default(), "CAM", None).unwrap();
+        assert_eq!(
+            reading.phase_basis.kind,
+            BasisKind::Model,
+            "{:?}",
+            reading.phase_basis
         );
     }
 

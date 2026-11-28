@@ -47,6 +47,42 @@ describe('BenchElementForms', () => {
         expect(mirror.regions![0]!.normal).toEqual([1, 0, 0]);
     });
 
+    it('declares splitter phases and flags a non-passive pair', async () => {
+        const b = reactive(bench()) as Bench;
+        const lens = reactive(element('L', 'lens'));
+        const plain = mount(BenchElementForms, { props: { bench: b, element: lens } });
+        expect(plain.find('[data-form="splitter-phase"]').exists()).toBe(false);
+        const splitter = reactive({
+            ...element('BS', 'splitter'),
+            reflectance: 0.5,
+            transmittance: 0.5,
+        });
+        const form = mount(BenchElementForms, { props: { bench: b, element: splitter } });
+        const toggle = form.find('[data-form="splitter-phase"] input[type="checkbox"]');
+        await toggle.setValue(true);
+        expect(splitter.splitter_phase).toEqual({ reflected_rad: Math.PI / 2, transmitted_rad: 0 });
+        expect(form.find('[data-passive]').exists()).toBe(false);
+        const [reflected, transmitted] = form.findAll(
+            '[data-form="splitter-phase"] input[type="number"]',
+        );
+        await reflected!.setValue('0');
+        expect(splitter.splitter_phase!.reflected_rad).toBe(0);
+        expect(form.find('[data-passive]').exists()).toBe(true);
+        await transmitted!.setValue('-1.5707963267948966');
+        expect(splitter.splitter_phase!.transmitted_rad).toBe(-Math.PI / 2);
+        expect(form.find('[data-passive]').exists()).toBe(false);
+        expect(form.emitted('change')).toHaveLength(3);
+        await toggle.setValue(false);
+        expect(splitter.splitter_phase).toBeUndefined();
+        expect(form.find('[data-form="splitter-phase"] input[type="number"]').exists()).toBe(false);
+        expect(form.emitted('change')).toHaveLength(4);
+        // Undeclared, the symmetric phases plus a π/2 plate are not passive either.
+        splitter.splitter_phase = undefined;
+        splitter.phase = { radians: Math.PI / 2, at_wavelength_nm: 633 };
+        await form.vm.$nextTick();
+        expect(form.find('[data-passive]').exists()).toBe(true);
+    });
+
     it('refuses a phase unit the value cannot be stated in', async () => {
         const b = reactive(bench()) as Bench;
         const lens = reactive(element('L', 'lens'));

@@ -387,6 +387,11 @@ pub struct Element {
     /// Scalar phase added to the element's transmitted outputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<PhasePlate>,
+    /// Declared field phases of a splitter or PBS on reflection and transmission.
+    /// Without it the splitter is lossless and symmetric: π/2 on reflection, 0
+    /// on transmission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splitter_phase: Option<SplitterPhase>,
     /// Height layer. Its height fixes the element's Z, except on periscope mirrors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<String>,
@@ -502,6 +507,9 @@ struct ElementInput {
     /// Scalar phase added to the element's transmitted outputs.
     #[serde(default)]
     phase: Option<PhasePlate>,
+    /// Declared field phases of a splitter or PBS on reflection and transmission.
+    #[serde(default)]
+    splitter_phase: Option<SplitterPhase>,
     /// Height layer. Its height fixes the element's Z, except on periscope mirrors.
     #[serde(default)]
     layer: Option<String>,
@@ -567,6 +575,7 @@ impl From<ElementInput> for Element {
             substrate: input.substrate,
             lens_form: input.lens_form,
             phase: input.phase,
+            splitter_phase: input.splitter_phase,
             layer: input.layer,
             action: input.action,
             readout: input.readout,
@@ -696,6 +705,32 @@ pub struct PhasePlate {
     #[schemars(range(min = 100.0, max = 20000.0))]
     pub at_wavelength_nm: f64,
 }
+/// Field phases a splitter adds on its two outputs (radians), the same for
+/// either input. A passive splitter keeps `R + T + 2√(RT)·|cos(φr − φt)| ≤ 1`;
+/// a scalar `phase` on the splitter adds to φt.
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SplitterPhase {
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub reflected_rad: f64,
+    #[schemars(range(min = -1000.0, max = 1000.0))]
+    pub transmitted_rad: f64,
+}
+
+impl SplitterPhase {
+    /// The symmetric splitter the engine assumes when none is declared.
+    pub(crate) const SYMMETRIC: Self = Self {
+        reflected_rad: std::f64::consts::FRAC_PI_2,
+        transmitted_rad: 0.,
+    };
+
+    /// How far `R + T + 2√(RT)·|cos(φr − φt)|` exceeds 1 for the given power
+    /// fractions; positive means the splitter would create power.
+    pub(crate) fn excess(&self, r: f64, t: f64) -> f64 {
+        r + t + 2. * (r * t).sqrt() * (self.reflected_rad - self.transmitted_rad).cos().abs() - 1.
+    }
+}
+
 impl PhasePlate {
     pub(crate) fn radians_at(&self, wavelength_nm: f64) -> f64 {
         let design = self
@@ -1638,6 +1673,62 @@ impl Bench {
         Ok(())
     }
 
+    /// A splitter's declared output phases (or the symmetric π/2, 0), with a
+    /// scalar phase plate added on transmission, must not create power at any
+    /// source wavelength. Both inputs of a splitter see the same phases, so a
+    /// plate here is not a plate on one output arm.
+    fn check_passive(&self, e: &Element) -> Result<(), String> {
+        if !matches!(e.kind, Kind::Splitter | Kind::Pbs)
+            || (e.splitter_phase.is_none() && e.phase.is_none())
+        {
+            return Ok(());
+        }
+        // A coated, Fresnel or polarizing splitter is lossless, R + T = 1,
+        // and its split varies with angle and wavelength: the even split is
+        // where a phase difference off ±π/2 creates the most power.
+        let lossless = e.kind == Kind::Pbs || e.coating.is_some() || e.index.is_some();
+        let (r, t) = if lossless {
+            (0.5, 0.5)
+        } else {
+            (e.reflectance, e.transmittance)
+        };
+        let declared = e.splitter_phase.unwrap_or(SplitterPhase::SYMMETRIC);
+        let mut wavelengths: Vec<f64> = self.sources.iter().map(|s| s.wavelength).collect();
+        if wavelengths.is_empty() {
+            wavelengths.push(e.phase.as_ref().map_or(1000., |p| p.at_wavelength_nm));
+        }
+        for wavelength in wavelengths {
+            let plate = e.phase.as_ref().map_or(0., |p| p.radians_at(wavelength));
+            let phases = SplitterPhase {
+                transmitted_rad: declared.transmitted_rad + plate,
+                ..declared
+            };
+            let excess = phases.excess(r, t);
+            if excess > 1e-9 {
+                let at = if e.phase.is_some() {
+                    format!(" at {wavelength} nm, the phase plate included in φt")
+                } else {
+                    String::new()
+                };
+                let mut hint = String::new();
+                if e.phase.is_some() {
+                    hint.push_str("; put the phase plate on its own element on one output arm");
+                }
+                if lossless {
+                    hint.push_str("; a lossless splitter needs φr − φt = ±π/2");
+                }
+                return Err(format!(
+                    "Splitter {} is not passive: R + T + 2√(RT)·|cos(φr − φt)| = {:.6} > 1 with R = {r}, T = {t}, φr = {} rad, φt = {} rad{at}{hint}",
+                    e.id,
+                    1. + excess,
+                    phases.reflected_rad,
+                    phases.transmitted_rad,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.resolved_stages()?.validated_paths().map(|_| ())
     }
@@ -1853,6 +1944,18 @@ impl Bench {
                     e.id
                 ));
             }
+            if let Some(p) = &e.splitter_phase
+                && (!matches!(e.kind, Kind::Splitter | Kind::Pbs)
+                    || ![p.reflected_rad, p.transmitted_rad]
+                        .iter()
+                        .all(|v| (-1000. ..=1000.).contains(v)))
+            {
+                return Err(format!(
+                    "Invalid splitter_phase on {}: give finite reflected_rad and transmitted_rad within ±1000 on a splitter or PBS",
+                    e.id
+                ));
+            }
+            self.check_passive(e)?;
             if let Some(a) = &e.action
                 && (!matches!(e.kind, Kind::Aperture | Kind::Mirror) || !a.valid())
             {
@@ -4194,6 +4297,7 @@ pub fn example() -> Bench {
         substrate: None,
         lens_form: None,
         phase: None,
+        splitter_phase: None,
         layer: None,
         action: None,
         readout: None,

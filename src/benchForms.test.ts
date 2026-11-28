@@ -36,8 +36,10 @@ import {
     PHASE_LIMITS,
     setRegionShape,
     setStageMembers,
+    setSplitterPhase,
     setSubstrate,
     setZoneShape,
+    splitterPassive,
     syncFoldInputs,
     uniqueId,
 } from './benchForms';
@@ -288,6 +290,31 @@ describe('bench form helpers', () => {
         setPhaseUnit(lens.phase!, 'waves');
         expect(lens.phase!.radians).toBeUndefined();
         expect(lens.phase!.waves).toBeCloseTo(0.5);
+    });
+
+    it('checks declared splitter phases for passivity as the engine does', () => {
+        const half = { ...element('BS', 'splitter'), reflectance: 0.5, transmittance: 0.5 };
+        expect(splitterPassive(half)).toBe(true);
+        setSplitterPhase(half, true);
+        expect(splitterPassive(half)).toBe(true);
+        half.splitter_phase = { reflected_rad: 0, transmitted_rad: 0 };
+        expect(splitterPassive(half)).toBe(false);
+        // A lossy 40:40 split tolerates |cos Δφ| up to ¼; a Fresnel one is lossless.
+        const lossy = { ...half, reflectance: 0.4, transmittance: 0.4 };
+        lossy.splitter_phase = { reflected_rad: 1.4, transmitted_rad: 0 };
+        expect(splitterPassive(lossy)).toBe(true);
+        expect(splitterPassive({ ...lossy, index: 1.5 })).toBe(false);
+        expect(splitterPassive({ ...lossy, kind: 'pbs' })).toBe(false);
+        setSplitterPhase(lossy, false);
+        expect(lossy.splitter_phase).toBeUndefined();
+        // A phase plate on the splitter adds to φt, also on the symmetric default,
+        // at every source wavelength.
+        const plated = { ...half, splitter_phase: undefined };
+        plated.phase = { radians: Math.PI / 2, at_wavelength_nm: 633 };
+        expect(splitterPassive(plated)).toBe(false);
+        plated.phase = { radians: Math.PI, at_wavelength_nm: 633 };
+        expect(splitterPassive(plated, [633])).toBe(true);
+        expect(splitterPassive(plated, [633, 1266])).toBe(false);
     });
 
     it('keeps a phase whose other unit would leave the engine range', () => {

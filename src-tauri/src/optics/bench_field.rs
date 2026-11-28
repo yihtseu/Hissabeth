@@ -23,9 +23,9 @@
 //! and the element's spatial action. Each sample reaches element-local plane
 //! coordinates by projection along the incoming ray.
 //!
-//! Traced reflection fractions are real, so the field adds the phases of a
-//! lossless symmetric splitter (π/2 on reflection) and a perfect-conductor
-//! mirror (π). Arms are superposed as world-frame polarization vectors after
+//! Traced reflection fractions are real, so the field adds a splitter's
+//! declared `splitter_phase`, else that of a lossless symmetric splitter (π/2
+//! on reflection), and a perfect-conductor mirror's (π). Arms are superposed as world-frame polarization vectors after
 //! resampling onto the first arm's plane, weighted by √cos of their incidence
 //! so that intensity is the flux normal to that plane.
 //!
@@ -54,6 +54,7 @@ use super::super::{
     math::{Matrix, V3, add, dot, norm, scale, sub, unit},
 };
 use super::relay::{Frame, carry, exit_tilt, frames_along};
+use super::{Basis, coherent_basis};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -503,6 +504,11 @@ pub struct FieldReading {
     pub contrast: f64,
     pub arms: Vec<ArmReading>,
     pub pairs: Vec<PairReading>,
+    /// Basis of the interference between arms (and so of the power, maps and
+    /// phases): an estimate when interfering arms cross thin elements whose
+    /// phase the model leaves out. Absent for a model value with no assumption.
+    #[serde(default, skip_serializing_if = "Basis::is_plain")]
+    pub phase_basis: Basis,
     pub sampling: Sampling,
     /// Block-averaged intensity rows (v ascending) when `arrays` is set, at most 64 × 64.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -523,12 +529,15 @@ fn element<'a>(bench: &'a Bench, id: &str) -> Option<&'a Element> {
     bench.elements.iter().find(|e| e.id == id)
 }
 
-/// Reflection phase of a lossless symmetric splitter (r = i·√R against a real
-/// t) and of a perfect-conductor mirror (r = −√R). The traced fractions are real.
+/// Field phase an element adds on leaving `port`: a splitter's declared
+/// phases, else those of a lossless symmetric splitter (r = i·√R against a real
+/// t), and a perfect-conductor mirror's (r = −√R). The traced fractions are real.
 fn reflection_phase(e: &Element, port: &str) -> f64 {
-    match e.kind {
-        Kind::Mirror | Kind::CurvedMirror => PI,
-        Kind::Splitter | Kind::Pbs if port == "reflected" => PI / 2.,
+    match (e.kind, &e.splitter_phase) {
+        (Kind::Mirror | Kind::CurvedMirror, _) => PI,
+        (Kind::Splitter | Kind::Pbs, Some(p)) if port == "reflected" => p.reflected_rad,
+        (Kind::Splitter | Kind::Pbs, Some(p)) if port == "transmitted" => p.transmitted_rad,
+        (Kind::Splitter | Kind::Pbs, None) if port == "reflected" => PI / 2.,
         _ => 0.,
     }
 }
@@ -1974,10 +1983,16 @@ pub(crate) fn field(
     if !(1..=256).contains(&realizations) {
         return Err("realizations must be 1..256".into());
     }
-    let arms = select(bench, &trace, request)?
+    let selected = select(bench, &trace, request)?;
+    let paths: Vec<BranchPath> = selected
+        .iter()
+        .map(|(_, p)| p.rooted_at(bench, &trace.segments, None))
+        .collect();
+    let arms = selected
         .into_iter()
         .map(|(label, path)| arm(bench, system, &trace, label, path))
         .collect::<Result<Vec<_>, _>>()?;
+    let phase_basis = coherent_basis(bench, &paths, |a, b| coherence(&arms[a], &arms[b]) > 0.);
     let reference = &arms[0];
     let grid = reference.grid;
     let random = arms.iter().any(|a| {
@@ -2202,6 +2217,7 @@ pub(crate) fn field(
         contrast,
         arms: arms_out,
         pairs,
+        phase_basis,
         sampling: Sampling {
             window_mm: grid.n.map(|n| n as f64 * grid.pitch),
             max_angle_mrad: max_angle * 1e3,
@@ -2219,7 +2235,10 @@ pub(crate) fn field(
 mod tests {
     use super::super::{DETECTOR, LENS, MASK, MIRROR, SPLITTER, mount_element, template};
     use super::*;
-    use crate::optics::bench::{Branch, Connection, FieldSampling, PhasePlate, Substrate};
+    use crate::optics::bench::{
+        Branch, Connection, FieldSampling, PhasePlate, SplitterPhase, Substrate,
+    };
+    use crate::optics::bench_lab::{AssumptionCode, BasisKind};
 
     fn sampling(grid: usize, pitch_um: f64, profile: FieldProfile, waist_um: f64) -> FieldSampling {
         FieldSampling {
@@ -2310,6 +2329,24 @@ mod tests {
             })
             .into();
         bench
+    }
+
+    /// Puts `element` on arm b of the interferometer, between BS1 and M2.
+    fn on_arm_b(bench: &mut Bench, mut element: Element) {
+        element.position = [350., 200., 75.];
+        let id = element.id.clone();
+        bench.elements.push(element);
+        let link = bench
+            .connections
+            .iter_mut()
+            .find(|c| c.from == "BS1" && c.port == "transmitted")
+            .unwrap();
+        link.to = id.clone();
+        bench.connections.push(Connection {
+            from: id,
+            port: "out".into(),
+            to: "M2".into(),
+        });
     }
 
     #[test]
@@ -4121,12 +4158,13 @@ mod tests {
         let delivered = template("mach_zehnder").unwrap().sources[0].power * MIRROR.reflectance;
         let read = |plate: f64, detector: &str| {
             let mut bench = interferometer(field.clone(), None, detector);
-            let wavelength = bench.sources[0].wavelength;
-            bench.elements[0].phase = Some(PhasePlate {
+            let mut q = mount_element("Q", MASK, [0.; 3], [1., 0., 0.]);
+            q.phase = Some(PhasePlate {
                 radians: Some(plate),
                 waves: None,
-                at_wavelength_nm: wavelength,
+                at_wavelength_nm: bench.sources[0].wavelength,
             });
+            on_arm_b(&mut bench, q);
             let reading = super::field(
                 &bench,
                 &system,
@@ -4137,8 +4175,8 @@ mod tests {
             reading.power
         };
         // Equal arms: D1 collects r·t + t·r (phases π/2 + π on both), D2 collects
-        // r·r and t·t (π/2 + π + π/2 against π), which cancel. A π plate on the
-        // BS1 transmitted arm swaps the outputs.
+        // r·r and t·t (π/2 + π + π/2 against π), which cancel. A π plate on
+        // arm b swaps the outputs.
         for (plate, bright, dark) in [(0., "D1", "D2"), (PI, "D2", "D1")] {
             let (b, d) = (read(plate, bright), read(plate, dark));
             assert!(
@@ -4154,6 +4192,197 @@ mod tests {
                 && (q2 - delivered / 2.).abs() < 1e-3 * delivered,
             "{q1} {q2}"
         );
+    }
+
+    #[test]
+    fn declared_splitter_phases_set_the_fringe_and_the_basis() {
+        let system = System::default();
+        let field = sampling(64, 40., FieldProfile::Gaussian, 500.);
+        let read = |declared: bool, detector: &str| {
+            let mut bench = interferometer(field.clone(), None, detector);
+            if declared {
+                let bs2 = bench.elements.iter_mut().find(|e| e.id == "BS2").unwrap();
+                bs2.splitter_phase = Some(SplitterPhase {
+                    reflected_rad: -PI / 2.,
+                    transmitted_rad: 0.,
+                });
+            }
+            super::field(
+                &bench,
+                &system,
+                &request(None, Some(Port::new(detector, "in")), 1),
+            )
+            .unwrap()
+        };
+        let symmetric = read(false, "D1");
+        // r = −i at BS2 alone turns r·r' from −R into +R: the outputs swap.
+        let (lit, dark) = (read(true, "D2"), read(true, "D1"));
+        assert!(
+            (lit.power - symmetric.power).abs() < 1e-3 * symmetric.power,
+            "{} {}",
+            lit.power,
+            symmetric.power
+        );
+        assert!(dark.power < 1e-3 * symmetric.power, "{}", dark.power);
+        let listed = |r: &FieldReading| {
+            r.phase_basis
+                .assumptions
+                .iter()
+                .map(|a| (a.code, a.elements.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(symmetric.phase_basis.kind, BasisKind::Model);
+        assert_eq!(
+            listed(&symmetric),
+            [(
+                AssumptionCode::SymmetricSplitter,
+                vec!["BS1".to_string(), "BS2".into()]
+            )]
+        );
+        assert_eq!(
+            listed(&dark),
+            [(AssumptionCode::SymmetricSplitter, vec!["BS1".to_string()])]
+        );
+    }
+
+    #[test]
+    fn a_thin_filter_on_one_arm_leaves_its_phase_out() {
+        let system = System::default();
+        let field = sampling(64, 40., FieldProfile::Gaussian, 500.);
+        // F sits on the BS1 transmitted arm only, between BS1 and M2.
+        let bench_with = |action: Action, substrate: bool| {
+            let mut bench = interferometer(field.clone(), None, "D1");
+            let mut f = mount_element("F", MASK, [0.; 3], [1., 0., 0.]);
+            f.action = Some(action);
+            if substrate {
+                f.substrate = Some(Substrate {
+                    material: "FUSED_SILICA".into(),
+                    thickness_mm: 2.,
+                    wedge_deg: None,
+                    coated_face: None,
+                });
+            }
+            on_arm_b(&mut bench, f);
+            bench
+        };
+        let read = |bench: &Bench| {
+            super::field(
+                bench,
+                &system,
+                &request(None, Some(Port::new("D1", "in")), 1),
+            )
+            .unwrap()
+        };
+        let nd = bench_with(Action::Nd { od: 0.3 }, false);
+        let reading = read(&nd);
+        assert_eq!(reading.phase_basis.kind, BasisKind::Estimate);
+        assert!(
+            reading
+                .phase_basis
+                .assumptions
+                .iter()
+                .any(|a| a.code == AssumptionCode::ThinFilter && a.elements == ["F"]),
+            "{:?}",
+            reading.phase_basis
+        );
+        // The basis follows each arm from its source, not from where its branch
+        // starts: a branch begun just after F still carries F's phase.
+        let mut late = nd.clone();
+        late.branches[1].from = Port::new("F", "out");
+        let basis = read(&late).phase_basis;
+        assert_eq!(basis.kind, BasisKind::Estimate, "{basis:?}");
+        assert!(
+            basis
+                .assumptions
+                .iter()
+                .any(|a| a.code == AssumptionCode::ThinFilter && a.elements == ["F"]),
+            "{basis:?}"
+        );
+        // A clear region on F does not hide its ND, traced through to the reading.
+        let mut regional = nd.clone();
+        let f = regional.elements.iter_mut().find(|e| e.id == "F").unwrap();
+        f.regions = vec![bench::Region {
+            port: "r1".into(),
+            shape: bench::RegionShape::Circle {
+                center: [0., 0.],
+                radius: 10.,
+            },
+            transmittance: 1.,
+            normal: None,
+        }];
+        for c in &mut regional.connections {
+            if c.from == "F" {
+                c.port = "r1".into();
+            }
+        }
+        let basis = read(&regional).phase_basis;
+        assert!(
+            basis
+                .assumptions
+                .iter()
+                .any(|a| a.code == AssumptionCode::ThinFilter && a.elements == ["F"]),
+            "{basis:?}"
+        );
+        // The equal-OPL comparison bounds the difference from the filtered side:
+        // the real glass only lengthens arm b.
+        let trace = nd.trace(&system).unwrap();
+        let path = |id: &str| &trace.branches.iter().find(|b| b.id == id).unwrap().paths[0];
+        let opl = super::super::comparison_basis(&nd, [path("b"), path("a")], true);
+        assert_eq!(opl.kind, BasisKind::LowerBound);
+        assert!(
+            opl.assumptions
+                .iter()
+                .any(|a| a.code == AssumptionCode::ThinFilter && a.elements == ["F"])
+        );
+        // A grey mask before BS1 is met by both arms at the same place, so its
+        // phase is common: the reading and an equal-OPL comparison from the
+        // source stay model values.
+        let grey = Action::Mask {
+            shape: Some(bench::RegionShape::Circle {
+                center: [0., 0.],
+                radius: 0.5,
+            }),
+            matrix: None,
+            pitch_um: None,
+            inside: 0.5,
+            outside: 1.,
+        };
+        let shared = interferometer(field.clone(), Some(grey), "D1");
+        assert_eq!(read(&shared).phase_basis.kind, BasisKind::Model);
+        let trace = shared.trace(&system).unwrap();
+        let rooted = |id: &str| {
+            trace.branches.iter().find(|b| b.id == id).unwrap().paths[0].rooted_at(
+                &shared,
+                &trace.segments,
+                None,
+            )
+        };
+        let opl = super::super::comparison_basis(&shared, [&rooted("a"), &rooted("b")], true);
+        assert_eq!(opl.kind, BasisKind::Model, "{opl:?}");
+        // A binary mask is open air where it passes; a real substrate is traced.
+        let open = Action::Mask {
+            shape: Some(bench::RegionShape::Circle {
+                center: [0., 0.],
+                radius: 5.,
+            }),
+            matrix: None,
+            pitch_um: None,
+            inside: 1.,
+            outside: 1.,
+        };
+        for bench in [
+            bench_with(open, false),
+            bench_with(Action::Nd { od: 0.3 }, true),
+        ] {
+            let basis = read(&bench).phase_basis;
+            assert_eq!(basis.kind, BasisKind::Model, "{basis:?}");
+            assert!(
+                !basis
+                    .assumptions
+                    .iter()
+                    .any(|a| a.code == AssumptionCode::ThinFilter)
+            );
+        }
     }
 
     #[test]
