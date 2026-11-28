@@ -1265,6 +1265,69 @@ export interface BenchReadoutReading {
     phase_basis?: BenchValueBasis;
     warnings: string[];
 }
+export type BenchNetworkIssueCode =
+    | 'mixed_wavelengths'
+    | 'no_input'
+    | 'no_output'
+    | 'cavity'
+    | 'interaction_budget'
+    | 'element_after_output'
+    | 'partial_overlap'
+    | 'undefined_phase';
+/** Complex number as [re, im]. */
+export type BenchComplex = [number, number];
+/** bench_network: the bench at one wavelength as a complex transfer matrix. */
+export interface BenchNetworkExport {
+    saved: boolean;
+    revision: number;
+    wavelength_nm: number | null;
+    complete: boolean;
+    conventions: Record<string, string>;
+    resolution: {
+        amplitude: number;
+        opl_mm: number;
+        group_delay_fs: number;
+        position_mm: number;
+        direction: number;
+        overlap: number;
+    };
+    issues?: { code: BenchNetworkIssueCode; elements?: string[]; detail: string }[];
+    network?: {
+        inputs: { id: string; source: string; polarization: 'H' | 'V'; basis: [Vec3, Vec3] }[];
+        outputs: {
+            id: string;
+            detector: string;
+            mode: number;
+            polarization: 'H' | 'V';
+            point_mm: [number, number];
+            direction: Vec3;
+            radius_mm: number;
+            basis: [Vec3, Vec3];
+        }[];
+        /** matrix[out][in]. */
+        matrix: BenchComplex[][];
+        paths: {
+            id: string;
+            source: string;
+            detector: string;
+            mode: number;
+            ports: BenchPort[];
+            opl_mm: number;
+            group_delay_fs: number;
+            /** [[HH, HV], [VH, VV]]: rows output, columns input polarization. */
+            jones: [[BenchComplex, BenchComplex], [BenchComplex, BenchComplex]];
+        }[];
+        pairs?: {
+            paths: [string, string];
+            detector: string;
+            mode: number;
+            delta_opl_mm: number;
+            delta_group_delay_fs: number;
+        }[];
+        phase_basis: BenchValueBasis;
+    };
+    hash: string;
+}
 export interface BenchFieldReading {
     saved: boolean;
     revision: number;

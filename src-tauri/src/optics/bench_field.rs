@@ -62,6 +62,8 @@ use std::{
     ops::{Add, AddAssign, Mul, Sub},
 };
 
+#[path = "bench_network.rs"]
+pub(crate) mod network;
 #[path = "bench_readout.rs"]
 pub(crate) mod readout;
 
@@ -646,6 +648,65 @@ fn refraction(
     (cos_i > 1e-9).then(|| ([dot(t, u), dot(t, v)], cos_t / cos_i))
 }
 
+/// The chief ray of a traced path, from its source launch to segment `end`.
+struct Chief {
+    /// Segment indices from the launch flight to `end`.
+    chain: Vec<usize>,
+    frames: Vec<Frame>,
+    /// Traced power of the launch flight.
+    launched: f64,
+    /// 2π·OPL/λ plus plate and reflection phases (radians).
+    piston: f64,
+    /// Flight OPL plus the plate equivalents (mm).
+    opl_mm: f64,
+    /// Traced Jones vector on `end`, along the end frame basis.
+    jones: [[f64; 2]; 2],
+}
+
+fn chief(bench: &Bench, trace: &Trace, end: usize, label: &str) -> Result<Chief, String> {
+    let mut chain = vec![end];
+    while let Some(previous) = trace.segments[*chain.last().unwrap()]
+        .flight
+        .as_ref()
+        .and_then(|f| f.previous_segment)
+    {
+        chain.push(previous);
+    }
+    chain.reverse();
+    let jones = trace.segments[end].jones.ok_or_else(|| {
+        format!(
+            "Branch {label} is unpolarized; bench_field needs a polarized source (field.polarization or polarization)"
+        )
+    })?;
+    let first = direction(trace, chain[0]).ok_or("Zero-length launch flight")?;
+    let frames = frames_along(bench, trace, first, &chain).ok_or("Degenerate branch frame")?;
+    let launched = trace.segments[chain[0]].power;
+    if launched <= 0. {
+        return Err(format!("Branch {label} carries no traced power"));
+    }
+    let mut piston = 0.;
+    let mut opl_mm = 0.;
+    for &at in &chain {
+        let f = trace.segments[at]
+            .flight
+            .as_ref()
+            .ok_or("Branch flight without a flight")?;
+        piston += TAU * f.opl_mm / (f.wavelength_nm * 1e-6) + f.phase_rad;
+        opl_mm += f.opl_mm + f.plate_opl_mm();
+        if let Some(e) = element(bench, &f.from_element) {
+            piston += reflection_phase(e, &f.from_port);
+        }
+    }
+    Ok(Chief {
+        chain,
+        frames,
+        launched,
+        piston,
+        opl_mm,
+        jones,
+    })
+}
+
 fn arm<'a>(
     bench: &'a Bench,
     system: &System,
@@ -656,21 +717,6 @@ fn arm<'a>(
     let end = path
         .end_segment
         .ok_or_else(|| format!("Branch {label} has no end segment"))?;
-    let mut chain = vec![end];
-    while let Some(previous) = trace.segments[*chain.last().unwrap()]
-        .flight
-        .as_ref()
-        .and_then(|f| f.previous_segment)
-    {
-        chain.push(previous);
-    }
-    chain.reverse();
-    let flight = |i: usize| {
-        trace.segments[chain[i]]
-            .flight
-            .as_ref()
-            .expect("branch flights")
-    };
     let source = bench
         .sources
         .iter()
@@ -692,27 +738,20 @@ fn arm<'a>(
             source.id
         ));
     }
-    let end_jones = trace.segments[end].jones.ok_or_else(|| {
-        format!(
-            "Branch {label} is unpolarized; bench_field needs a polarized source (field.polarization or polarization)"
-        )
-    })?;
-    let first = direction(trace, chain[0]).ok_or("Zero-length launch flight")?;
-    let frames = frames_along(bench, trace, first, &chain).ok_or("Degenerate branch frame")?;
-    let launched = trace.segments[chain[0]].power;
-    if launched <= 0. {
-        return Err(format!("Branch {label} carries no traced power"));
-    }
-    let mut piston = 0.;
-    let mut opl_mm = 0.;
-    for i in 0..chain.len() {
-        let f = flight(i);
-        piston += TAU * f.opl_mm / (f.wavelength_nm * 1e-6) + f.phase_rad;
-        opl_mm += f.opl_mm + f.plate_opl_mm();
-        if let Some(e) = element(bench, &f.from_element) {
-            piston += reflection_phase(e, &f.from_port);
-        }
-    }
+    let Chief {
+        chain,
+        frames,
+        launched,
+        piston,
+        opl_mm,
+        jones: end_jones,
+    } = chief(bench, trace, end, &label)?;
+    let flight = |i: usize| {
+        trace.segments[chain[i]]
+            .flight
+            .as_ref()
+            .expect("branch flights")
+    };
     // Where an action tilt turns the ray, the frame it reached before the turn
     // (the untilted exit ray, transported as the element alone would).
     let untilted = |step: usize| -> Option<Frame> {

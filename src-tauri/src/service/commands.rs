@@ -202,6 +202,7 @@ struct Scope {
     bench_lab_check: bool,
     bench_field: &'static str,
     bench_readout: &'static str,
+    bench_network: &'static str,
     bench_alignment_guide: bool,
     bench_blueprint_exports: &'static [&'static str],
     bench_detector_maps: bool,
@@ -395,6 +396,15 @@ pub(super) fn bench_readout(
 ) -> Result<BenchReport<bench_lab::field::readout::ReadoutReading>, String> {
     bench_report(target, args.bench, |b, s, _| {
         bench_lab::field::readout::readout(b, s, &args.detector, args.realizations)
+    })
+}
+
+pub(super) fn bench_network(
+    target: &Target<'_>,
+    args: p::BenchNetwork,
+) -> Result<BenchReport<bench_lab::field::network::NetworkExport>, String> {
+    bench_report(target, args.bench, |b, s, _| {
+        bench_lab::field::network::network(b, s, args.wavelength_nm)
     })
 }
 
@@ -1534,6 +1544,7 @@ pub(super) fn capabilities(target: &Target<'_>, _: p::Empty) -> Result<Capabilit
         bench_lab_check: true,
         bench_field: "band-limited angular spectrum per traced arm with thin-element phases and spatial actions",
         bench_readout: "ROI modal projection (Hermite-Gauss, Laguerre-Gauss, custom) and balanced quadrature pairs",
+        bench_network: "complex transfer matrix from source H/V launches to polarized detector modes, with path delays and structured issues",
         bench_alignment_guide: true,
         bench_blueprint_exports: bench_lab::FORMATS,
         bench_detector_maps: true,

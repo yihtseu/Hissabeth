@@ -880,6 +880,35 @@ impl BranchPath {
         rooted
     }
 
+    /// The traced flights from the source launch down to segment `end`, as a
+    /// path ending there.
+    pub(in crate::optics) fn launched_to(
+        bench: &Bench,
+        segments: &[Segment],
+        end: usize,
+    ) -> BranchPath {
+        let mut path = BranchPath {
+            source: segments[end].source.clone(),
+            wavelength_nm: segments[end]
+                .flight
+                .as_ref()
+                .map_or(0., |f| f.wavelength_nm),
+            start_segment: None,
+            length_mm: 0.,
+            opl_mm: 0.,
+            phase_rad: 0.,
+            glass: Vec::new(),
+            ports: Vec::new(),
+            nominal_match: true,
+            interruption: None,
+            end_segment: Some(end),
+            segment_indices: Vec::new(),
+        };
+        path.append_flights(segments, None, end);
+        path.fill_thickness(bench);
+        path
+    }
+
     fn push_port(&mut self, port: Port) {
         if self.ports.last() != Some(&port) {
             self.ports.push(port);

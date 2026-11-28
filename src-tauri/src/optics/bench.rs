@@ -2869,7 +2869,7 @@ impl Bench {
         }
     }
 
-    fn nearest<'a>(
+    pub(crate) fn nearest<'a>(
         &'a self,
         system: &System,
         position: V3,

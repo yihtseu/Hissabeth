@@ -533,6 +533,37 @@ mod tests {
         assert_eq!(readout["signals"][0]["pair"], "iq");
         assert!(readout["revision"].is_u64());
         assert!(call("bench_readout", json!({"bench":hybrid,"detector":"KI+"})).is_err());
+        let mut closed = mz.clone();
+        closed["connections"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":"BS2","port":"transmitted","to":"D1"}));
+        let net = call("bench_network", json!({"bench":closed})).unwrap();
+        assert_eq!(net["saved"], false);
+        assert_eq!(net["complete"], true);
+        assert_eq!(net["wavelength_nm"], 532.);
+        assert_eq!(net["network"]["inputs"][0]["id"], "S1:H");
+        assert_eq!(net["network"]["outputs"].as_array().unwrap().len(), 4);
+        assert_eq!(net["hash"].as_str().unwrap().len(), 64);
+        // The hash covers the returned JSON, keys sorted, without saved/revision.
+        let mut canonical = net.clone();
+        let object = canonical.as_object_mut().unwrap();
+        object.remove("saved");
+        object.remove("revision");
+        object.insert("hash".into(), json!(""));
+        assert_eq!(
+            crate::optics::bench_lab::field::network::digest(&canonical),
+            net["hash"].as_str().unwrap()
+        );
+        let missing = call(
+            "bench_network",
+            json!({"bench":closed,"wavelength_nm":700.}),
+        )
+        .unwrap();
+        assert_eq!(missing["complete"], false);
+        assert_eq!(missing["issues"][0]["code"], "no_input");
+        assert!(missing.get("network").is_none());
+        assert!(call("bench_network", json!({"bench":closed,"wavelength":532.})).is_err());
         assert!(
             call(
                 "bench_readout",

@@ -1,0 +1,1499 @@
+//! Linear optical network export: the bench at one wavelength as a complex
+//! transfer matrix T[out, in] from each source's H and V launch polarizations
+//! to the polarized spatial modes on the detector faces.
+//!
+//! The bench is traced twice, every source launched H and then V. Each chief ray
+//! detected on a detector is one path, measured from its source launch along the
+//! same chain bench_field's arms use (2π·OPL/λ, plate and reflection phases, the
+//! traced Jones vector and power). Paths on one detector whose Gaussian beams are
+//! one mode add into one output; distinct modes are separate outputs. Anything
+//! that keeps the matrix from being complete is a structured issue, and the
+//! export then carries no matrix at all.
+
+use super::super::super::{
+    System,
+    bench::{
+        Bench, BranchPath, Element, Kind, Polarization, Port, Source, Trace, cross, local, rotate,
+    },
+    interval::Dual,
+    math::{V3, dot, scale, sub, unit},
+};
+use super::super::{
+    AssumptionCode, Basis, BasisKind, C_MM_PER_FS, Q, center_bench, coherent_basis, envelope,
+};
+use super::{C, Chief, chief, element, polarization};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::f64::consts::TAU;
+
+/// Overlap |η|² at or above which two beams on one detector are one mode.
+const SAME_MODE: f64 = 1. - 1e-6;
+/// Overlap |η|² at or below which two beams on one detector are distinct modes.
+const DISTINCT_MODE: f64 = 1e-6;
+/// Sources within this many nm of the requested wavelength are inputs.
+const WAVELENGTH_TOLERANCE_NM: f64 = 1e-6;
+const RESOLUTION: Resolution = Resolution {
+    amplitude: 1e-9,
+    opl_mm: 1e-9,
+    group_delay_fs: 1e-6,
+    position_mm: 1e-6,
+    direction: 1e-9,
+    overlap: 1e-9,
+};
+
+const CONVENTIONS: Conventions = Conventions {
+    time_factor: "exp(-i omega t)",
+    phase_sign: "a field advancing by optical path L gains phase +2 pi L / lambda; a longer path has the larger phase",
+    amplitude: "complex field amplitude in sqrt(W) units: |T|^2 is the power fraction from an input to an output; scatter removes its TIS from the specular path and scattered light is not a network path",
+    matrix: "matrix[out][in] = [re, im], rows ordered as outputs and columns as inputs",
+    input_basis: "at each source launch direction d: H = unit(z x d), or unit(x x d) when d is vertical, and V = d x H; z is the table normal",
+    output_basis: "per output mode, along its arriving chief ray d: H = the detector-local y axis and V = the detector-local z axis, Gram-Schmidt orthonormalised transverse to d",
+    input_reference: "the source launch point, phase zero",
+    output_reference: "the chief-ray hit on the detector face",
+    reflection_phase: "mirrors and curved mirrors add pi; a splitter or PBS adds its declared splitter_phase, else the symmetric pi/2 on reflection and 0 on transmission; phase plates add their declared phase; coatings, waveplates and polarizers act through the traced Jones gains; filters, ND and region masks add no phase",
+    mode_identity: "beams on one detector are one mode when their flat-face Gaussian overlap |eta|^2 >= 1 - 1e-6 (beam parameter, hit offset and tilt in the detector-local y, z axes) and distinct modes when it is <= 1e-6; anything between is a partial_overlap issue",
+    group_delay: "sum over flights of n_g L / c with n_g = n - lambda dn/dlambda of the flight medium, plus phase-plate delays (dispersion-free)",
+    hash: "SHA-256 (hex) of the returned document without its saved and revision fields and with hash set to the empty string, serialised as compact JSON with every object's keys sorted and numbers as printed in the response",
+};
+
+#[derive(Serialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IssueCode {
+    /// No wavelength was given and the sources emit several.
+    MixedWavelengths,
+    /// No source emits at the requested wavelength.
+    NoInput,
+    /// No input light reaches a detector.
+    NoOutput,
+    /// Input light circulates: a path cut by the interaction budget revisits an
+    /// element output, or a lens group's internal ghosts hit their bounce limit.
+    Cavity,
+    /// Input light above the bench's min_power was cut by the interaction budget.
+    InteractionBudget,
+    /// An element stands behind a detector on a detected chief ray.
+    ElementAfterOutput,
+    /// Two beams on one detector are neither one mode nor distinct modes.
+    PartialOverlap,
+    /// Paths into one output mode differ in thin elements whose phase the model
+    /// leaves out.
+    UndefinedPhase,
+}
+
+#[derive(Serialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub(crate) struct NetworkIssue {
+    pub code: IssueCode,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<String>,
+    pub detail: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct Conventions {
+    time_factor: &'static str,
+    phase_sign: &'static str,
+    amplitude: &'static str,
+    matrix: &'static str,
+    input_basis: &'static str,
+    output_basis: &'static str,
+    input_reference: &'static str,
+    output_reference: &'static str,
+    reflection_phase: &'static str,
+    mode_identity: &'static str,
+    group_delay: &'static str,
+    hash: &'static str,
+}
+
+/// Rounding step of each reported quantity.
+#[derive(Serialize, schemars::JsonSchema, Clone, Copy)]
+pub(crate) struct Resolution {
+    /// Matrix and Jones entries (dimensionless amplitude).
+    amplitude: f64,
+    opl_mm: f64,
+    group_delay_fs: f64,
+    position_mm: f64,
+    /// Direction and basis vector components.
+    direction: f64,
+    overlap: f64,
+}
+
+#[derive(Serialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pol {
+    H,
+    V,
+}
+
+const POLS: [Pol; 2] = [Pol::H, Pol::V];
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct NetworkInput {
+    /// "source:H" or "source:V".
+    pub id: String,
+    pub source: String,
+    pub polarization: Pol,
+    /// World unit vectors [H, V] at the launch.
+    pub basis: [V3; 2],
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct NetworkOutput {
+    /// "detector#mode:H" or "detector#mode:V".
+    pub id: String,
+    pub detector: String,
+    /// Mode index on the detector, in order of first arrival.
+    pub mode: usize,
+    pub polarization: Pol,
+    /// Detector-local [y, z] of the mode's chief-ray hit (mm).
+    pub point_mm: [f64; 2],
+    /// World direction of the arriving chief ray.
+    pub direction: V3,
+    /// 1/e² Gaussian intensity radius at the face (mm).
+    pub radius_mm: f64,
+    /// World unit vectors [H, V] of the output polarization basis.
+    pub basis: [V3; 2],
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct NetworkPath {
+    /// "p0", "p1", … in output order.
+    pub id: String,
+    pub source: String,
+    pub detector: String,
+    pub mode: usize,
+    /// Element ports crossed from the launch to the detector input.
+    pub ports: Vec<Port>,
+    pub opl_mm: f64,
+    pub group_delay_fs: f64,
+    /// Jones amplitude [[HH, HV], [VH, VV]] (rows output, columns input
+    /// polarization), each [re, im]; the path's contribution to the matrix.
+    pub jones: [[[f64; 2]; 2]; 2],
+}
+
+/// Two paths reaching the same output mode.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct NetworkPair {
+    pub paths: [String; 2],
+    pub detector: String,
+    pub mode: usize,
+    /// First path minus second.
+    pub delta_opl_mm: f64,
+    pub delta_group_delay_fs: f64,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct Network {
+    pub inputs: Vec<NetworkInput>,
+    pub outputs: Vec<NetworkOutput>,
+    pub matrix: Vec<Vec<[f64; 2]>>,
+    pub paths: Vec<NetworkPath>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<NetworkPair>,
+    /// What the relative phases of paths into one output rest on.
+    pub phase_basis: Basis,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct NetworkExport {
+    /// Null when no single wavelength could be chosen.
+    pub wavelength_nm: Option<f64>,
+    /// True when the matrix is complete; false with a non-empty issue list.
+    pub complete: bool,
+    pub conventions: Conventions,
+    pub resolution: Resolution,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<NetworkIssue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<Network>,
+    pub hash: String,
+}
+
+/// One detected chief ray, merged over the H and V launches.
+struct Arrival<'a> {
+    source: usize,
+    detector: &'a Element,
+    path: BranchPath,
+    /// World field per input polarization, None where that launch did not arrive.
+    field: [Option<[C; 3]>; 2],
+    opl_mm: f64,
+    delay_fs: f64,
+    point: [f64; 2],
+    direction: V3,
+    radius: f64,
+    /// Gaussian exponent a = 1/w² − i·k/(2R): the field goes as exp(−a·r²).
+    gauss: C,
+    /// Wavenumber (1/mm) in the arrival medium, for tilt phase gradients.
+    k: f64,
+    mode: usize,
+}
+
+pub(crate) fn network(
+    bench: &Bench,
+    system: &System,
+    wavelength: Option<f64>,
+) -> Result<NetworkExport, String> {
+    let scene = bench.resolved_stages()?;
+    let bench = scene.as_ref();
+    bench.validate()?;
+    let mut issues = Vec::new();
+    let mut wavelengths: Vec<f64> = bench.sources.iter().map(|s| s.wavelength).collect();
+    wavelengths.sort_by(f64::total_cmp);
+    wavelengths.dedup();
+    let chosen = match (wavelength, wavelengths.as_slice()) {
+        (Some(w), _) => Some(w),
+        (None, [w]) => Some(*w),
+        // validate() refuses a bench without sources, so these are several.
+        (None, many) => {
+            issues.push(NetworkIssue {
+                code: IssueCode::MixedWavelengths,
+                elements: vec![],
+                detail: format!("Sources emit {}; give wavelength_nm", nm_list(many)),
+            });
+            None
+        }
+    };
+    let inputs: Vec<&Source> = chosen.map_or_else(Vec::new, |w| {
+        bench
+            .sources
+            .iter()
+            .filter(|s| (s.wavelength - w).abs() <= WAVELENGTH_TOLERANCE_NM)
+            .collect()
+    });
+    if let Some(w) = chosen
+        && inputs.is_empty()
+    {
+        issues.push(NetworkIssue {
+            code: IssueCode::NoInput,
+            elements: vec![],
+            detail: format!(
+                "No source emits at {w} nm; sources emit {}",
+                nm_list(&wavelengths)
+            ),
+        });
+    }
+    let network = match chosen {
+        Some(_) if issues.is_empty() => build(bench, system, &inputs, &mut issues)?,
+        _ => None,
+    };
+    let network = network.filter(|_| issues.is_empty());
+    let mut export = NetworkExport {
+        wavelength_nm: chosen,
+        complete: network.is_some(),
+        conventions: CONVENTIONS,
+        resolution: RESOLUTION,
+        issues,
+        network,
+        hash: String::new(),
+    };
+    let value = serde_json::to_value(&export).map_err(|e| e.to_string())?;
+    export.hash = digest(&value);
+    Ok(export)
+}
+
+/// SHA-256 (hex) of `value` as compact JSON with every object's keys sorted.
+pub(crate) fn digest(value: &serde_json::Value) -> String {
+    fn write(value: &serde_json::Value, out: &mut String) {
+        match value {
+            serde_json::Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                out.push('{');
+                for (i, key) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&serde_json::Value::String(key.clone()).to_string());
+                    out.push(':');
+                    write(&map[key], out);
+                }
+                out.push('}');
+            }
+            serde_json::Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(item, out);
+                }
+                out.push(']');
+            }
+            scalar => out.push_str(&scalar.to_string()),
+        }
+    }
+    let mut text = String::new();
+    write(value, &mut text);
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn nm_list(wavelengths: &[f64]) -> String {
+    wavelengths
+        .iter()
+        .map(|w| format!("{w} nm"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// How much of the bench a launch keeps.
+#[derive(Clone, Copy, PartialEq)]
+enum Keep {
+    /// Rings, scatter and lens-group ghosts as declared: where light is cut.
+    All,
+    /// One centre ray per source, no ghosts, scatter models kept, so
+    /// specular rays carry the R(1 − TIS) loss: the network's paths.
+    Scatter,
+    /// One centre ray, no scatter or ghosts: the Gaussian envelope's trace.
+    Center,
+}
+
+/// The bench traced with every source launched `pol`, keeping `keep`.
+fn launch(bench: &Bench, system: &System, pol: Pol, keep: Keep) -> Result<Trace, String> {
+    let mut polarized = if keep == Keep::All {
+        bench.clone()
+    } else {
+        center_bench(bench)
+    };
+    if keep == Keep::Scatter {
+        for (e, original) in polarized.elements.iter_mut().zip(&bench.elements) {
+            e.scatter.clone_from(&original.scatter);
+        }
+    }
+    for source in &mut polarized.sources {
+        source.polarization = Some(match pol {
+            Pol::H => Polarization::Horizontal {},
+            Pol::V => Polarization::Vertical {},
+        });
+        if let Some(field) = &mut source.field {
+            field.polarization = None;
+        }
+    }
+    polarized.trace_resolved(system)
+}
+
+/// Whether `port` is a scatter-ray departure: a "scatterK" port of an element
+/// with a scatter model. validate() keeps regions off scattering elements, so
+/// a region port that happens to be named "scatter0" is never one.
+fn scattered(bench: &Bench, port: &Port) -> bool {
+    port.port.starts_with("scatter")
+        && element(bench, &port.element).is_some_and(|e| e.scatter.is_some())
+}
+
+fn push(issues: &mut Vec<NetworkIssue>, issue: NetworkIssue) {
+    if !issues.contains(&issue) {
+        issues.push(issue);
+    }
+}
+
+fn build(
+    bench: &Bench,
+    system: &System,
+    inputs: &[&Source],
+    issues: &mut Vec<NetworkIssue>,
+) -> Result<Option<Network>, String> {
+    let traces = [
+        launch(bench, system, Pol::H, Keep::Scatter)?,
+        launch(bench, system, Pol::V, Keep::Scatter)?,
+    ];
+    let centers = [
+        launch(bench, system, Pol::H, Keep::Center)?,
+        launch(bench, system, Pol::V, Keep::Center)?,
+    ];
+    let input = |id: &str| inputs.iter().position(|s| s.id == id);
+    // Circulation and budget cuts as the bench actually traces (rings, scatter
+    // and lens-group ghosts included) under each input polarization: a cut
+    // that only one basis input reaches still makes the matrix incomplete.
+    let full = [
+        launch(bench, system, Pol::H, Keep::All)?,
+        launch(bench, system, Pol::V, Keep::All)?,
+    ];
+    for trace in full.iter().chain(&traces) {
+        cut_light(bench, trace, &input, issues);
+    }
+    if !issues.is_empty() {
+        // Cut light already makes the export incomplete; report it rather than
+        // whatever the envelope of a truncated trace would say.
+        return Ok(None);
+    }
+    let mut arrivals: Vec<Arrival> = Vec::new();
+    for (p, trace) in traces.iter().enumerate() {
+        // Beam parameters come from the scatter-free twin trace, whose
+        // detected ends are matched by beam (the chain of departure ports).
+        let center = &centers[p];
+        let gaussian = envelope(bench, system, center)?;
+        let twins: HashMap<&[Port], usize> = center
+            .terminations
+            .iter()
+            .filter_map(|t| t.last_segment)
+            .map(|i| (center.segments[i].beam.as_slice(), i))
+            .collect();
+        for t in &trace.terminations {
+            let (Some(source), Some(end), Some(id)) =
+                (input(&t.source), t.last_segment, t.element.as_deref())
+            else {
+                continue;
+            };
+            let beam = &trace.segments[end].beam;
+            if t.reason != "detected"
+                || t.power <= 0.
+                || beam.iter().any(|port| scattered(bench, port))
+            {
+                continue;
+            }
+            let detector = element(bench, id).ok_or_else(|| format!("Unknown detector {id}"))?;
+            let path = BranchPath::launched_to(bench, &trace.segments, end);
+            let label = format!("{} to {id}", t.source);
+            let Chief {
+                chain,
+                frames,
+                launched,
+                piston,
+                opl_mm,
+                jones,
+            } = chief(bench, trace, end, &label)?;
+            let last = frames.last().ok_or("Empty path")?;
+            let amplitude = (trace.segments[end].power / launched).sqrt();
+            let phase = C::cis(piston).scale(amplitude);
+            let field = polarization(jones, last.basis).map(|c| c * phase);
+            if let Some(known) = arrivals
+                .iter_mut()
+                .find(|a| a.source == source && a.path.ports == path.ports)
+            {
+                known.field[p] = Some(field);
+                continue;
+            }
+            let r = detector.rotation();
+            let hit = local(sub(trace.segments[end].to, detector.position), r);
+            let flight = trace.segments[end]
+                .flight
+                .as_ref()
+                .ok_or("Arrival without flight")?;
+            let twin = *twins
+                .get(beam.as_slice())
+                .ok_or_else(|| format!("No scatter-free twin of {label}"))?;
+            let q = gaussian.segments[twin]
+                .q_to
+                .ok_or_else(|| format!("No Gaussian beam parameter where {label} arrives"))?;
+            let src = inputs[source];
+            let air = system.material_index("AIR", src.wavelength)?;
+            let wavelength_mm = src.wavelength * 1e-6;
+            let k_eff = TAU * air / (wavelength_mm * src.m2.unwrap_or(1.));
+            let gauss = beam_exponent(q, k_eff);
+            let mut field_by_pol = [None, None];
+            field_by_pol[p] = Some(field);
+            arrivals.push(Arrival {
+                source,
+                detector,
+                path,
+                field: field_by_pol,
+                opl_mm,
+                delay_fs: group_delay(system, trace, &chain)?,
+                point: [hit[1], hit[2]],
+                direction: last.direction,
+                radius: radius(gauss),
+                gauss,
+                k: TAU * flight.index / wavelength_mm,
+                mode: 0,
+            });
+        }
+    }
+    // Stable order: sources, then detectors in bench order, then trace order.
+    let order = |a: &Arrival| {
+        (
+            a.source,
+            bench
+                .elements
+                .iter()
+                .position(|e| e.id == a.detector.id)
+                .unwrap_or(usize::MAX),
+        )
+    };
+    arrivals.sort_by_key(order);
+    if arrivals.is_empty() {
+        issues.push(NetworkIssue {
+            code: IssueCode::NoOutput,
+            elements: vec![],
+            detail: "No input light reaches a detector".into(),
+        });
+        return Ok(None);
+    }
+    let modes = assign_modes(&mut arrivals, issues);
+    for a in &arrivals {
+        if let Some((_, behind, ..)) = bench.nearest(
+            system,
+            trace_point(a, &traces),
+            a.direction,
+            Some(&a.detector.id),
+        ) {
+            push(
+                issues,
+                NetworkIssue {
+                    code: IssueCode::ElementAfterOutput,
+                    elements: vec![a.detector.id.clone(), behind.id.clone()],
+                    detail: format!(
+                        "{} stands behind output plane {} on a detected ray",
+                        behind.id, a.detector.id
+                    ),
+                },
+            );
+        }
+    }
+    let paths: Vec<BranchPath> = arrivals.iter().map(|a| a.path.clone()).collect();
+    let same = |a: usize, b: usize| {
+        arrivals[a].detector.id == arrivals[b].detector.id && arrivals[a].mode == arrivals[b].mode
+    };
+    let phase_basis = coherent_basis(bench, &paths, same);
+    if phase_basis.kind != BasisKind::Model {
+        let mut elements: Vec<String> = phase_basis
+            .assumptions
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a.code,
+                    AssumptionCode::ThinLens
+                        | AssumptionCode::ThinPlate
+                        | AssumptionCode::ThinFilter
+                )
+            })
+            .flat_map(|a| a.elements.iter().cloned())
+            .collect();
+        elements.sort();
+        elements.dedup();
+        issues.push(NetworkIssue {
+            code: IssueCode::UndefinedPhase,
+            detail: format!(
+                "Paths into one output cross {} differently; their relative phase is not modelled",
+                elements.join(", ")
+            ),
+            elements,
+        });
+    }
+    if !issues.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(assemble(
+        bench,
+        &traces[0],
+        inputs,
+        &arrivals,
+        &modes,
+        phase_basis,
+    )?))
+}
+
+fn trace_point(a: &Arrival, traces: &[Trace; 2]) -> V3 {
+    let end = a.path.end_segment.expect("arrival end");
+    let p = usize::from(a.field[0].is_none());
+    traces[p].segments[end].to
+}
+
+/// Budget-cut input light: a cavity when its path revisits an element output
+/// (or a group's ghosts ran out of bounces), else lost power above min_power.
+fn cut_light(
+    bench: &Bench,
+    trace: &Trace,
+    input: &impl Fn(&str) -> Option<usize>,
+    issues: &mut Vec<NetworkIssue>,
+) {
+    for t in &trace.terminations {
+        if input(&t.source).is_none()
+            || !matches!(t.reason.as_str(), "budget" | "ghost_bounce_limit")
+        {
+            continue;
+        }
+        let mut seen: Vec<(&str, &str)> = Vec::new();
+        let mut repeated: Vec<String> = Vec::new();
+        let mut at = t.last_segment;
+        while let Some(i) = at {
+            let Some(f) = trace.segments[i].flight.as_ref() else {
+                break;
+            };
+            let port = (f.from_element.as_str(), f.from_port.as_str());
+            // Glass flights inside one crossing share the "substrate" label;
+            // they are not departures from an output port.
+            if trace.segments[i].status == "substrate" {
+                at = f.previous_segment;
+                continue;
+            }
+            if seen.contains(&port) {
+                if !repeated.contains(&f.from_element) {
+                    repeated.push(f.from_element.clone());
+                }
+            } else {
+                seen.push(port);
+            }
+            at = f.previous_segment;
+        }
+        repeated.sort();
+        let element = t.element.iter().cloned().collect::<Vec<_>>();
+        if t.reason == "ghost_bounce_limit" || !repeated.is_empty() {
+            push(
+                issues,
+                NetworkIssue {
+                    code: IssueCode::Cavity,
+                    detail: format!(
+                        "Light from {} circulates until the interaction budget cuts it",
+                        t.source
+                    ),
+                    elements: if repeated.is_empty() {
+                        element
+                    } else {
+                        repeated
+                    },
+                },
+            );
+        } else if t.power >= bench.min_power {
+            push(
+                issues,
+                NetworkIssue {
+                    code: IssueCode::InteractionBudget,
+                    detail: format!(
+                        "Light from {} above min_power is cut by max_interactions",
+                        t.source
+                    ),
+                    elements: element,
+                },
+            );
+        }
+    }
+}
+
+/// Groups the arrivals on each detector into modes; returns each mode's
+/// representative arrival, per detector in order of first arrival.
+fn assign_modes(arrivals: &mut [Arrival], issues: &mut Vec<NetworkIssue>) -> Vec<usize> {
+    let detectors: Vec<&str> = arrivals.iter().map(|a| a.detector.id.as_str()).collect();
+    let (modes, partial) = group_modes(&detectors, |i, j| overlap(&arrivals[i], &arrivals[j]));
+    for (i, j, eta) in partial {
+        push(
+            issues,
+            NetworkIssue {
+                code: IssueCode::PartialOverlap,
+                elements: vec![arrivals[i].detector.id.clone()],
+                detail: format!(
+                    "Beams from {} and {} on {} overlap by |eta|^2 = {}",
+                    arrivals[i].path.source,
+                    arrivals[j].path.source,
+                    arrivals[i].detector.id,
+                    round(eta, RESOLUTION.overlap)
+                ),
+            },
+        );
+    }
+    let mut representatives = Vec::new();
+    for (i, mode) in modes.into_iter().enumerate() {
+        arrivals[i].mode = mode;
+        if !representatives
+            .iter()
+            .any(|&r: &usize| detectors[r] == detectors[i] && arrivals[r].mode == mode)
+        {
+            representatives.push(i);
+        }
+    }
+    representatives
+}
+
+/// Mode index per arrival (per detector, numbered by first arrival) and the
+/// pairs that block the matrix. Every pair on a detector is judged, so the
+/// result does not depend on the arrival order: "same mode" is not
+/// transitive, and beams joined only through others must each be the same
+/// mode, or they are reported with their |η|².
+fn group_modes(
+    detectors: &[&str],
+    eta: impl Fn(usize, usize) -> f64,
+) -> (Vec<usize>, Vec<(usize, usize, f64)>) {
+    let n = detectors.len();
+    let mut group: Vec<usize> = (0..n).collect();
+    fn root(group: &mut [usize], mut i: usize) -> usize {
+        while group[i] != i {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        i
+    }
+    let mut overlaps = HashMap::new();
+    let mut partial = Vec::new();
+    for i in 0..n {
+        for j in i + 1..n {
+            if detectors[i] != detectors[j] {
+                continue;
+            }
+            let e = eta(i, j);
+            overlaps.insert((i, j), e);
+            if e >= SAME_MODE {
+                let (a, b) = (root(&mut group, i), root(&mut group, j));
+                group[a.max(b)] = a.min(b);
+            } else if e > DISTINCT_MODE {
+                partial.push((i, j, e));
+            }
+        }
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            let e = overlaps.get(&(i, j)).copied().unwrap_or(0.);
+            if e <= DISTINCT_MODE && root(&mut group, i) == root(&mut group, j) {
+                partial.push((i, j, e));
+            }
+        }
+    }
+    partial.sort_by_key(|&(i, j, _)| (i, j));
+    let mut modes = vec![0; n];
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for i in 0..n {
+        // The root is the group's first arrival, so its mode is already set.
+        let r = root(&mut group, i);
+        modes[i] = if r == i {
+            let count = counts.entry(detectors[i]).or_default();
+            *count += 1;
+            *count - 1
+        } else {
+            modes[r]
+        };
+    }
+    (modes, partial)
+}
+
+/// |η|² of two arrivals' Gaussian fields on the detector face, the product of
+/// the overlaps along the detector-local y and z axes.
+fn overlap(a: &Arrival, b: &Arrival) -> f64 {
+    let r = a.detector.rotation();
+    (0..2)
+        .map(|axis| {
+            let e = rotate(
+                if axis == 0 {
+                    [0., 1., 0.]
+                } else {
+                    [0., 0., 1.]
+                },
+                r,
+            );
+            let tilt = b.k * dot(b.direction, e) - a.k * dot(a.direction, e);
+            axis_overlap(a.gauss, b.gauss, b.point[axis] - a.point[axis], tilt)
+        })
+        .product()
+}
+
+/// |∫ f₁* f₂|² / (‖f₁‖² ‖f₂‖²) for f₁ = exp(−a₁x²) and f₂ = exp(−a₂(x−d)² + iκx).
+fn axis_overlap(a1: C, a2: C, d: f64, kappa: f64) -> f64 {
+    let a = a1.conj() + a2;
+    let b = a2.scale(2. * d) + C::new(0., kappa);
+    let exponent = div(b * b, a.scale(4.)) - a2.scale(d * d);
+    2. * (a1.re * a2.re).sqrt() / a.norm2().sqrt() * (2. * exponent.re).exp()
+}
+
+/// Exponent a of the Gaussian field exp(−a·r²) for beam parameter q = z + i·z_R
+/// under exp(−iωt): a = 1/w² − i·k/(2R), the conjugate of i·k/(2q), so a
+/// diverging beam's phase grows outward like +k·L.
+fn beam_exponent(q: Q, k: f64) -> C {
+    div(C::new(0., k / 2.), C::new(q.re, q.im)).conj()
+}
+
+fn div(a: C, b: C) -> C {
+    (a * b.conj()).scale(1. / b.norm2())
+}
+
+/// 1/e² radius from Re a = 1/w².
+fn radius(gauss: C) -> f64 {
+    1. / gauss.re.sqrt()
+}
+
+/// Σ n_g·L/c over the chain's flights, n_g = n − λ·dn/dλ of each flight's
+/// medium, plus the dispersion-free delay of phase plates (fs).
+fn group_delay(system: &System, trace: &Trace, chain: &[usize]) -> Result<f64, String> {
+    let mut delay = 0.;
+    for &at in chain {
+        let f = trace.segments[at]
+            .flight
+            .as_ref()
+            .ok_or("Path flight missing")?;
+        let n = system.material_index_real(&f.medium, Dual::var(f.wavelength_nm))?;
+        let group = f.index - f.wavelength_nm * n.d;
+        delay += (group * f.length_mm + f.plate_opl_mm()) / C_MM_PER_FS;
+    }
+    Ok(delay)
+}
+
+/// `x` to the nearest multiple of `step` (a power of ten), printed at that
+/// many decimals so the JSON carries no binary noise.
+fn round(x: f64, step: f64) -> f64 {
+    let decimals = (-step.log10()).round().max(0.) as usize;
+    let r: f64 = format!("{x:.decimals$}").parse().unwrap_or(x);
+    if r == 0. { 0. } else { r }
+}
+
+fn round3(v: V3) -> V3 {
+    v.map(|x| round(x, RESOLUTION.direction))
+}
+
+/// Unit vectors [H, V] at a launch along `d`, as the trace's frames start.
+fn launch_basis(d: V3) -> Result<[V3; 2], String> {
+    let h = unit(cross([0., 0., 1.], d)).or_else(|_| unit(cross([1., 0., 0.], d)))?;
+    Ok([h, cross(d, h)])
+}
+
+/// Detector-local y and z, Gram–Schmidt orthonormalised transverse to `d`.
+fn output_basis(detector: &Element, d: V3) -> Result<[V3; 2], String> {
+    let r = detector.rotation();
+    let (y, z) = (rotate([0., 1., 0.], r), rotate([0., 0., 1.], r));
+    let h = unit(sub(y, scale(d, dot(y, d))))
+        .map_err(|_| format!("Ray arrives along {}'s y axis", detector.id))?;
+    let v = unit(sub(sub(z, scale(d, dot(z, d))), scale(h, dot(z, h))))
+        .map_err(|_| format!("Ray arrives in {}'s plane", detector.id))?;
+    Ok([h, v])
+}
+
+fn project(field: [C; 3], e: V3) -> C {
+    (0..3).fold(C::ZERO, |s, k| s + field[k].scale(e[k]))
+}
+
+fn complex(c: C) -> [f64; 2] {
+    [
+        round(c.re, RESOLUTION.amplitude),
+        round(c.im, RESOLUTION.amplitude),
+    ]
+}
+
+fn assemble(
+    bench: &Bench,
+    trace: &Trace,
+    inputs: &[&Source],
+    arrivals: &[Arrival],
+    representatives: &[usize],
+    phase_basis: Basis,
+) -> Result<Network, String> {
+    let mut network_inputs = Vec::new();
+    for s in inputs {
+        let d = trace
+            .segments
+            .iter()
+            .find(|seg| {
+                seg.source == s.id
+                    && seg.axial
+                    && seg
+                        .flight
+                        .as_ref()
+                        .is_some_and(|f| f.previous_segment.is_none())
+            })
+            .and_then(|seg| unit(sub(seg.to, seg.from)).ok())
+            .map_or_else(|| unit(s.direction), Ok)?;
+        let basis = launch_basis(d)?;
+        for pol in POLS {
+            network_inputs.push(NetworkInput {
+                id: format!("{}:{pol:?}", s.id),
+                source: s.id.clone(),
+                polarization: pol,
+                basis: [round3(basis[0]), round3(basis[1])],
+            });
+        }
+    }
+    // Output modes in detector (bench) order, then by mode index.
+    let mut modes: Vec<usize> = representatives.to_vec();
+    let rank = |r: &usize| {
+        (
+            bench
+                .elements
+                .iter()
+                .position(|e| e.id == arrivals[*r].detector.id && e.kind == Kind::Detector),
+            arrivals[*r].mode,
+        )
+    };
+    modes.sort_by_key(rank);
+    let mut outputs = Vec::new();
+    let mut bases = Vec::new();
+    for &r in &modes {
+        let a = &arrivals[r];
+        let basis = output_basis(a.detector, a.direction)?;
+        bases.push(basis);
+        for pol in POLS {
+            outputs.push(NetworkOutput {
+                id: format!("{}#{}:{pol:?}", a.detector.id, a.mode),
+                detector: a.detector.id.clone(),
+                mode: a.mode,
+                polarization: pol,
+                point_mm: a.point.map(|x| round(x, RESOLUTION.position_mm)),
+                direction: round3(a.direction),
+                radius_mm: round(a.radius, RESOLUTION.position_mm),
+                basis: [round3(basis[0]), round3(basis[1])],
+            });
+        }
+    }
+    let slot = |a: &Arrival| {
+        modes
+            .iter()
+            .position(|&r| arrivals[r].detector.id == a.detector.id && arrivals[r].mode == a.mode)
+            .expect("assigned mode")
+    };
+    let mut matrix = vec![vec![C::ZERO; network_inputs.len()]; outputs.len()];
+    // Paths listed in output order.
+    let mut order: Vec<usize> = (0..arrivals.len()).collect();
+    order.sort_by_key(|&i| (slot(&arrivals[i]), arrivals[i].source));
+    let mut paths = Vec::new();
+    for (n, &i) in order.iter().enumerate() {
+        let a = &arrivals[i];
+        let m = slot(a);
+        let mut jones = [[C::ZERO; 2]; 2];
+        for (p, field) in a.field.iter().enumerate() {
+            let Some(field) = field else { continue };
+            for (q, row) in jones.iter_mut().enumerate() {
+                let t = project(*field, bases[m][q]);
+                row[p] = t;
+                matrix[2 * m + q][2 * a.source + p] += t;
+            }
+        }
+        paths.push(NetworkPath {
+            id: format!("p{n}"),
+            source: inputs[a.source].id.clone(),
+            detector: a.detector.id.clone(),
+            mode: a.mode,
+            ports: a.path.ports.clone(),
+            opl_mm: round(a.opl_mm, RESOLUTION.opl_mm),
+            group_delay_fs: round(a.delay_fs, RESOLUTION.group_delay_fs),
+            jones: jones.map(|row| row.map(complex)),
+        });
+    }
+    let mut pairs = Vec::new();
+    for (x, &i) in order.iter().enumerate() {
+        for (y, &j) in order.iter().enumerate().skip(x + 1) {
+            let (a, b) = (&arrivals[i], &arrivals[j]);
+            if slot(a) != slot(b) {
+                continue;
+            }
+            pairs.push(NetworkPair {
+                paths: [format!("p{x}"), format!("p{y}")],
+                detector: a.detector.id.clone(),
+                mode: a.mode,
+                delta_opl_mm: round(a.opl_mm - b.opl_mm, RESOLUTION.opl_mm),
+                delta_group_delay_fs: round(a.delay_fs - b.delay_fs, RESOLUTION.group_delay_fs),
+            });
+        }
+    }
+    Ok(Network {
+        inputs: network_inputs,
+        outputs,
+        matrix: matrix
+            .into_iter()
+            .map(|row| row.into_iter().map(complex).collect())
+            .collect(),
+        paths,
+        pairs,
+        phase_basis,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::{DETECTOR, MASK, MIRROR, SPLITTER, mount_element, template};
+    use super::*;
+    use crate::optics::bench::{Action, Connection, PhasePlate};
+    use std::f64::consts::PI;
+
+    /// The Mach–Zehnder template: S1 into BS1, arms over M1 and M2, BS2 out to
+    /// D1 (+x) and D2 (+y).
+    fn mach_zehnder() -> Bench {
+        let mut bench = template("mach_zehnder").unwrap();
+        bench.assertions.clear();
+        for (port, to) in [("transmitted", "D1"), ("reflected", "D2")] {
+            bench.connections.push(Connection {
+                from: "BS2".into(),
+                port: port.into(),
+                to: to.into(),
+            });
+        }
+        bench
+    }
+
+    /// A second source S2 entering BS1 along +y, into the same two arms.
+    fn with_second_source(bench: &mut Bench, wavelength: f64) {
+        let mut s2 = bench.sources[0].clone();
+        s2.id = "S2".into();
+        s2.position = [250., 50., 75.];
+        s2.direction = [0., 1., 0.];
+        s2.wavelength = wavelength;
+        bench.sources.push(s2);
+    }
+
+    /// Puts `element` on arm b, between BS1 and M2.
+    fn on_arm_b(bench: &mut Bench, mut element: Element) {
+        element.position = [350., 200., 75.];
+        let id = element.id.clone();
+        bench.elements.push(element);
+        let link = bench
+            .connections
+            .iter_mut()
+            .find(|c| c.from == "BS1" && c.port == "transmitted")
+            .unwrap();
+        link.to = id.clone();
+        bench.connections.push(Connection {
+            from: id,
+            port: "out".into(),
+            to: "M2".into(),
+        });
+    }
+
+    fn export(bench: &Bench, wavelength: Option<f64>) -> NetworkExport {
+        network(bench, &System::default(), wavelength).unwrap()
+    }
+
+    fn complete(bench: &Bench) -> Network {
+        let e = export(bench, None);
+        assert!(e.complete && e.issues.is_empty(), "{:?}", e.issues);
+        e.network.unwrap()
+    }
+
+    fn entry(n: &Network, out: &str, input: &str) -> C {
+        let o = n.outputs.iter().position(|o| o.id == out).unwrap();
+        let i = n.inputs.iter().position(|i| i.id == input).unwrap();
+        let [re, im] = n.matrix[o][i];
+        C::new(re, im)
+    }
+
+    fn codes(e: &NetworkExport) -> Vec<IssueCode> {
+        e.issues.iter().map(|i| i.code).collect()
+    }
+
+    #[test]
+    fn mach_zehnder_adds_both_arms_into_each_output() {
+        let n = complete(&mach_zehnder());
+        let ids = |v: Vec<&str>| v.into_iter().map(String::from).collect::<Vec<_>>();
+        assert_eq!(
+            n.inputs.iter().map(|i| i.id.clone()).collect::<Vec<_>>(),
+            ids(vec!["S1:H", "S1:V"])
+        );
+        assert_eq!(
+            n.outputs.iter().map(|o| o.id.clone()).collect::<Vec<_>>(),
+            ids(vec!["D1#0:H", "D1#0:V", "D2#0:H", "D2#0:V"])
+        );
+        assert_eq!(n.paths.len(), 4);
+        assert_eq!(n.phase_basis.kind, BasisKind::Model);
+        // Each output is the sum of its two paths' Jones blocks.
+        for (out, row) in [("D1#0:H", 0), ("D1#0:V", 1), ("D2#0:H", 0), ("D2#0:V", 1)] {
+            let detector = &out[..2];
+            for (input, column) in [("S1:H", 0), ("S1:V", 1)] {
+                let sum = n
+                    .paths
+                    .iter()
+                    .filter(|p| p.detector == detector)
+                    .fold(C::ZERO, |s, p| {
+                        s + C::new(p.jones[row][column][0], p.jones[row][column][1])
+                    });
+                assert!(
+                    (entry(&n, out, input) - sum).norm2().sqrt() < 3e-9,
+                    "{out} {input}"
+                );
+            }
+        }
+        // Equal arms through symmetric lossless splitters: D1 bright, D2 dark,
+        // and no H/V mixing.
+        let path_power: f64 = n
+            .paths
+            .iter()
+            .map(|p| p.jones[0][0][0].powi(2) + p.jones[0][0][1].powi(2))
+            .sum();
+        let bright = entry(&n, "D1#0:H", "S1:H").norm2();
+        assert!((bright - path_power).abs() < 1e-8, "{bright} {path_power}");
+        assert!(entry(&n, "D2#0:H", "S1:H").norm2() < 1e-16);
+        assert!(entry(&n, "D1#0:V", "S1:H").norm2() < 1e-16);
+        assert!(entry(&n, "D1#0:H", "S1:V").norm2() < 1e-16);
+        assert!((entry(&n, "D1#0:V", "S1:V").norm2() - bright).abs() < 1e-8);
+        assert_eq!(n.pairs.len(), 2);
+        assert!(
+            n.pairs
+                .iter()
+                .all(|p| p.delta_opl_mm == 0. && p.delta_group_delay_fs == 0.)
+        );
+        assert_eq!(n.paths[0].opl_mm, 750.);
+        // The default AIR is non-dispersive: group and phase delay agree.
+        assert!((n.paths[0].group_delay_fs - 750. / C_MM_PER_FS).abs() < 1e-3);
+        assert_eq!(n.outputs[0].direction, [1., 0., 0.]);
+        // Output bases are the detector-local y and z, independent of the matrix.
+        let mz = mach_zehnder();
+        for out in &n.outputs {
+            let det = element(&mz, &out.detector).unwrap();
+            let r = det.rotation();
+            let [h, v] = out.basis;
+            assert!(
+                dot(h, rotate([0., 1., 0.], r)).abs() > 1. - 1e-9,
+                "{} {h:?}",
+                out.id
+            );
+            assert!(
+                dot(v, rotate([0., 0., 1.], r)).abs() > 1. - 1e-9,
+                "{} {v:?}",
+                out.id
+            );
+            assert!(dot(h, v).abs() < 1e-9 && dot(h, out.direction).abs() < 1e-9);
+        }
+        assert_eq!(n.inputs[0].basis, [[0., 1., 0.], [0., 0., 1.]]);
+    }
+
+    #[test]
+    fn a_half_wave_plate_on_one_arm_swaps_the_outputs() {
+        let mut bench = mach_zehnder();
+        let mut plate = mount_element("P", MASK, [0.; 3], [1., 0., 0.]);
+        plate.phase = Some(PhasePlate {
+            radians: Some(PI),
+            waves: None,
+            at_wavelength_nm: 532.,
+        });
+        on_arm_b(&mut bench, plate);
+        let n = complete(&bench);
+        assert!(entry(&n, "D1#0:H", "S1:H").norm2() < 1e-16);
+        assert!(entry(&n, "D2#0:H", "S1:H").norm2() > 0.9);
+    }
+
+    #[test]
+    fn two_inputs_through_lossless_splitters_give_orthogonal_columns() {
+        let mut bench = mach_zehnder();
+        with_second_source(&mut bench, 532.);
+        let n = complete(&bench);
+        assert_eq!(n.inputs.len(), 4);
+        let column = |input: &str| ["D1#0:H", "D2#0:H"].map(|out| entry(&n, out, input));
+        let (a, b) = (column("S1:H"), column("S2:H"));
+        let norm = |c: [C; 2]| c[0].norm2() + c[1].norm2();
+        assert!(
+            norm(a) > 0.9 && (norm(a) - norm(b)).abs() < 1e-8,
+            "{} {}",
+            norm(a),
+            norm(b)
+        );
+        let inner = a[0].conj() * b[0] + a[1].conj() * b[1];
+        assert!(inner.norm2().sqrt() < 1e-8, "{inner:?}");
+    }
+
+    #[test]
+    fn the_hash_is_stable_and_covers_the_document() {
+        let bench = mach_zehnder();
+        let (a, b) = (export(&bench, None), export(&bench, None));
+        assert_eq!(a.hash, b.hash);
+        assert_eq!(a.hash.len(), 64);
+        let hash = a.hash.clone();
+        let mut blank = a;
+        blank.hash.clear();
+        assert_eq!(digest(&serde_json::to_value(&blank).unwrap()), hash);
+        // Key order does not matter, field order of the document does not leak in.
+        let sorted: serde_json::Value =
+            serde_json::from_str(r#"{"b":[1,{"y":2,"x":"\u00e9"}],"a":null}"#).unwrap();
+        let text = r#"{"a":null,"b":[1,{"x":"é","y":2}]}"#;
+        let expected: String = Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(digest(&sorted), expected);
+        let mut moved = bench.clone();
+        moved
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "D1")
+            .unwrap()
+            .position[0] += 1.;
+        assert_ne!(export(&moved, None).hash, hash);
+    }
+
+    #[test]
+    fn several_wavelengths_need_a_choice() {
+        let mut bench = mach_zehnder();
+        with_second_source(&mut bench, 633.);
+        let mixed = export(&bench, None);
+        assert_eq!(codes(&mixed), [IssueCode::MixedWavelengths]);
+        assert!(!mixed.complete && mixed.network.is_none() && mixed.wavelength_nm.is_none());
+        let green = export(&bench, Some(532.));
+        assert!(green.complete, "{:?}", green.issues);
+        let n = green.network.unwrap();
+        assert!(n.inputs.iter().all(|i| i.source == "S1"));
+        assert!(n.paths.iter().all(|p| p.source == "S1"));
+        let none = export(&bench, Some(700.));
+        assert_eq!(codes(&none), [IssueCode::NoInput]);
+        assert_eq!(none.wavelength_nm, Some(700.));
+    }
+
+    #[test]
+    fn a_thin_filter_on_one_arm_leaves_the_phase_undefined() {
+        let mut bench = mach_zehnder();
+        let mut f = mount_element("F", MASK, [0.; 3], [1., 0., 0.]);
+        f.action = Some(Action::Nd { od: 0.3 });
+        on_arm_b(&mut bench, f);
+        let e = export(&bench, None);
+        assert_eq!(codes(&e), [IssueCode::UndefinedPhase]);
+        assert_eq!(e.issues[0].elements, ["F"]);
+        assert!(e.network.is_none());
+    }
+
+    #[test]
+    fn an_element_behind_an_output_plane_is_an_issue() {
+        let mut bench = mach_zehnder();
+        bench
+            .elements
+            .push(mount_element("X", MIRROR, [700., 400., 75.], [1., 0., 0.]));
+        let e = export(&bench, None);
+        assert!(
+            e.issues
+                .iter()
+                .any(|i| i.code == IssueCode::ElementAfterOutput && i.elements == ["D1", "X"]),
+            "{:?}",
+            e.issues
+        );
+        assert!(e.network.is_none());
+    }
+
+    #[test]
+    fn displaced_beams_are_distinct_modes_or_a_partial_overlap() {
+        let shifted = |dx: f64| {
+            let mut bench = mach_zehnder();
+            bench
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "M2")
+                .unwrap()
+                .position[0] += dx;
+            bench
+        };
+        // 3.5 mm apart (inside D1's 4.75 mm radius): |eta|^2 ~ exp(-23).
+        let n = complete(&shifted(3.5));
+        assert_eq!(n.outputs.len(), 8);
+        assert!(n.pairs.is_empty());
+        assert_eq!(n.outputs[2].id, "D1#1:H");
+        let o = &n.outputs;
+        assert!((o[0].point_mm[0] - o[2].point_mm[0]).abs() > 3.4);
+        let partial = export(&shifted(0.5), None);
+        assert!(
+            codes(&partial).contains(&IssueCode::PartialOverlap),
+            "{:?}",
+            partial.issues
+        );
+    }
+
+    #[test]
+    fn circulating_or_budget_cut_light_is_an_issue() {
+        let mut cavity = mach_zehnder();
+        cavity.connections.clear();
+        cavity.branches.clear();
+        cavity.elements = vec![
+            mount_element("A", SPLITTER, [200., 200., 75.], [1., 0., 0.]),
+            mount_element("B", SPLITTER, [300., 200., 75.], [1., 0., 0.]),
+            mount_element("D", DETECTOR, [400., 200., 75.], [1., 0., 0.]),
+        ];
+        let e = export(&cavity, None);
+        assert!(codes(&e).contains(&IssueCode::Cavity), "{:?}", e.issues);
+        assert!(e.network.is_none());
+        let mut short = mach_zehnder();
+        short.max_interactions = 2;
+        let e = export(&short, None);
+        assert!(
+            codes(&e).contains(&IssueCode::InteractionBudget),
+            "{:?}",
+            e.issues
+        );
+    }
+
+    /// S1 (heading +x along y = 200) through `first` at x = 250 onto D at x = 400.
+    fn line(first: Element) -> Bench {
+        let mut bench = mach_zehnder();
+        bench.connections.clear();
+        bench.branches.clear();
+        let mut first = first;
+        first.position = [250., 200., 75.];
+        bench.elements = vec![
+            first,
+            mount_element("D", DETECTOR, [400., 200., 75.], [1., 0., 0.]),
+        ];
+        bench
+    }
+
+    #[test]
+    fn a_region_port_named_like_scatter_is_a_path() {
+        let mut mask = mount_element("A", MASK, [0.; 3], [1., 0., 0.]);
+        mask.regions = vec![
+            serde_json::from_value(serde_json::json!(
+                {"port":"scatter0","shape":{"kind":"circle","center":[0,0],"radius":3}}
+            ))
+            .unwrap(),
+        ];
+        let mut bench = line(mask);
+        bench.connections.push(Connection {
+            from: "A".into(),
+            port: "scatter0".into(),
+            to: "D".into(),
+        });
+        let n = complete(&bench);
+        assert_eq!(n.paths.len(), 1);
+        assert!(n.paths[0].ports.contains(&Port::new("A", "scatter0")));
+    }
+
+    #[test]
+    fn one_back_coated_reflection_is_not_a_cavity() {
+        // At 45° the reflection off the back coating crosses the glass twice,
+        // both flights labelled (B, substrate); one interaction then cuts it.
+        let mut splitter = mount_element("B", SPLITTER, [0.; 3], [-1., 1., 0.]);
+        splitter.reflectance = 0.5;
+        splitter.transmittance = 0.5;
+        splitter.substrate = Some(crate::optics::bench::Substrate {
+            material: "N-BK7_SCHOTT".into(),
+            thickness_mm: 5.,
+            wedge_deg: None,
+            coated_face: Some(crate::optics::bench::Face::Back),
+        });
+        let mut bench = line(splitter);
+        bench.max_interactions = 1;
+        let trace = bench.trace_resolved(&System::default()).unwrap();
+        let glass = trace
+            .terminations
+            .iter()
+            .filter_map(|t| t.last_segment)
+            .map(|end| {
+                let mut count = 0;
+                let mut at = Some(end);
+                while let Some(i) = at {
+                    count += usize::from(trace.segments[i].status == "substrate");
+                    at = trace.segments[i]
+                        .flight
+                        .as_ref()
+                        .and_then(|f| f.previous_segment);
+                }
+                count
+            })
+            .max();
+        assert_eq!(glass, Some(2));
+        let e = export(&bench, None);
+        assert_eq!(
+            codes(&e),
+            vec![IssueCode::InteractionBudget],
+            "{:?}",
+            e.issues
+        );
+    }
+
+    #[test]
+    fn a_ghost_cut_only_one_input_basis_reaches_is_a_cavity() {
+        // S → polarizer passing V → lens group with one ghost bounce → D. An
+        // H source never reaches the group, but the V basis input does.
+        for source_pol in [Polarization::Horizontal {}, Polarization::Vertical {}] {
+            let mut polarizer = mount_element("P", MASK, [0.; 3], [1., 0., 0.]);
+            polarizer.kind = Kind::Polarizer;
+            polarizer.fast_axis_deg = Some(90.);
+            polarizer.extinction_ratio = Some(1000.);
+            let mut bench = line(polarizer);
+            bench.elements[0].position[0] = 75.;
+            let mut group = mount_element("G", MASK, [100., 200., 75.], [1., 0., 0.]);
+            group.kind = Kind::LensGroup;
+            group.rotation = Some([0.; 3]);
+            group.reflectance = 0.;
+            group.transmittance = 1.;
+            group.mount = None;
+            group.ghosts = 1;
+            bench.elements.insert(1, group);
+            bench.elements[2].position[0] = 160.;
+            bench.sources[0].position[0] = 50.;
+            bench.sources[0].rings = 0;
+            bench.sources[0].polarization = Some(source_pol);
+            bench.min_power = 0.01;
+            let e = export(&bench, None);
+            assert!(codes(&e).contains(&IssueCode::Cavity), "{:?}", e.issues);
+            assert!(!e.complete && e.network.is_none());
+        }
+    }
+
+    #[test]
+    fn mode_grouping_judges_every_pair_in_any_order() {
+        // Three parallel waists, w = 1 mm, offset along y: A/B and A/C are one
+        // mode, B/C only partly overlap, whichever beam arrives first.
+        let ys = [0., 0.00075, -0.00075];
+        let flat = C::new(1., 0.);
+        for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [1, 2, 0]] {
+            let y = order.map(|k| ys[k]);
+            let (modes, partial) =
+                group_modes(&["D"; 3], |i, j| axis_overlap(flat, flat, y[j] - y[i], 0.));
+            assert_eq!(partial.len(), 1, "{order:?} {modes:?} {partial:?}");
+            let (i, j, eta) = partial[0];
+            assert_eq!([order[i], order[j]].iter().sum::<usize>(), 3, "{order:?}");
+            assert!((eta - 0.9999977500025312).abs() < 1e-13, "{eta}");
+        }
+        let (modes, partial) = group_modes(&["D", "E", "D"], |_, _| 1.);
+        assert_eq!((modes, partial), (vec![0, 0, 0], vec![]));
+        let (modes, _) = group_modes(&["D", "D", "D"], |i, j| f64::from(i == 0 && j == 2));
+        assert_eq!(modes, vec![0, 1, 0]);
+    }
+
+    #[test]
+    fn scatter_loss_scales_the_specular_paths() {
+        let plain = complete(&mach_zehnder());
+        let mut bench = mach_zehnder();
+        bench
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "M1")
+            .unwrap()
+            .scatter = Some(
+            serde_json::from_value(serde_json::json!(
+                {"model":"lambertian","fraction":0.5,"rays":1}
+            ))
+            .unwrap(),
+        );
+        let lossy = complete(&bench);
+        let norm = |p: &NetworkPath| {
+            p.jones
+                .iter()
+                .flatten()
+                .map(|c| c[0] * c[0] + c[1] * c[1])
+                .sum::<f64>()
+        };
+        let mut scaled = 0;
+        for (a, b) in plain.paths.iter().zip(&lossy.paths) {
+            assert_eq!(a.ports, b.ports);
+            let through = a.ports.iter().any(|p| p.element == "M1");
+            let ratio = norm(b) / norm(a);
+            let expected = if through { 0.5 } else { 1. };
+            assert!((ratio - expected).abs() < 1e-8, "{} {ratio}", a.id);
+            scaled += usize::from(through);
+        }
+        assert_eq!(scaled, 2);
+    }
+
+    #[test]
+    fn launch_basis_follows_the_conventions() {
+        let [h, v] = launch_basis([1., 0., 0.]).unwrap();
+        assert_eq!((h, v), ([0., 1., 0.], [0., 0., 1.]));
+        let [h, v] = launch_basis([0., 0., 1.]).unwrap();
+        assert!(dot(h, [0., -1., 0.]) > 1. - 1e-12, "{h:?}");
+        assert!(dot(v, [1., 0., 0.]) > 1. - 1e-12, "{v:?}");
+    }
+
+    #[test]
+    fn ringed_sources_without_branches_still_export() {
+        let mut bench = mach_zehnder();
+        // Without branches or folds the trace marks no segment axial.
+        bench.branches.clear();
+        bench.folds.clear();
+        bench.assertions.clear();
+        for source in &mut bench.sources {
+            source.rings = 2;
+        }
+        let net = export(&bench, None);
+        assert!(net.complete, "{:?}", net.issues);
+        assert_eq!(net.network.unwrap().outputs.len(), 4);
+    }
+
+    #[test]
+    fn gaussian_overlap_matches_the_closed_form() {
+        let w = 0.7;
+        let a = C::new(1. / (w * w), 0.3);
+        assert!((axis_overlap(a, a, 0., 0.) - 1.).abs() < 1e-12);
+        let flat = C::new(1. / (w * w), 0.);
+        let d = 0.4;
+        assert!((axis_overlap(flat, flat, d, 0.) - (-d * d / (w * w)).exp()).abs() < 1e-12);
+        let kappa = 2.;
+        let expected = (-kappa * kappa * w * w / 4.).exp();
+        assert!((axis_overlap(flat, flat, 0., kappa) - expected).abs() < 1e-12);
+        // Curvature, offset and tilt together: a = A − iB for a diverging beam.
+        let q = Q { re: 50., im: 2. };
+        let a = beam_exponent(q, 1.);
+        assert!(a.re > 0. && a.im < 0., "{a:?}");
+        let (big_a, big_b) = (4., 400.);
+        let curved = C::new(big_a, -big_b);
+        let eta = axis_overlap(curved, curved, 0.00025, 0.2);
+        assert!((eta - 0.9999997500000313).abs() < 1e-13, "{eta}");
+        let wrong = axis_overlap(curved.conj(), curved.conj(), 0.00025, 0.2);
+        assert!((wrong - 0.9999997500000313).abs() > 1e-9, "{wrong}");
+        assert_eq!(round(0.1 + 0.2, 1e-9), 0.3);
+        assert_eq!(round(-1e-12, 1e-9), 0.);
+    }
+}

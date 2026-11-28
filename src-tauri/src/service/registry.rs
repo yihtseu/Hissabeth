@@ -331,6 +331,12 @@ pub fn registry() -> &'static [CommandSpec] {
                 "Read a detector's modal camera readout. The detector's readout lists ROI ports ([y, z, width, height] mm on the detector face), a mode basis (hermite_gauss [m, n], laguerre_gauss [p, l] or custom Hermite-Gauss superpositions, waist_um, power or amplitude normalization) and balanced pairs (plus, minus, real or imag quadrature, grouped by signal). Every named branch ending at the detector feeds each port whose ROI it lights; each port maps its arms, with their spatial carriers, onto the detector face, superposes them coherently as in bench_field and projects the field inside the ROI on the modes centred on the ROI along the detector-local y and z axes. Errors ask for a finer pitch_um when a carrier or the mode basis is under-sampled. Returns per-port ROI power and mode intensities and fractions, and per-signal balanced real and imaginary differences of the ROI powers and of each mode, with the revision."
             ),
             tool!(
+                bench_network,
+                Read,
+                None,
+                "Export the bench at one wavelength as a linear optical network: the complex transfer matrix T[out][in] in sqrt(W) amplitude from each source's H and V launch polarization to each polarized spatial mode on the detector faces. The bench is traced with every source launched H and then V; every chief ray detected on a detector is one path, phased by 2 pi OPL / lambda, plate and reflection phases and its traced Jones vector and power. Beams on one detector whose Gaussian overlap is 1 share a mode and add; distinct modes are separate outputs. Returns the stated conventions (time factor, phase sign, bases, reference planes, reflection phase model, mode identity), rounding resolution, inputs, outputs, the matrix, per-path ports, OPL, group delay and Jones blocks, pairwise OPL and delay differences of paths into one output, the coherent phase basis, and a SHA-256 hash of the document. Without a single wavelength, or with a cavity, budget-cut light, partial mode overlap, an element behind an output plane, or paths into one output differing in thin elements whose phase is not modelled, complete is false, issues names the cause and elements, and no matrix is given."
+            ),
+            tool!(
                 bench_alignment_guide,
                 Read,
                 None,

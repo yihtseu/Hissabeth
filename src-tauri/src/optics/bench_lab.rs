@@ -1262,6 +1262,9 @@ struct EnvelopeSegment {
     w_to: f64,
     branch: String,
     source: String,
+    /// Beam parameter reaching `to` on a free-space center-ray segment.
+    #[serde(skip)]
+    q_to: Option<Q>,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -1328,6 +1331,12 @@ fn periscope_readings(
 
 fn center_trace(bench: &Bench, system: &System) -> Result<Trace, String> {
     bench.validate()?;
+    center_bench(bench).trace_resolved(system)
+}
+
+/// `bench` with one centre ray per source and no scatter or lens-group ghosts:
+/// the traces the Gaussian envelope follows.
+fn center_bench(bench: &Bench) -> Bench {
     let mut center = bench.clone();
     for source in &mut center.sources {
         source.rings = 0;
@@ -1336,7 +1345,7 @@ fn center_trace(bench: &Bench, system: &System) -> Result<Trace, String> {
         element.scatter = None;
         element.ghosts = 0;
     }
-    center.trace_resolved(system)
+    center
 }
 
 fn envelope<'a>(
@@ -1381,6 +1390,7 @@ fn envelope<'a>(
         let n = system.material_index("AIR", source.wavelength)?;
         let key = (segment.source.as_str(), segment.branch.as_str());
         let element = segment.element.as_deref().map(|id| elements[id]);
+        let mut q_to = None;
         let (w_from, w_to) = match segment.status.as_str() {
             "group_surface" | "group_obstruction" => {
                 let group = groups
@@ -1424,6 +1434,7 @@ fn envelope<'a>(
                     .ok_or("Missing Gaussian center-ray branch")?;
                 let q = state.q.transfer(norm(sub(segment.to, segment.from)));
                 let to = q.radius(wavelength, n)?;
+                q_to = Some(q);
                 if let Some(e) = element.filter(|_| {
                     matches!(
                         segment.status.as_str(),
@@ -1535,6 +1546,7 @@ fn envelope<'a>(
             w_to,
             branch: key.1.to_owned(),
             source: key.0.to_owned(),
+            q_to,
         });
     }
     Ok(out)

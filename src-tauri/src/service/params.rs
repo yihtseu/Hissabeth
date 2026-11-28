@@ -101,6 +101,18 @@ pub(super) struct BenchReadout {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct BenchNetwork {
+    #[schemars(default, with = "bench::Bench")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bench: Option<bench::Bench>,
+    /// Export at this wavelength (nm); required when the sources emit several.
+    #[schemars(default, with = "f64")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wavelength_nm: Option<f64>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BenchDrawing {
     #[schemars(default, with = "bench::Bench")]
     #[serde(skip_serializing_if = "Option::is_none")]
