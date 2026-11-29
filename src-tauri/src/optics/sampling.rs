@@ -151,33 +151,40 @@ impl System {
             missed: 0,
             total_internal_reflection: 0,
         };
-        for pupil in pupils {
-            match self.trace_options(
-                radius * pupil.xy[0],
-                radius * pupil.xy[1],
-                field,
-                w,
-                trace::TraceOptions {
-                    last: self.surfaces.len() - 1,
-                    image: true,
-                    apertures: true,
-                    // Area quadrature integrates the nominal pupil; physical
-                    // apertures provide its transmission mask (as in Geopter).
-                    vignetting: false,
-                },
-            ) {
-                Ok(ray) => {
-                    let image = ray.image();
+        let tracer = self.tracer();
+        let last = self.surfaces.len() - 1;
+        // Rays are independent; tracing them in parallel and folding in pupil
+        // order gives the same bundle as a sequential pass.
+        let outcomes = super::parallel::par_map(&pupils, 32, |pupil| {
+            tracer
+                .trace_options(
+                    radius * pupil.xy[0],
+                    radius * pupil.xy[1],
+                    field,
+                    w,
+                    trace::TraceOptions {
+                        last,
+                        image: true,
+                        apertures: true,
+                        // Area quadrature integrates the nominal pupil; physical
+                        // apertures provide its transmission mask (as in Geopter).
+                        vignetting: false,
+                    },
+                )
+                .map(|ray| ray.image())
+                .map_err(|failure| failure.kind)
+        });
+        for (pupil, outcome) in pupils.iter().zip(outcomes) {
+            match outcome {
+                Ok(image) => {
                     bundle.points.push([image[0], image[1]]);
                     bundle.weights.push(pupil.weight);
                 }
-                Err(failure) => match failure.kind {
-                    trace::FailureKind::Blocked => bundle.blocked += 1,
-                    trace::FailureKind::TotalInternalReflection => {
-                        bundle.total_internal_reflection += 1
-                    }
-                    _ => bundle.missed += 1,
-                },
+                Err(trace::FailureKind::Blocked) => bundle.blocked += 1,
+                Err(trace::FailureKind::TotalInternalReflection) => {
+                    bundle.total_internal_reflection += 1
+                }
+                Err(_) => bundle.missed += 1,
             }
         }
         Ok(bundle)

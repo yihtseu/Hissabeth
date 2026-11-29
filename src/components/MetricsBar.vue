@@ -42,7 +42,8 @@ const petzvalSum = computed(
                 {{ tr('metrics.efl') }}
             </dt>
             <dd>
-                {{ fixed(paraxial.efl, 3) }} <small>{{ tr('metrics.eflUnit') }}</small>
+                <span class="metric-val">{{ fixed(paraxial.efl, 3) }}</span>
+                <small class="metric-sub">{{ tr('metrics.eflUnit') }}</small>
             </dd>
         </div>
         <div>
@@ -50,8 +51,8 @@ const petzvalSum = computed(
                 {{ tr('metrics.bfl') }}
             </dt>
             <dd>
-                {{ fixed(paraxial.bfl, 3) }}
-                <small
+                <span class="metric-val">{{ fixed(paraxial.bfl, 3) }}</span>
+                <small class="metric-sub"
                     >{{ tr('fragments.mmZImageLight') }}
                     {{ paraxial.image_direction < 0 ? '← −z' : '→ +z' }}</small
                 >
@@ -59,30 +60,44 @@ const petzvalSum = computed(
         </div>
         <div>
             <dt :title="tr('metrics.wfnTip')">{{ tr('metrics.wfn') }}</dt>
-            <dd>ƒ / {{ fixed(paraxial.f_number, 2) }}</dd>
+            <dd>
+                <span class="metric-val">ƒ / {{ fixed(paraxial.f_number, 2) }}</span>
+            </dd>
         </div>
         <div>
             <dt>{{ tr('metrics.imageNa') }}</dt>
-            <dd>{{ fixed(paraxial.image_na, 3) }}</dd>
+            <dd>
+                <span class="metric-val">{{ fixed(paraxial.image_na, 3) }}</span>
+            </dd>
         </div>
         <div>
-            <dt>
-                {{ tr('metrics.objectNa') }}
-                <small>{{ tr('fragments.n') }} {{ fixed(paraxial.object_index, 4) }})</small>
-            </dt>
-            <dd>{{ fixed(paraxial.object_na, 3) }}</dd>
+            <dt>{{ tr('metrics.objectNa') }}</dt>
+            <dd>
+                <span class="metric-val">{{ fixed(paraxial.object_na, 3) }}</span>
+                <small class="metric-sub"
+                    >{{ tr('fragments.n').trim() }} {{ fixed(paraxial.object_index, 4) }})</small
+                >
+            </dd>
         </div>
         <div>
             <dt>{{ tr('metrics.ffd') }}</dt>
-            <dd>{{ fixed(paraxial.front_focal_distance, 3) }} <small>mm</small></dd>
+            <dd>
+                <span class="metric-val">{{ fixed(paraxial.front_focal_distance, 3) }}</span>
+                <small>mm</small>
+            </dd>
         </div>
         <div>
             <dt :title="tr('metrics.petzvalTip')">{{ tr('metrics.petzval') }}</dt>
-            <dd>{{ petzvalSum }} <small>mm⁻¹</small></dd>
+            <dd>
+                <span class="metric-val">{{ petzvalSum }}</span>
+                <small>mm⁻¹</small>
+            </dd>
         </div>
         <div>
             <dt>{{ tr('metrics.rmsSpot') }}</dt>
-            <dd>{{ rmsSpot }}</dd>
+            <dd>
+                <span class="metric-val">{{ rmsSpot }}</span>
+            </dd>
         </div>
     </dl>
 </template>

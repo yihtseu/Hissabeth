@@ -315,7 +315,10 @@ const unitForKind = (k: ToleranceOperand['kind']) =>
                     <tbody>
                         <tr v-for="(r, idx) in rows" :key="r.id">
                             <td>
-                                <select v-model="r.kind">
+                                <select
+                                    :aria-label="`${tr('opt.kind')} ${idx + 1}`"
+                                    v-model="r.kind"
+                                >
                                     <option value="radius">{{ tr('tol.kind.radius') }}</option>
                                     <option value="thickness">
                                         {{ tr('tol.kind.thickness') }}
@@ -334,7 +337,10 @@ const unitForKind = (k: ToleranceOperand['kind']) =>
                             </td>
                             <td>
                                 <div class="controls">
-                                    <select v-model.number="r.surface">
+                                    <select
+                                        :aria-label="`${tr('opt.surface')} ${idx + 1}`"
+                                        v-model.number="r.surface"
+                                    >
                                         <option
                                             v-for="(_, si) in system.surfaces"
                                             :key="si"
@@ -349,6 +355,7 @@ const unitForKind = (k: ToleranceOperand['kind']) =>
                                             r.kind === 'element_tilt'
                                         "
                                         v-model.number="r.lastSurface"
+                                        :aria-label="`${tr('tol.lastSurface')} ${idx + 1}`"
                                     >
                                         <option
                                             v-for="(_, si) in system.surfaces"
@@ -364,6 +371,7 @@ const unitForKind = (k: ToleranceOperand['kind']) =>
                                 <div class="controls">
                                     <input
                                         v-model.number="r.delta"
+                                        :aria-label="`${tr('tol.delta')} ${idx + 1}`"
                                         type="number"
                                         min="0.00001"
                                         step="any"

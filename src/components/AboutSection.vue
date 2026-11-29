@@ -62,6 +62,14 @@ const ecosystems = computed(() => {
 
 async function open(url: string): Promise<void> {
     openError.value = '';
+    // License sources come from package metadata; hand the system opener web links only.
+    if (!/^https?:\/\//i.test(url)) {
+        openError.value = tr('settings.aboutOpenFailed', {
+            url,
+            message: tr('settings.aboutUnsafeLink'),
+        });
+        return;
+    }
     try {
         await openUrl(url);
     } catch (error) {

@@ -43,6 +43,9 @@ pub struct Display {
     pub layout_ray_arrows: bool,
     pub plot_grid: bool,
 }
+fn default_compute_backend() -> String {
+    "auto".into()
+}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Analysis {
@@ -51,6 +54,8 @@ pub struct Analysis {
     pub hex_rings: u8,
     pub report_precision: u8,
     pub poll_interval_ms: u32,
+    #[serde(default = "default_compute_backend")]
+    pub compute_backend: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -100,6 +105,7 @@ impl Default for Preferences {
                 hex_rings: 8,
                 report_precision: 6,
                 poll_interval_ms: 1500,
+                compute_backend: default_compute_backend(),
             },
             agents: Agents {
                 targets: vec![],
@@ -141,9 +147,16 @@ impl Preferences {
                 "MTF",
                 "Analysis",
                 "Ray inspection",
-                "Materials",
+                "Edit",
+                "Optimize",
+                "Tolerance",
+                "Configurations",
                 "Prescription",
                 "Prescription report",
+                "Materials",
+                "History",
+                // Off-stage views stay accepted so older preference files still load; the app opens Layout instead.
+                "Import / Export",
                 "Agent connections",
             ],
             "default view",
@@ -152,6 +165,11 @@ impl Preferences {
             &self.analysis.sampling_kind,
             &["grid", "hexapolar"],
             "sampling kind",
+        )?;
+        choice(
+            &self.analysis.compute_backend,
+            &["auto", "gpu", "cpu"],
+            "compute backend",
         )?;
         if !(11..=18).contains(&self.appearance.font_size) {
             return Err("Font size must be between 11 and 18".into());
@@ -278,6 +296,20 @@ pub fn load(path: &std::path::Path) -> Snapshot {
 mod tests {
     use super::*;
     use serde_json::json;
+    /// Every workbench view the front end declares in `TABS` is a valid default view.
+    #[test]
+    fn default_view_accepts_every_front_end_tab() {
+        let source = include_str!("../../src/types.ts");
+        let start = source.find("export const TABS = [").unwrap();
+        let body = &source[start..start + source[start..].find("] as const").unwrap()];
+        let tabs: Vec<&str> = body.split('\'').skip(1).step_by(2).collect();
+        assert!(tabs.len() >= 10, "parsed {tabs:?}");
+        for tab in tabs {
+            let mut preferences = Preferences::default();
+            preferences.workspace.default_view = tab.into();
+            assert!(preferences.validate().is_ok(), "{tab} rejected");
+        }
+    }
     #[test]
     fn preferences_validate_real_control_boundaries_and_strict_shapes() {
         let defaults = Preferences::default();
@@ -299,6 +331,7 @@ mod tests {
             (vec!["analysis", "hexRings"], json!(65)),
             (vec!["analysis", "reportPrecision"], json!(16)),
             (vec!["analysis", "pollIntervalMs"], json!(499)),
+            (vec!["analysis", "computeBackend"], json!("vulkan")),
             (vec!["agents", "targets"], json!(["codex", "codex"])),
         ] {
             let mut value_object = original.clone();
@@ -318,6 +351,14 @@ mod tests {
         let mut object = original.clone();
         object["appearance"]["extra"] = json!(true);
         assert!(serde_json::from_value::<Preferences>(object).is_err());
+        let mut legacy = original.clone();
+        legacy["analysis"]
+            .as_object_mut()
+            .unwrap()
+            .remove("computeBackend");
+        let parsed: Preferences = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.analysis.compute_backend, "auto");
+        parsed.validate().unwrap();
         let mut object = original;
         object["agents"]["targets"] = json!(["unknown"]);
         assert!(serde_json::from_value::<Preferences>(object).is_err());

@@ -238,8 +238,7 @@ const legendLabel = (c: FieldCurvatureCurve): string =>
             </g>
         </svg>
         <p v-if="outsideCount > 0" class="note" role="status">
-            {{ outsideCount }} {{ tr('fragments.validFocusValue')
-            }}{{ outsideCount === 1 ? '' : 's' }}
+            {{ outsideCount }} {{ tr('fragments.validFocusValue', {}, outsideCount) }}
             {{
                 tr(
                     'fragments.lieOutsideTheSelectedHorizontalRangeAndAreClippedFromThePlotTheyAreNotFailuresWidenTh',

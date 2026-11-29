@@ -13,5 +13,6 @@
         "src-tauri/tests/agent_chat.ts",
         "src-tauri/tests/agent_models.ts",
         "src-tauri/tests/ui_preferences.ts"
-    ]
+    ],
+    "exclude": ["scripts/site-screenshots.ts"]
 }

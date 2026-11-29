@@ -112,7 +112,8 @@ function toggleVariable(kind: 'radius' | 'thickness', surface: number): void {
                 :title="tr('rx.toggleEdit')"
                 @click="editing = !editing"
             >
-                <PenLine :size="13" />
+                <PenLine :size="12" />
+                <span>{{ editing ? tr('rx.readOnly') : tr('rx.editMode') }}</span>
             </button>
         </div>
         <p v-if="!compact" class="optical-context">
@@ -153,6 +154,7 @@ function toggleVariable(kind: 'radius' | 'thickness', surface: number): void {
                         @mouseenter="hoverSurface(s.draftIndex)"
                         @mouseleave="hoverSurface(null)"
                         @click="s.draftIndex !== null && selectSurface(s.draftIndex)"
+                        @dblclick="canEdit && !editing && (editing = true)"
                     >
                         <th scope="row">{{ i + 1 }}{{ s.stop ? ' ◉' : '' }}</th>
                         <td>{{ s.label || '—' }}</td>

@@ -20,7 +20,7 @@ vi.mock('../assets/licenses-rust.json', () => ({
             text: 'MIT License text',
             packages: [
                 { name: 'serde', version: '1.0.0', source: 'https://github.com/serde-rs/serde' },
-                { name: 'log', version: '0.4.0', source: 'https://github.com/rust-lang/log' },
+                { name: 'log', version: '0.4.0', source: 'git://github.com/rust-lang/log' },
             ],
         },
     ] satisfies LicenseGroup[],
@@ -94,6 +94,29 @@ describe('AboutSection', () => {
         await wrapper.get('a[href="https://github.com/heterophyllus/Geopter"]').trigger('click');
         await flushPromises();
         expect(wrapper.get('[role="alert"]').text()).toContain('no browser');
+    });
+
+    it('refuses license sources that are not web links', async () => {
+        const wrapper = await render();
+        await expand(wrapper, 'Rust crates (2)');
+        await expand(wrapper, 'MIT');
+        await wrapper.get('a[href^="git://"]').trigger('click');
+        await flushPromises();
+        expect(openUrl).not.toHaveBeenCalled();
+        expect(wrapper.get('[role="alert"]').text()).toContain('only http and https');
+    });
+
+    it('ships only web links as license sources', async () => {
+        const paths = ['../assets/licenses-rust.json', '../assets/licenses-javascript.json'];
+        const files = await Promise.all(
+            paths.map((path) => vi.importActual<{ default: LicenseGroup[] }>(path)),
+        );
+        files.forEach(({ default: groups }, i) => {
+            const bad = groups
+                .flatMap((g) => g.packages.map((p) => p.source))
+                .filter((src) => !/^https?:\/\//.test(src));
+            expect(bad, paths[i]).toEqual([]);
+        });
     });
 
     it('is translated into Chinese', async () => {

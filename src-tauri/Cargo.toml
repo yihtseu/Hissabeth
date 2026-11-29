@@ -43,6 +43,10 @@ base64 = { version = "0.22", optional = true }
 # manufacturer's site; several vendors ship the AGF inside a zip.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+# Optional GPU compute backend (Vulkan/Metal/DX12) for dense optical workloads.
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal", "dx12"] }
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
 
 [profile.release]
 codegen-units = 1

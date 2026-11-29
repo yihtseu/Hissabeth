@@ -3,3 +3,4 @@
 /src-tauri/target/
 /reference/
 *.tsbuildinfo
+/site/dist/

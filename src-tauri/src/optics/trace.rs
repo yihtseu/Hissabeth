@@ -2,7 +2,10 @@
 // Sequential intersections, refraction, and stop aiming share one tracing path.
 use super::*;
 use crate::optics::epsilon::TOLERANCES;
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 #[derive(schemars::JsonSchema, Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +83,7 @@ pub(super) struct TraceOptions {
     pub vignetting: bool,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Launch {
     pub point: V3,
     pub direction: V3,
@@ -87,7 +91,158 @@ pub(super) struct Launch {
     pub object_point: Option<V3>,
 }
 
+/// Per-wavelength quantities shared by every ray a [`Tracer`] traces at that wavelength.
+struct Spectral {
+    object_index: Result<f64, String>,
+    /// Indices after refracting surfaces; `None` where the surface does not refract.
+    surfaces: Vec<Option<Result<f64, String>>>,
+    pupil: OnceLock<PupilData>,
+}
+/// Paraxial pupil quantities at one wavelength, computed on first use.
+#[derive(Clone)]
+struct PupilData {
+    matrix: Result<Matrix, String>,
+    radius: Result<f64, String>,
+    shift: Result<f64, String>,
+}
+
+/// Traces many rays through one fixed [`System`], computing each wavelength's
+/// material indices and pupil, the stop frame, object points and reference
+/// chief rays once instead of per ray. Every cached value is the same pure
+/// function of the system the per-ray path evaluated, so results are
+/// bit-identical. It is `Sync`: parallel workers share one tracer.
+pub(super) struct Tracer<'a> {
+    system: &'a System,
+    stop_frame: OnceLock<coord::Frame>,
+    spectra: RwLock<HashMap<u64, Arc<Spectral>>>,
+    objects: RwLock<HashMap<[u64; 2], Result<V3, String>>>,
+    chiefs: RwLock<HashMap<[u64; 2], Result<Launch, String>>>,
+}
+impl std::ops::Deref for Tracer<'_> {
+    type Target = System;
+    fn deref(&self) -> &System {
+        self.system
+    }
+}
+/// Returns the cached value for `key`, computing it without holding a lock.
+fn memo<K: Eq + Hash + Copy, V: Clone>(
+    map: &RwLock<HashMap<K, V>>,
+    key: K,
+    make: impl FnOnce() -> V,
+) -> V {
+    if let Some(value) = map.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        return value.clone();
+    }
+    let value = make();
+    map.write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(key)
+        .or_insert(value)
+        .clone()
+}
+fn field_key(field: &Field) -> [u64; 2] {
+    [field.x.to_bits(), field.y.to_bits()]
+}
+impl<'a> Tracer<'a> {
+    pub(super) fn new(system: &'a System) -> Self {
+        Self {
+            system,
+            stop_frame: OnceLock::new(),
+            spectra: RwLock::default(),
+            objects: RwLock::default(),
+            chiefs: RwLock::default(),
+        }
+    }
+    fn spectral(&self, w: f64) -> Arc<Spectral> {
+        memo(&self.spectra, w.to_bits(), || {
+            Arc::new(Spectral {
+                object_index: self.system.object_index(w),
+                surfaces: self
+                    .system
+                    .surfaces
+                    .iter()
+                    .map(|s| {
+                        (s.interaction == Interaction::Refract)
+                            .then(|| self.system.material_index(&s.material, w))
+                    })
+                    .collect(),
+                pupil: OnceLock::new(),
+            })
+        })
+    }
+    fn pupil(&self, w: f64) -> PupilData {
+        let spectral = self.spectral(w);
+        spectral
+            .pupil
+            .get_or_init(|| PupilData {
+                matrix: self.system.pupil_matrix(w),
+                radius: self.system.pupil_radius(w),
+                shift: self.system.entrance_pupil_distance(w),
+            })
+            .clone()
+    }
+    fn stop_frame(&self) -> coord::Frame {
+        *self
+            .stop_frame
+            .get_or_init(|| self.system.surface_frames().0[self.system.stop_index])
+    }
+    /// The object point ignores wavelength, so one entry serves every wavelength.
+    fn object_point(&self, field: &Field) -> Result<V3, String> {
+        memo(&self.objects, field_key(field), || {
+            self.system.object_point(field, self.system.reference())
+        })
+    }
+    /// The reference-wavelength chief ray that centers the reference entrance pupil.
+    fn chief(&self, field: &Field) -> Result<Launch, String> {
+        memo(&self.chiefs, field_key(field), || {
+            self.stop_launch(0., 0., field, self.system.reference(), false)
+        })
+    }
+}
 impl System {
+    /// A tracer for many rays through this system; see [`Tracer`].
+    pub(super) fn tracer(&self) -> Tracer<'_> {
+        Tracer::new(self)
+    }
+    pub(super) fn trace_path(
+        &self,
+        launch: Launch,
+        w: f64,
+        field: &Field,
+        last: usize,
+        check_apertures: bool,
+        image: bool,
+    ) -> Result<Ray, TraceFailure> {
+        self.tracer()
+            .trace_path(launch, w, field, last, check_apertures, image)
+    }
+    pub(super) fn trace_options(
+        &self,
+        x: f64,
+        y: f64,
+        field: &Field,
+        w: f64,
+        options: TraceOptions,
+    ) -> Result<Ray, TraceFailure> {
+        self.tracer().trace_options(x, y, field, w, options)
+    }
+    pub fn trace_field(&self, x: f64, y: f64, field: &Field, w: f64) -> Result<Ray, String> {
+        self.tracer().trace_field(x, y, field, w)
+    }
+    pub(super) fn trace_field_to(
+        &self,
+        x: f64,
+        y: f64,
+        field: &Field,
+        w: f64,
+        last: usize,
+        image: bool,
+    ) -> Result<Ray, String> {
+        self.tracer().trace_field_to(x, y, field, w, last, image)
+    }
+}
+
+impl Tracer<'_> {
     pub(super) fn trace_path(
         &self,
         launch: Launch,
@@ -131,7 +286,11 @@ impl System {
             )
             .at("object"));
         }
-        let n0 = self.object_index(w).map_err(TraceFailure::launch)?;
+        let spectral = self.spectral(w);
+        let n0 = spectral
+            .object_index
+            .clone()
+            .map_err(TraceFailure::launch)?;
         let (mut p, mut v, mut n) = (p, v, n0);
         let mut frame = coord::Frame::identity();
         for (i, s) in self.surfaces.iter().enumerate().take(last + 1) {
@@ -226,7 +385,10 @@ impl System {
             let before = n;
             match s.interaction {
                 Interaction::Refract => {
-                    let next = match self.material_index(&s.material, w) {
+                    let next = match spectral.surfaces[i]
+                        .clone()
+                        .unwrap_or_else(|| self.material_index(&s.material, w))
+                    {
                         Ok(n) => n,
                         Err(e) => {
                             return Err(TraceFailure::path(
@@ -381,11 +543,12 @@ impl System {
         if self.field_type == FieldType::Angle && (field.x.abs() >= 80. || field.y.abs() >= 80.) {
             return Err("Field angle outside ±80 degrees".into());
         }
-        let ep = self.pupil_matrix(w)?;
+        let spectral_pupil = self.pupil(w);
+        let ep = spectral_pupil.matrix?;
         if ep.a.abs() < TOLERANCES.sequential.axial_zero {
             return Err("Entrance pupil lies at infinity".into());
         }
-        let radius = self.pupil_radius(w)?;
+        let radius = spectral_pupil.radius?;
         let mut pupil = [x / radius, y / radius];
         if apply_vignetting {
             pupil[0] *= 1.
@@ -404,9 +567,9 @@ impl System {
         let effective = [pupil[0] * radius, pupil[1] * radius];
         // Signed stop magnification preserves an inverted pupil orientation.
         let target = [effective[0] * ep.a, effective[1] * ep.a];
-        let shift = self.entrance_pupil_distance(w)?;
+        let shift = spectral_pupil.shift?;
         let mut first = if self.object_distance.is_some() {
-            let obj = self.object_point(field, w)?;
+            let obj = self.object_point(field)?;
             let d = -obj[2];
             let den = d + shift;
             if den.abs() < TOLERANCES.geometry.zero {
@@ -422,7 +585,7 @@ impl System {
                 effective[1] - shift * field.y.to_radians().tan(),
             ]
         };
-        let stop_frame = self.surface_frames().0[self.stop_index];
+        let stop_frame = self.stop_frame();
         let hit_at_stop = |first: [f64; 2]| -> Result<[f64; 2], String> {
             let launch = self.launch(first, field, w)?;
             let r = self
@@ -475,9 +638,9 @@ impl System {
         // A reference chief ray defines the center of the reference entrance
         // pupil. Its offset and plane are held fixed across the spectrum.
         let reference = self.reference();
-        let chief = self.stop_launch(0., 0., field, reference, false)?;
+        let chief = self.chief(field)?;
         let direction = chief.direction;
-        let radius = self.pupil_radius(w)?;
+        let radius = self.pupil(w).radius?;
         let mut pupil = [x / radius, y / radius];
         if apply_vignetting {
             pupil[0] *= 1.
@@ -493,14 +656,15 @@ impl System {
                     field.vignetting[1]
                 };
         }
-        let reference_radius = self.pupil_radius(reference)?;
+        let reference_pupil = self.pupil(reference);
+        let reference_radius = reference_pupil.radius?;
         let scale = if self.object_distance.is_some() {
-            let distance = -self.object_point(field, reference)?[2];
-            let ep = self.pupil_matrix(reference)?;
+            let distance = -self.object_point(field)?[2];
+            let ep = reference_pupil.matrix?;
             if ep.a.abs() < TOLERANCES.sequential.axial_zero {
                 return Err("Entrance pupil lies at infinity".into());
             }
-            let den = distance + self.entrance_pupil_distance(reference)?;
+            let den = distance + reference_pupil.shift?;
             if den.abs() < TOLERANCES.geometry.zero {
                 return Err("Object lies at entrance pupil".into());
             }
@@ -513,6 +677,54 @@ impl System {
                 + reference_radius * scale * pupil[axis]
         });
         self.launch(first, field, w)
+    }
+    fn launch(&self, first: [f64; 2], field: &Field, w: f64) -> Result<Launch, String> {
+        let radial = first[0].hypot(first[1]);
+        let first_profile = self.surfaces[0].profile();
+        let sag_at_vertex = if first_profile.is_radial() {
+            sag(&self.surfaces[0], radial)?.0
+        } else {
+            first_profile.sag2(first[0], first[1])?.0
+        };
+        let plane = sag_at_vertex.min(0.) - radial.clamp(1., 100.) * 2.;
+        if self.object_distance.is_some() {
+            let obj = self.object_point(field)?;
+            let object_distance = -obj[2];
+            if object_distance.abs() < 1e-12 {
+                return Err("Object point lies in the first vertex plane".into());
+            }
+            let direction = unit([
+                (first[0] - obj[0]) / object_distance,
+                (first[1] - obj[1]) / object_distance,
+                1.,
+            ])?;
+            let z = plane.max(obj[2]);
+            let distance = (z - obj[2]) / direction[2];
+            let p = [
+                first[0] + z * direction[0] / direction[2],
+                first[1] + z * direction[1] / direction[2],
+                z,
+            ];
+            Ok(Launch {
+                point: p,
+                direction,
+                entrance_opl: distance * self.spectral(w).object_index.clone()?,
+                object_point: Some(obj),
+            })
+        } else {
+            let v = unit([field.x.to_radians().tan(), field.y.to_radians().tan(), 1.])?;
+            let p = [
+                first[0] + plane * v[0] / v[2],
+                first[1] + plane * v[1] / v[2],
+                plane,
+            ];
+            Ok(Launch {
+                point: p,
+                direction: v,
+                entrance_opl: dot(p, v) * self.spectral(w).object_index.clone()?,
+                object_point: None,
+            })
+        }
     }
     pub(super) fn trace_options(
         &self,
@@ -528,7 +740,7 @@ impl System {
             ));
         }
         if self.object_distance.is_some() {
-            self.object_point(field, w)
+            self.object_point(field)
                 .map_err(|e| TraceFailure::launch(e).at("object"))?;
         }
         let launch = self
@@ -543,7 +755,7 @@ impl System {
             options.image,
         )
     }
-    pub fn trace_field(&self, x: f64, y: f64, field: &Field, w: f64) -> Result<Ray, String> {
+    pub(super) fn trace_field(&self, x: f64, y: f64, field: &Field, w: f64) -> Result<Ray, String> {
         let last = self
             .surfaces
             .len()

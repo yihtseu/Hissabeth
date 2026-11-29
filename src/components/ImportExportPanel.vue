@@ -59,29 +59,31 @@ let openedRevision = 0;
 const locked = computed(() => props.busy || importing.value || creating.value);
 
 /** Stored conditions the Geopter format cannot hold; the engine still reports anything else it cannot represent. */
-const builtIn = (where: string): string =>
-    `${where} is FUSED_SILICA, a built-in material that cannot be stored in a Geopter project. Use the Hissabeth project format.`;
+const app = 'Hissabeth';
+const builtIn = (where: string): string => tr('ie.geopter.builtIn', { where, app });
 const geopterBlock = computed(() => {
     const sys = props.system;
     if (sys.pupil_mapping === 'real_stop') return tr('remaining.m1');
     if (sys.object_distance === null) return tr('remaining.m2');
     if (sys.custom_glasses.length > 0) return tr('remaining.m3');
-    if (sys.object_material === 'FUSED_SILICA') return builtIn(tr('sys.objectMaterial'));
+    if (sys.object_material === 'FUSED_SILICA') return builtIn(tr('ie.geopter.builtInObject'));
     const silica = sys.surfaces.findIndex((x) => x.material === 'FUSED_SILICA');
     if (silica >= 0) return builtIn(tr('ie.geopter.builtInSurface', { n: silica + 1 }));
     if (sys.temperature !== 25 || sys.pressure !== 101325) return tr('remaining.m4');
     const nonRefract = sys.surfaces.findIndex((x) => x.interaction !== 'refract');
-    if (nonRefract >= 0)
-        return `Geopter supports refracting surfaces only: set surface ${nonRefract + 1} to refract, or use the Hissabeth project format.`;
+    if (nonRefract >= 0) return tr('ie.geopter.nonRefract', { n: nonRefract + 1, app });
     const mixed = sys.surfaces.findIndex((x) => x.even.length > 0 && x.odd.length > 0);
     if (mixed >= 0)
-        return `Geopter cannot store both even and odd asphere coefficients on one surface: clear one list on surface ${mixed + 1}, or use the Hissabeth project format.`;
-    for (const [name, e] of [
-        ['object', sys.object_surface],
-        ['image', sys.image_surface],
+        return tr('ie.geopter.mixedAsphere', {
+            where: tr('ie.geopter.whereSurface', { n: mixed + 1 }),
+            app,
+        });
+    for (const [where, e] of [
+        ['ie.geopter.whereObject', sys.object_surface],
+        ['ie.geopter.whereImage', sys.image_surface],
     ] as const)
         if (e.even.length > 0 && e.odd.length > 0)
-            return `Geopter cannot store both even and odd asphere coefficients on one surface: clear one list on the ${name} surface, or use the Hissabeth project format.`;
+            return tr('ie.geopter.mixedAsphere', { where: tr(where), app });
     // Geopter stores exactly ten even or odd coefficients per profile; shorter lists are padded with zeros on export.
     const profiles = [
         {
@@ -105,35 +107,31 @@ const geopterBlock = computed(() => {
     ];
     for (const { where, e } of profiles)
         if (e.even.length > 10 || e.odd.length > 10)
-            return `${where} has more than 10 ${e.even.length > 10 ? tr('ie.geopter.kindEven') : tr('ie.geopter.kindOdd')} asphere coefficients; Geopter stores at most 10. Remove the higher terms, or use the Hissabeth project format.`;
+            return tr('ie.geopter.tooManyTerms', {
+                where,
+                kind: tr(e.even.length > 10 ? 'ie.geopter.kindEven' : 'ie.geopter.kindOdd'),
+                app,
+            });
     if (sys.surfaces.some((x) => x.gap_solve.kind !== 'fixed')) return tr('remaining.m5');
     return '';
 });
 const zmxBlock = computed(() => {
     const sys = props.system;
-    if (sys.bench)
-        return 'ZMX cannot store the free-space bench. Use the Hissabeth project format.';
-    if (sys.pupil.kind === 'image_na')
-        return 'ZMX has no image-space NA aperture: switch the pupil to f-number, or use the Hissabeth project format.';
-    if (sys.custom_glasses.length > 0)
-        return 'ZMX export cannot embed custom glass catalogs. Use the Hissabeth project format.';
-    if (sys.object_material === 'FUSED_SILICA')
-        return 'ZMX catalogs have no FUSED_SILICA entry for the object material. Use the Hissabeth project format.';
+    if (sys.bench) return tr('ie.zmx.bench', { app });
+    if (sys.pupil.kind === 'image_na') return tr('ie.zmx.imageNa', { app });
+    if (sys.custom_glasses.length > 0) return tr('ie.zmx.glasses', { app });
+    if (sys.object_material === 'FUSED_SILICA') return tr('ie.zmx.silicaObject', { app });
     const dummy = sys.surfaces.findIndex(
         (x) => x.interaction === 'dummy' && (!x.transform || x.transform.return_after),
     );
-    if (dummy >= 0)
-        return `ZMX has no plain dummy surfaces: remove surface ${dummy + 1}, attach a persistent COORDBRK transform, or use the Hissabeth project format.`;
+    if (dummy >= 0) return tr('ie.zmx.dummy', { n: dummy + 1, app });
     const silica = sys.surfaces.findIndex((x) => x.material === 'FUSED_SILICA');
-    if (silica >= 0)
-        return `ZMX catalogs have no FUSED_SILICA entry for surface ${silica + 1}. Use the Hissabeth project format.`;
+    if (silica >= 0) return tr('ie.zmx.silicaSurface', { n: silica + 1, app });
     const asymmetric = sys.fields.findIndex(
         (f) => f.vignetting[0] !== f.vignetting[1] || f.vignetting[2] !== f.vignetting[3],
     );
-    if (asymmetric >= 0)
-        return `ZMX stores only symmetric VCX/VCY vignetting: field ${asymmetric + 1} has directional factors. Use the Hissabeth project format.`;
-    if (sys.surfaces.some((x) => x.gap_solve.kind !== 'fixed'))
-        return 'ZMX does not store gap solve relationships. Use the Hissabeth project format.';
+    if (asymmetric >= 0) return tr('ie.zmx.vignetting', { n: asymmetric + 1, app });
+    if (sys.surfaces.some((x) => x.gap_solve.kind !== 'fixed')) return tr('ie.zmx.solves', { app });
     return '';
 });
 const exportBlock = computed(() =>
@@ -326,7 +324,10 @@ async function onFile(e: Event): Promise<void> {
         status.value = tr('ie.fileLoaded', { name: file.name });
     } catch (err) {
         if (!disposed && token === fileToken) {
-            error.value = tr('agents.connected', { name: file.name, status: errorMessage(err) });
+            error.value = tr('common.subjectDetail', {
+                name: file.name,
+                detail: errorMessage(err),
+            });
             status.value = '';
         }
     } finally {

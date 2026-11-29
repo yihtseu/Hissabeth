@@ -118,7 +118,12 @@ const CONFIGURATION_LIMIT = 64;
         <p class="hint">{{ tr('cfg.hint') }}</p>
         <p v-if="!configurations.length" class="empty" role="status">{{ tr('cfg.empty') }}</p>
         <template v-else>
-            <div class="table-scroll" role="region" aria-labelledby="cfg-title" tabindex="0">
+            <div
+                class="table-scroll"
+                role="region"
+                :aria-label="tr('cfg.tableRegion')"
+                tabindex="0"
+            >
                 <table>
                     <caption class="sr-only">
                         {{

@@ -6,6 +6,7 @@ import type {
     Astigmatism,
     CatalogImportResult,
     ChromaticFocus,
+    ComputeDeviceInfo,
     DiffractionMtf,
     DiffractionPsf,
     Distortion,
@@ -396,6 +397,8 @@ export async function settleArtifact(id: string): Promise<import('./bench').Arti
 }
 
 export const detectAgents = (): Promise<AgentInfo[]> => invoke<AgentInfo[]>('detect_agents');
+export const detectComputeDevice = (): Promise<ComputeDeviceInfo> =>
+    invoke<ComputeDeviceInfo>('detect_compute_device');
 export const configureAgents = (agents: ('codex' | 'claude')[]): Promise<AgentRegistration[]> =>
     invoke<AgentRegistration[]>('configure_agents', { agents });
 

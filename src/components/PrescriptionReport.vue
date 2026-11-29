@@ -331,8 +331,12 @@ const rawJson = computed(() =>
             <div v-if="diagnostics.length" class="subpanel">
                 <h4>{{ tr('fragments.cellDiagnostics') }}{{ diagnostics.length }})</h4>
                 <p v-if="diagnostics.length > DIAGNOSTIC_CAP" class="note" role="status">
-                    {{ tr('fragments.showingTheFirst') }} {{ DIAGNOSTIC_CAP }} of
-                    {{ diagnostics.length }}.
+                    {{
+                        tr('common.showingFirst', {
+                            shown: DIAGNOSTIC_CAP,
+                            total: diagnostics.length,
+                        })
+                    }}
                 </p>
                 <div class="table-scroll">
                     <table class="report-table">

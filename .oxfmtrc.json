@@ -9,6 +9,7 @@
     "endOfLine": "lf",
     "ignorePatterns": [
         "dist/**",
+        "site/dist/**",
         "src-tauri/**",
         "reference/**",
         "src/styles.css",

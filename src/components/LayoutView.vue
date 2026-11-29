@@ -3,6 +3,7 @@ import { tr } from '../i18n';
 import { usePreferencesStore } from '../stores/preferences';
 const preferences = usePreferencesStore();
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { Maximize2, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import { select } from 'd3-selection';
 import { zoom, zoomIdentity, type D3ZoomEvent, type ZoomBehavior } from 'd3-zoom';
 import { FALLBACK_COLOR, rgbCss } from '../color';
@@ -53,11 +54,20 @@ const objectCaption = computed(() =>
     }),
 );
 const imageCaption = computed(() => props.system.image_label || tr('reportData.image'));
+const fmtDist = (v: number): string =>
+    Math.abs(v) >= 1e6
+        ? v
+              .toExponential(1)
+              .replace(/\.0(?=e)/, '')
+              .replace('+', '')
+        : fmt(v);
+const fmtZ = (v: number): string =>
+    Number(v.toFixed(preferences.preferences.display.decimals)).toString();
 /** Text for the source position, so a source outside the fit is still located. */
 const objectPlace = computed(() =>
     distance.value === null
         ? tr('layout.placeInfinity')
-        : tr('layout.placeVertex', { d: distance.value }) +
+        : tr('layout.placeVertex', { d: fmtDist(distance.value) }) +
           (showObject.value ? '' : tr('layout.placeNotDrawn')),
 );
 
@@ -133,8 +143,8 @@ function clipTicks(p: Profile, vertexZ: number): { x: number; y: number }[] {
         : [p.aperture, -p.aperture].map((y) => ({ x: px(vertexZ + z), y: py(y) }));
 }
 
-const surfaceShapes = computed(() =>
-    props.system.surfaces.map((s, i) => {
+const surfaceShapes = computed(() => {
+    const items = props.system.surfaces.map((s, i) => {
         const vz = vertices.value[i]!;
         return {
             points: polyline(surfaceCurves.value[i]!),
@@ -145,8 +155,17 @@ const surfaceShapes = computed(() =>
             // Physical clip edge: short ticks at ±clear radius, distinct from the derived drawing envelope.
             clips: clipTicks(s, vz),
         };
-    }),
-);
+    });
+    // Stagger labels that sit too close horizontally so consecutive surface numbers never collide.
+    for (let i = 1; i < items.length; i++) {
+        const prev = items[i - 1]!;
+        const curr = items[i]!;
+        if (Math.abs(curr.x - prev.x) < 22 && Math.abs(curr.top - prev.top) < 12) {
+            curr.top = Math.max(12, Math.min(curr.top, prev.top) - 11);
+        }
+    }
+    return items;
+});
 const imageShape = computed(() => ({
     points: polyline(imageCurve.value),
     clips: clipTicks(props.system.image_surface, imageZ.value),
@@ -244,6 +263,13 @@ const {
 } = useStageHeight(svgEl, 'section', { min: 260, max: 1800, fallback: 460 });
 let zoomBehavior: ZoomBehavior<SVGSVGElement, unknown> | undefined;
 let stageObserver: ResizeObserver | undefined;
+
+function zoomReset(): void {
+    if (svgEl.value && zoomBehavior) select(svgEl.value).call(zoomBehavior.transform, zoomIdentity);
+}
+function zoomBy(factor: number): void {
+    if (svgEl.value && zoomBehavior) select(svgEl.value).call(zoomBehavior.scaleBy, factor);
+}
 
 onMounted(() => {
     const el = svgEl.value;
@@ -430,10 +456,41 @@ const hudStyle = computed(() => {
             <label class="inline"
                 ><input v-model="includeObject" type="checkbox" :disabled="distance === null" />
                 {{ tr('layout.includeObject')
-                }}{{ distance === null ? tr('layout.atInfinity') : ` (${distance} mm)` }}</label
+                }}{{
+                    distance === null ? tr('layout.atInfinity') : ` (${fmtDist(distance)} mm)`
+                }}</label
             >
         </div>
         <div class="layout-stage">
+            <div class="layout-hud-top">
+                <button
+                    type="button"
+                    class="small"
+                    :title="tr('bench.fit')"
+                    :aria-label="tr('bench.fit')"
+                    @click="zoomReset()"
+                >
+                    <Maximize2 :size="12" />
+                </button>
+                <button
+                    type="button"
+                    class="small"
+                    :title="tr('chat.figureZoomIn')"
+                    :aria-label="tr('chat.figureZoomIn')"
+                    @click="zoomBy(1.25)"
+                >
+                    <ZoomIn :size="12" />
+                </button>
+                <button
+                    type="button"
+                    class="small"
+                    :title="tr('chat.figureZoomOut')"
+                    :aria-label="tr('chat.figureZoomOut')"
+                    @click="zoomBy(0.8)"
+                >
+                    <ZoomOut :size="12" />
+                </button>
+            </div>
             <svg
                 ref="svgEl"
                 class="zoomable tw:max-h-none!"
@@ -661,7 +718,7 @@ const hudStyle = computed(() => {
             <li>
                 {{ tr('fragments.object') }} {{ objectCaption }}, {{ objectPlace }}
                 {{ tr('fragments.image') }} {{ imageCaption }}{{ tr('fragments.vertexAtZ') }}
-                {{ imageZ }} mm
+                {{ fmtZ(imageZ) }} mm
             </li>
             <li>λ {{ wavelength }} nm</li>
             <li>
@@ -676,8 +733,8 @@ const hudStyle = computed(() => {
                 {{ tr('layout.legendArrows') }}
             </li>
             <li v-if="reflections > 0">
-                {{ reflections }} {{ tr('fragments.centeredReflection')
-                }}{{ reflections === 1 ? '' : 's'
+                {{ reflections }}
+                {{ tr('fragments.centeredReflection', {}, reflections)
                 }}{{ tr('fragments.travelReversesAlongTheAxisSoLightLeavesTheLastSurfaceToward') }}
                 {{ reflections % 2 ? tr('layout.dirNeg') : tr('layout.dirPos')
                 }}{{ tr('fragments.tiltedOrDecenteredFoldsAreNotSupported') }}
@@ -722,6 +779,28 @@ const hudStyle = computed(() => {
 <style scoped>
 .layout-stage {
     position: relative;
+}
+.layout-hud-top {
+    position: absolute;
+    bottom: 16px;
+    right: 8px;
+    z-index: 2;
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+}
+.layout-hud-top button {
+    min-height: 24px;
+    padding: 3px 6px;
+    border: 0;
+    background: transparent;
+}
+.layout-hud-top button:hover {
+    background: var(--hover);
 }
 
 /* Interactive surfaces: a transparent fat stroke catches pointer/keyboard events while the

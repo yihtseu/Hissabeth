@@ -231,7 +231,11 @@ async function recalculate(): Promise<void> {
     });
     const result = out as SolveRecalculateResult | null;
     if (ok && result)
-        status.value = `Recalculated ${result.solves.length} active ${result.solves.length === 1 ? 'solve' : 'solves'}.`;
+        status.value = tr(
+            'solve.statusRecalculated',
+            { n: result.solves.length },
+            result.solves.length,
+        );
 }
 </script>
 
@@ -348,7 +352,7 @@ async function recalculate(): Promise<void> {
                     {{ editing ? tr('solve.update') : tr('solve.install') }}
                 </button>
             </div>
-            <p class="note">{{ help }} {{ tr('solve.noteEngine') }}</p>
+            <p class="note">{{ help }}</p>
             <p class="note">
                 {{ tr('solve.noteRemove') }}
             </p>

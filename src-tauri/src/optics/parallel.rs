@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Zero-dependency scoped thread parallelism for CPU optical workloads.
 
+use std::cell::Cell;
+
+thread_local! {
+    /// Set on worker threads so nested parallel maps run inline instead of
+    /// multiplying threads (e.g. a parallel tolerance run tracing wavefronts).
+    static IN_WORKER: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Returns the number of worker threads to use (capped reasonably for desktop responsiveness).
 pub fn worker_count(items: usize, min_chunk: usize) -> usize {
-    if items <= min_chunk {
+    if items <= min_chunk || IN_WORKER.with(Cell::get) {
         return 1;
     }
     let available = std::thread::available_parallelism()
@@ -34,7 +42,10 @@ where
             }
             let end = (start + chunk).min(len);
             let func = &f;
-            handles.push(scope.spawn(move || (start..end).map(func).collect::<Vec<T>>()));
+            handles.push(scope.spawn(move || {
+                IN_WORKER.with(|flag| flag.set(true));
+                (start..end).map(func).collect::<Vec<T>>()
+            }));
         }
         for handle in handles {
             chunks.push(handle.join().expect("parallel worker panicked"));
@@ -67,5 +78,16 @@ mod tests {
         let out = par_map(&input, 16, |x| x * x + 3);
         let expected: Vec<usize> = input.iter().map(|x| x * x + 3).collect();
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn nested_maps_run_inline_on_workers() {
+        let inner = par_map_index(64, 1, |_| worker_count(1000, 1));
+        assert!(inner.iter().all(|&n| n == 1) || worker_count(64, 1) == 1);
+        let nested = par_map_index(8, 1, |i| par_map_index(50, 1, |j| i * 100 + j));
+        let expected: Vec<Vec<usize>> = (0..8)
+            .map(|i| (0..50).map(|j| i * 100 + j).collect())
+            .collect();
+        assert_eq!(nested, expected);
     }
 }

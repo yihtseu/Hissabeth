@@ -22,8 +22,9 @@ mod desktop {
     fn apply_window_preferences(app: &tauri::AppHandle, preferences: &preferences::Preferences) {
         let chinese = preferences.locale == "zh-CN";
         let theme = match preferences.appearance.theme.as_str() {
-            "light" => Some(tauri::Theme::Light),
-            "dark" | "high-contrast" => Some(tauri::Theme::Dark),
+            // The high-contrast palette is black on white, so its frame is light too.
+            "light" | "high-contrast" => Some(tauri::Theme::Light),
+            "dark" => Some(tauri::Theme::Dark),
             _ => None,
         };
         for (label, title) in [
@@ -86,6 +87,12 @@ mod desktop {
     #[tauri::command]
     fn detect_agents() -> Value {
         agents::detect()
+    }
+    #[tauri::command]
+    async fn detect_compute_device() -> Result<optics::gpu::ComputeDeviceInfo, String> {
+        tauri::async_runtime::spawn_blocking(optics::gpu::detect_device)
+            .await
+            .map_err(|e| e.to_string())
     }
     #[tauri::command]
     async fn configure_agents(agents: Vec<preferences::Agent>) -> Result<Value, String> {
@@ -170,6 +177,7 @@ mod desktop {
             }
             Ok(())
         })?;
+        optics::gpu::set_configured_backend_str(&saved.preferences.analysis.compute_backend);
         apply_window_preferences(&app, &saved.preferences);
         // A completed disk write remains confirmed even if a window closes before delivery.
         if let Err(error) = app.emit("preferences-changed", &saved) {
@@ -326,6 +334,7 @@ mod desktop {
         ));
         let preferences_path = dir.join("preferences.json");
         let snapshot = preferences::load(&preferences_path);
+        optics::gpu::set_configured_backend_str(&snapshot.preferences.analysis.compute_backend);
         tauri::Builder::default()
             .plugin(tauri_plugin_opener::init())
             .plugin(tauri_plugin_store::Builder::default().build())
@@ -390,6 +399,7 @@ mod desktop {
                 chat_figure,
                 optical_call,
                 detect_agents,
+                detect_compute_device,
                 configure_agents,
                 get_preferences,
                 set_preferences,

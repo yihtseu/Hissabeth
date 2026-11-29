@@ -16,8 +16,9 @@ const props = defineProps<{
     /** Saved color of the selected wavelength entry captured at dispatch. */ color?: RGBA;
 }>();
 
-const BLUE = '#286c8d',
-    ORANGE = '#c76a3d';
+// Theme-aware plot colors (styles.css plot theme), so the series stay legible in dark and high contrast.
+const BLUE = 'var(--optic-refract)',
+    ORANGE = 'var(--optic-reflect)';
 const o = computed(() => props.outcome);
 
 /** Field-local basis of the analyses that sample or project in the tangential/sagittal frame. */
@@ -27,7 +28,7 @@ const frameText = computed(() => {
     if (!('frame' in r.data)) return '';
     const { tangential: t, sagittal: s } = r.data.frame;
     return tr('result.frame', {
-        field: props.fieldText ? `Field ${props.fieldText} · ` : '',
+        field: props.fieldText ? tr('result.frameField', { text: props.fieldText }) : '',
         t: frameVector(t),
         s: frameVector(s),
     });
@@ -210,7 +211,7 @@ const curvature = computed(() => {
                     stage: e.stage,
                     where,
                     get message() {
-                        return tr('agents.connected', { name: e.kind, status: e.message });
+                        return tr('common.subjectDetail', { name: e.kind, detail: e.message });
                     },
                     point: e.point
                         ? `(${e.point.map((q) => fmt(q, 5)).join(', ')})`
@@ -550,7 +551,14 @@ const raw = computed(() =>
                 </div>
                 <div>
                     <dt>{{ tr('result.curvatureValid') }}</dt>
-                    <dd>{{ curvature.valid }} of {{ curvature.total }}</dd>
+                    <dd>
+                        {{
+                            tr('result.curvatureValidOf', {
+                                valid: curvature.valid,
+                                total: curvature.total,
+                            })
+                        }}
+                    </dd>
                 </div>
             </dl>
             <p class="note">{{ o.data.model }}</p>
@@ -568,9 +576,12 @@ const raw = computed(() =>
                 <p v-if="curvature.rows.length === 0" class="note">{{ tr('result.noFailures') }}</p>
                 <template v-else-if="showFailures || curvature.valid === 0">
                     <p v-if="curvature.rows.length > FAILURE_ROW_CAP" class="note">
-                        {{ tr('fragments.showingTheFirst') }} {{ FAILURE_ROW_CAP }} of
-                        {{ curvature.rows.length }}
-                        {{ tr('fragments.failuresTheRawResponseListsAllOfThem') }}
+                        {{
+                            tr('result.failuresCapped', {
+                                cap: FAILURE_ROW_CAP,
+                                n: curvature.rows.length,
+                            })
+                        }}
                     </p>
                     <div
                         class="table-scroll"
@@ -650,26 +661,26 @@ const raw = computed(() =>
                         :x2="astig.x(0)"
                         y1="20"
                         y2="90"
-                        stroke="#75989c"
+                        :style="{ stroke: 'var(--optic-endpoint)' }"
                         stroke-width="2"
                     />
-                    <circle :cx="astig.x(astig.s)" cy="60" r="7" :fill="BLUE" />
+                    <circle :cx="astig.x(astig.s)" cy="60" r="7" :style="{ fill: BLUE }" />
                     <text
                         :x="astig.x(astig.s)"
                         y="45"
                         text-anchor="middle"
                         font-size="12"
-                        :fill="BLUE"
+                        :style="{ fill: BLUE }"
                     >
                         {{ tr('result.sagittal') }}
                     </text>
-                    <circle :cx="astig.x(astig.t)" cy="75" r="7" :fill="ORANGE" />
+                    <circle :cx="astig.x(astig.t)" cy="75" r="7" :style="{ fill: ORANGE }" />
                     <text
                         :x="astig.x(astig.t)"
                         y="30"
                         text-anchor="middle"
                         font-size="12"
-                        :fill="ORANGE"
+                        :style="{ fill: ORANGE }"
                     >
                         {{ tr('result.tangential') }}
                     </text>
@@ -708,8 +719,8 @@ const raw = computed(() =>
                         {{ tr('fragments.actualMinusIdealImagePoint') }} {{ fmt(dist.dx) }},
                         {{ fmt(dist.dy) }} µm
                     </title>
-                    <line x1="180" x2="180" y1="20" y2="270" stroke="#ccd9df" />
-                    <line x1="30" x2="330" y1="145" y2="145" stroke="#ccd9df" />
+                    <line x1="180" x2="180" y1="20" y2="270" :style="{ stroke: 'var(--grid)' }" />
+                    <line x1="30" x2="330" y1="145" y2="145" :style="{ stroke: 'var(--grid)' }" />
                     <circle
                         cx="180"
                         cy="145"
@@ -723,14 +734,14 @@ const raw = computed(() =>
                         y1="145"
                         :x2="180 + (dist.dx / dist.m) * 140"
                         :y2="145 - (dist.dy / dist.m) * 120"
-                        :stroke="ORANGE"
+                        :style="{ stroke: ORANGE }"
                         stroke-width="2"
                     />
                     <circle
                         :cx="180 + (dist.dx / dist.m) * 140"
                         :cy="145 - (dist.dy / dist.m) * 120"
                         r="5"
-                        :fill="ORANGE"
+                        :style="{ fill: ORANGE }"
                     />
                     <text x="334" y="140" font-size="11" fill="var(--plot-ink)" text-anchor="end">
                         x ±{{ fmt(dist.m) }} µm
@@ -774,7 +785,7 @@ const raw = computed(() =>
                 :size="o.data.grid"
                 :outside="wave.outside"
                 diverging
-                unit="waves"
+                :unit="tr('result.waves')"
             />
             <dl class="kv">
                 <div>
@@ -810,7 +821,7 @@ const raw = computed(() =>
                 :values="o.data.intensity"
                 :size="o.data.grid"
                 :log="logPsf"
-                unit="normalized intensity"
+                :unit="tr('result.normalizedIntensity')"
             />
             <dl class="kv">
                 <div>
@@ -854,11 +865,11 @@ const raw = computed(() =>
                 </div>
                 <div>
                     <dt>{{ tr('result.maxFrequency') }}</dt>
-                    <dd>{{ fmt(o.data.max_frequency, 4) }} cycles/mm</dd>
+                    <dd>{{ fmt(o.data.max_frequency, 4) }} {{ tr('result.cyclesPerMm') }}</dd>
                 </div>
                 <div>
                     <dt>{{ tr('result.samplingLimit') }}</dt>
-                    <dd>{{ fmt(o.data.sampling_limit, 4) }} cycles/mm</dd>
+                    <dd>{{ fmt(o.data.sampling_limit, 4) }} {{ tr('result.cyclesPerMm') }}</dd>
                 </div>
                 <div>
                     <dt>{{ tr('result.fftGrid') }}</dt>
@@ -1061,10 +1072,9 @@ const raw = computed(() =>
         </template>
 
         <div v-if="problems.length" role="status" class="banner warn problem-list">
-            <strong
-                >{{ problems.length }} {{ tr('fragments.invalidSample')
-                }}{{ problems.length === 1 ? '' : 's' }}</strong
-            >
+            <strong>{{
+                tr('result.invalidSamples', { n: problems.length }, problems.length)
+            }}</strong>
             <table class="wide-table">
                 <caption class="sr-only">
                     {{

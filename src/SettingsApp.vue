@@ -18,8 +18,8 @@ import { useAppearance } from './composables/useAppearance';
 import { tr } from './i18n';
 import { PREF_LIMITS, type Preferences } from './preferences';
 import { clone } from './validation';
-import { configureAgents, detectAgents, errorMessage } from './api';
-import { TABS, type AgentInfo, type AgentRegistration } from './types';
+import { configureAgents, detectAgents, detectComputeDevice, errorMessage } from './api';
+import { TABS, type AgentInfo, type AgentRegistration, type ComputeDeviceInfo } from './types';
 
 useAppearance();
 const store = usePreferencesStore();
@@ -205,6 +205,30 @@ async function connect(): Promise<void> {
         agentBusy.value = false;
     }
 }
+const computeDevice = ref<ComputeDeviceInfo | null>(null);
+const computeDetecting = ref(false);
+const computeError = ref('');
+async function detectCompute(): Promise<void> {
+    if (computeDetecting.value) return;
+    computeDetecting.value = true;
+    computeError.value = '';
+    try {
+        computeDevice.value = await detectComputeDevice();
+    } catch (error) {
+        computeError.value = errorMessage(error);
+    } finally {
+        computeDetecting.value = false;
+    }
+}
+watch(
+    category,
+    (next) => {
+        if (next === 'analysis' && !computeDevice.value && !computeDetecting.value) {
+            void detectCompute();
+        }
+    },
+    { immediate: true },
+);
 void detect();
 </script>
 
@@ -271,7 +295,9 @@ void detect();
                                 >
                                     <option
                                         v-for="tab in TABS.filter(
-                                            (view) => view !== 'Agent connections',
+                                            (view) =>
+                                                view !== 'Agent connections' &&
+                                                view !== 'Import / Export',
                                         )"
                                         :key="tab"
                                         :value="tab"
@@ -381,6 +407,51 @@ void detect();
                             >
                         </template>
                         <template v-if="id === 'analysis'">
+                            <label
+                                >{{ tr('settings.computeBackend')
+                                }}<select
+                                    :aria-label="tr('settings.computeBackend')"
+                                    v-model="draft.analysis.computeBackend"
+                                >
+                                    <option value="auto">
+                                        {{ tr('settings.computeBackendAuto') }}
+                                    </option>
+                                    <option value="gpu">
+                                        {{ tr('settings.computeBackendGpu') }}
+                                    </option>
+                                    <option value="cpu">
+                                        {{ tr('settings.computeBackendCpu') }}
+                                    </option>
+                                </select></label
+                            >
+                            <p class="note">
+                                <template v-if="computeDetecting">{{
+                                    tr('settings.computeDetecting')
+                                }}</template>
+                                <template v-else-if="computeError">{{
+                                    tr('settings.computeDetectFailed', { message: computeError })
+                                }}</template>
+                                <template v-else-if="computeDevice?.available">{{
+                                    tr('settings.computeGpuAvailable', {
+                                        name: computeDevice.name ?? 'GPU',
+                                        backend: computeDevice.backend ?? 'wgpu',
+                                        threads: computeDevice.cpuThreads,
+                                    })
+                                }}</template>
+                                <template v-else-if="computeDevice">{{
+                                    tr('settings.computeCpuOnly', {
+                                        threads: computeDevice.cpuThreads,
+                                    })
+                                }}</template>
+                                <template v-if="computeDevice?.envOverride">
+                                    {{
+                                        ' ' +
+                                        tr('settings.computeEnvOverride', {
+                                            value: computeDevice.envOverride,
+                                        })
+                                    }}
+                                </template>
+                            </p>
                             <label
                                 >{{ tr('settings.samplingKind')
                                 }}<select

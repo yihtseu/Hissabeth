@@ -476,16 +476,19 @@ pub(crate) fn readout(
                 .any(|(members, ..)| members.contains(&a) && members.contains(&b))
     });
     let mut ports = Vec::new();
-    let mut screens = Screens::new();
-    let mut band = Band {
-        sin: 1.,
-        dropped: 0.,
-    };
-    let mut power = vec![0.; plans.len()];
-    let mut readings = vec![vec![0.; labels.len()]; plans.len()];
-    for realization in 0..runs {
+    // One realization's power and mode readings per planned port, with its own
+    // phase screens; realizations are independent, so they run in parallel and
+    // are folded in realization order below.
+    type Realized = (Vec<Option<(f64, Vec<f64>)>>, Band);
+    let realize_one = |realization: usize| -> Result<Realized, String> {
+        let mut screens = Screens::new();
+        let mut band = Band {
+            sin: 1.,
+            dropped: 0.,
+        };
         let mut computed: Vec<Option<(Vec<C>, M2)>> = vec![None; arms.len()];
-        for (p, plan) in plans.iter().enumerate() {
+        let mut out = Vec::with_capacity(plans.len());
+        for plan in &plans {
             let Some((
                 members,
                 Coupling {
@@ -495,6 +498,7 @@ pub(crate) fn readout(
                 plane,
             )) = plan
             else {
+                out.push(None);
                 continue;
             };
             let mut fields = Vec::with_capacity(members.len());
@@ -519,36 +523,58 @@ pub(crate) fn readout(
             let area = grid.pitch * grid.pitch;
             let mut near = vec![0.; grid.len()];
             intensity(&fields, weights, &mut near);
-            power[p] += near
+            let power = near
                 .iter()
                 .zip(&plane.mask)
                 .filter(|(_, m)| **m)
                 .map(|(v, _)| v)
                 .sum::<f64>()
                 * area;
-            for (m, reading) in readings[p].iter_mut().enumerate() {
-                let c: Vec<C> = fields
-                    .iter()
-                    .map(|f| {
-                        f.iter()
-                            .zip(&plane.modes)
-                            .zip(&plane.mask)
-                            .filter(|(_, inside)| **inside)
-                            .fold(C::ZERO, |s, ((a, u), _)| s + *a * u[m].conj())
-                            .scale(area)
-                    })
-                    .collect();
-                let mut sum = 0.;
-                for a in 0..c.len() {
-                    sum += c[a].norm2();
-                    for b in a + 1..c.len() {
-                        sum += 2. * (c[a] * c[b].conj() * weights[a][b]).re;
+            let readings = (0..labels.len())
+                .map(|m| {
+                    let c: Vec<C> = fields
+                        .iter()
+                        .map(|f| {
+                            f.iter()
+                                .zip(&plane.modes)
+                                .zip(&plane.mask)
+                                .filter(|(_, inside)| **inside)
+                                .fold(C::ZERO, |s, ((a, u), _)| s + *a * u[m].conj())
+                                .scale(area)
+                        })
+                        .collect();
+                    let mut sum = 0.;
+                    for a in 0..c.len() {
+                        sum += c[a].norm2();
+                        for b in a + 1..c.len() {
+                            sum += 2. * (c[a] * c[b].conj() * weights[a][b]).re;
+                        }
                     }
+                    sum
+                })
+                .collect();
+            out.push(Some((power, readings)));
+        }
+        Ok((out, band))
+    };
+    let mut band = Band {
+        sin: 1.,
+        dropped: 0.,
+    };
+    let mut power = vec![0.; plans.len()];
+    let mut readings = vec![vec![0.; labels.len()]; plans.len()];
+    for realized in crate::optics::parallel::par_map_index(runs, 1, realize_one) {
+        let (out, band_r) = realized?;
+        band.sin = band.sin.min(band_r.sin);
+        band.dropped = band.dropped.max(band_r.dropped);
+        for (p, port) in out.into_iter().enumerate() {
+            if let Some((power_r, readings_r)) = port {
+                power[p] += power_r;
+                for (reading, r) in readings[p].iter_mut().zip(readings_r) {
+                    *reading += r;
                 }
-                *reading += sum;
             }
         }
-        screens.retain(|(_, r), _| *r > realization);
     }
     let runs_f = runs as f64;
     for (p, port) in config.ports.iter().enumerate() {

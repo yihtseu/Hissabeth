@@ -1911,6 +1911,27 @@ mod tests {
     }
 
     #[test]
+    fn vignetting_update_rederives_draw_semi_diameters() {
+        let mut e = engine("vignetting-semi-diameters");
+        let revision = e.revision;
+        let mut system = e.system.clone();
+        let before = system.surfaces[1].semi_diameter;
+        system.surfaces[1].aperture = 0.6 * before;
+        system.surfaces[1].clear_aperture = true;
+        e.call("system_set", json!({"system":system,"revision":revision}))
+            .unwrap();
+        let clipped = e.system.surfaces[1].semi_diameter;
+        e.call("vignetting_update", json!({"revision":e.revision}))
+            .unwrap();
+        let mut fresh = e.system.clone();
+        fresh.update().unwrap();
+        for (saved, derived) in e.system.surfaces.iter().zip(&fresh.surfaces) {
+            assert_eq!(saved.semi_diameter, derived.semi_diameter);
+        }
+        assert!(e.system.surfaces[1].semi_diameter < clipped);
+    }
+
+    #[test]
     fn spectrum_sampling_contracts_and_read_revisions_match_engine_state() {
         let mut e = engine("spectrum-sampling");
         let initial = e.revision;

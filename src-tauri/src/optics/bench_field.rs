@@ -1097,7 +1097,6 @@ fn propagate(a: &mut [C], grid: Grid, g: M2, length: f64, wavelength: f64) -> (f
     if length == 0. {
         return (1., 0.);
     }
-    fft2(a, grid.n, false);
     // Physical frequency G⁻ᵀ·f; the transfer phase −πλL·fᵀ(G⁻¹G⁻ᵀ)f has its
     // grid-frequency gradient bounded by the largest absolute row sum of G⁻¹G⁻ᵀ.
     let to_physical = transpose(inverse(g));
@@ -1110,6 +1109,29 @@ fn propagate(a: &mut [C], grid: Grid, g: M2, length: f64, wavelength: f64) -> (f
         let df = 1. / (n as f64 * grid.pitch);
         1. / (wavelength * ((2. * df * length.abs() * gain).powi(2) + 1.).sqrt())
     });
+    if crate::optics::gpu::will_attempt_propagate(grid.n[0], grid.n[1]) {
+        let input_f32: Vec<[f32; 2]> = a.iter().map(|c| [c.re as f32, c.im as f32]).collect();
+        if let Some((out, kept, dropped)) = crate::optics::gpu::try_propagate_angular_spectrum(
+            &input_f32,
+            grid.n[0],
+            grid.n[1],
+            grid.pitch,
+            to_physical,
+            limit,
+            length,
+            wavelength,
+        ) {
+            for (dst, src) in a.iter_mut().zip(out) {
+                *dst = C::new(src[0], src[1]);
+            }
+            let total = kept + dropped;
+            return (
+                (limit[0].min(limit[1]) * wavelength).min(1.),
+                if total > 0. { dropped / total } else { 0. },
+            );
+        }
+    }
+    fft2(a, grid.n, false);
     let k = 1. / wavelength;
     let (mut kept, mut dropped) = (0., 0.);
     for (i, v) in a.iter_mut().enumerate() {
@@ -1140,6 +1162,15 @@ type Screens = HashMap<(String, usize), Screen>;
 struct Band {
     sin: f64,
     dropped: f64,
+}
+
+/// One realization's fields and its contributions to the accumulated readings.
+struct Realized {
+    fields: Vec<Vec<C>>,
+    near: Vec<f64>,
+    far: Vec<f64>,
+    cross: Vec<Vec<C>>,
+    band: Band,
 }
 
 fn screen<'s>(
@@ -1764,30 +1795,94 @@ fn resample(a: &[C], grid: Grid, linear: M2, offset: [f64; 2]) -> Vec<C> {
     let (alpha, beta, gamma) = (det / ld, lb / ld, o1 - lb * o2 / ld);
     let mut sheared = vec![C::ZERO; nx * fine];
     let mut row = vec![C::ZERO; sx];
-    for r in 0..fine {
-        row.copy_from_slice(&upsampled[r * sx..(r + 1) * sx]);
-        fft(&mut row, false);
-        let y = r as f64 / 2. - hy;
-        for x in 0..nx {
-            let position = alpha * (x as f64 - ox) + beta * y + gamma + hx;
-            sheared[r * nx + x] = interpolant(&row, position);
+    let mut row_done_on_gpu = false;
+    if crate::optics::gpu::will_attempt_resample(fine, sx, nx) {
+        let mut spectra = Vec::with_capacity(fine * sx);
+        for r in 0..fine {
+            row.copy_from_slice(&upsampled[r * sx..(r + 1) * sx]);
+            fft(&mut row, false);
+            spectra.extend(row.iter().map(|c| [c.re as f32, c.im as f32]));
+        }
+        let p0 = -alpha * ox - beta * hy + gamma + hx;
+        if let Some(gpu_sheared) = crate::optics::gpu::try_trigonometric_resample_pass(
+            &spectra,
+            fine,
+            sx,
+            nx,
+            1.0,
+            p0,
+            0.5 * beta,
+            alpha,
+            -0.5,
+            sx as f64 - 0.5,
+        ) {
+            for (dst, src) in sheared.iter_mut().zip(gpu_sheared) {
+                *dst = C::new(src[0], src[1]);
+            }
+            row_done_on_gpu = true;
+        }
+    }
+    if !row_done_on_gpu {
+        for r in 0..fine {
+            row.copy_from_slice(&upsampled[r * sx..(r + 1) * sx]);
+            fft(&mut row, false);
+            let y = r as f64 / 2. - hy;
+            for x in 0..nx {
+                let position = alpha * (x as f64 - ox) + beta * y + gamma + hx;
+                sheared[r * nx + x] = interpolant(&row, position);
+            }
         }
     }
     // Column pass: out(X, Y) = B(X, cX + dY + o₂), in fine rows.
     let mut out = vec![C::ZERO; grid.len()];
     let mut column = vec![C::ZERO; fine];
-    for x in 0..nx {
-        column
-            .iter_mut()
-            .enumerate()
-            .for_each(|(r, c)| *c = sheared[r * nx + x]);
-        fft(&mut column, false);
-        let cx = lc * (x as f64 - ox) + o2 + hy;
-        for y in 0..ny {
-            let position = cx + ld * (y as f64 - oy);
-            // Outside the source rows the field is zero, not periodic.
-            if (-0.5..=sy as f64 - 0.5).contains(&position) {
-                out[y * nx + x] = interpolant(&column, 2. * position);
+    let mut col_done_on_gpu = false;
+    if crate::optics::gpu::will_attempt_resample(nx, fine, ny) {
+        let mut spectra = Vec::with_capacity(nx * fine);
+        for x in 0..nx {
+            column
+                .iter_mut()
+                .enumerate()
+                .for_each(|(r, c)| *c = sheared[r * nx + x]);
+            fft(&mut column, false);
+            spectra.extend(column.iter().map(|c| [c.re as f32, c.im as f32]));
+        }
+        let p0 = -lc * ox - ld * oy + o2 + hy;
+        if let Some(gpu_cols) = crate::optics::gpu::try_trigonometric_resample_pass(
+            &spectra,
+            nx,
+            fine,
+            ny,
+            2.0,
+            p0,
+            lc,
+            ld,
+            -0.5,
+            sy as f64 - 0.5,
+        ) {
+            for x in 0..nx {
+                for y in 0..ny {
+                    let v = gpu_cols[x * ny + y];
+                    out[y * nx + x] = C::new(v[0], v[1]);
+                }
+            }
+            col_done_on_gpu = true;
+        }
+    }
+    if !col_done_on_gpu {
+        for x in 0..nx {
+            column
+                .iter_mut()
+                .enumerate()
+                .for_each(|(r, c)| *c = sheared[r * nx + x]);
+            fft(&mut column, false);
+            let cx = lc * (x as f64 - ox) + o2 + hy;
+            for y in 0..ny {
+                let position = cx + ld * (y as f64 - oy);
+                // Outside the source rows the field is zero, not periodic.
+                if (-0.5..=sy as f64 - 0.5).contains(&position) {
+                    out[y * nx + x] = interpolant(&column, 2. * position);
+                }
             }
         }
     }
@@ -2059,12 +2154,19 @@ pub(crate) fn field(
     let mut coherent = vec![C::ZERO; grid.len()];
     let mut arm_near = vec![vec![0.; grid.len()]; n];
     let mut arm_phase = vec![C::ZERO; n];
-    let mut screens = Screens::new();
     let mut band = Band {
         sin: 1.,
         dropped: 0.,
     };
-    for realization in 0..runs {
+    // Realizations draw independent screens (seeded by realization), so a batch
+    // is computed in parallel; sums are then accumulated in realization order,
+    // which keeps every floating-point total identical to a sequential pass.
+    let realize_one = |realization: usize| -> Result<Realized, String> {
+        let mut screens = Screens::new();
+        let mut band = Band {
+            sin: 1.,
+            dropped: 0.,
+        };
         let fields = realize(
             &trace,
             &arms,
@@ -2073,6 +2175,7 @@ pub(crate) fn field(
             &mut screens,
             &mut band,
         )?;
+        let mut near = vec![0.; grid.len()];
         intensity(&fields, &weights, &mut near);
         let spectra: Vec<Vec<C>> = fields
             .iter()
@@ -2082,32 +2185,65 @@ pub(crate) fn field(
                 s
             })
             .collect();
+        let mut far = vec![0.; grid.len()];
         intensity(&spectra, &weights, &mut far);
-        for a in 0..n {
-            for b in 0..n {
-                cross[a][b] += fields[a]
-                    .iter()
-                    .zip(&fields[b])
-                    .fold(C::ZERO, |s, (x, y)| s + *x * y.conj())
-                    * flux(arms[a].wave(), arms[b].wave(), reference.end.direction);
+        let cross = (0..n)
+            .map(|a| {
+                (0..n)
+                    .map(|b| {
+                        fields[a]
+                            .iter()
+                            .zip(&fields[b])
+                            .fold(C::ZERO, |s, (x, y)| s + *x * y.conj())
+                            * flux(arms[a].wave(), arms[b].wave(), reference.end.direction)
+                    })
+                    .collect()
+            })
+            .collect();
+        Ok(Realized {
+            fields,
+            near,
+            far,
+            cross,
+            band,
+        })
+    };
+    let batch = crate::optics::parallel::worker_count(runs, 1);
+    for start in (0..runs).step_by(batch) {
+        let count = batch.min(runs - start);
+        for realized in crate::optics::parallel::par_map_index(count, 1, |k| realize_one(start + k))
+        {
+            let Realized {
+                fields,
+                near: near_r,
+                far: far_r,
+                cross: cross_r,
+                band: band_r,
+            } = realized?;
+            band.sin = band.sin.min(band_r.sin);
+            band.dropped = band.dropped.max(band_r.dropped);
+            near.iter_mut().zip(near_r).for_each(|(o, v)| *o += v);
+            far.iter_mut().zip(far_r).for_each(|(o, v)| *o += v);
+            for (row, terms) in cross.iter_mut().zip(cross_r) {
+                for (c, term) in row.iter_mut().zip(terms) {
+                    *c += term;
+                }
             }
-        }
-        for (a, f) in fields.iter().enumerate() {
-            for (i, v) in f.iter().enumerate() {
-                arm_near[a][i] += v.norm2();
-                // Intensity-weighted phase: Σ A·|A|.
-                arm_phase[a] += (*v * projection[a]).scale(v.norm2().sqrt());
-            }
-        }
-        for (i, c) in coherent.iter_mut().enumerate() {
             for (a, f) in fields.iter().enumerate() {
-                if gamma[0][a] > 0. {
-                    *c += f[i] * projection[a];
+                for (i, v) in f.iter().enumerate() {
+                    arm_near[a][i] += v.norm2();
+                    // Intensity-weighted phase: Σ A·|A|.
+                    arm_phase[a] += (*v * projection[a]).scale(v.norm2().sqrt());
+                }
+            }
+            for (i, c) in coherent.iter_mut().enumerate() {
+                for (a, f) in fields.iter().enumerate() {
+                    if gamma[0][a] > 0. {
+                        *c += f[i] * projection[a];
+                    }
                 }
             }
         }
-        // Each realization draws fresh screens; drop the finished ones.
-        screens.retain(|(_, r), _| *r > realization);
     }
     let runs_f = runs as f64;
     near.iter_mut().for_each(|x| *x /= runs_f);

@@ -309,8 +309,8 @@ try {
     await expect(page.locator('.bench-ledger')).toBeVisible();
     await expect(page.locator('[data-element="G"]')).toBeVisible();
     await expect(page.locator('.bench-grid input, .bench-grid textarea, .bench-gizmo')).toHaveCount(0);
-    const selector=page.locator('.command-toolbar select');
-    const options=await selector.locator('option').allTextContents();
+    // At this width the navigator lists the views; the toolbar selector only replaces it when narrow or hidden.
+    const options=await page.locator('.view-list').first().getByRole('tab').allTextContents();
     assert(options.some(t=>t.includes('Optical layout')));assert(!options.some(t=>/JSON|Laser bench|Import/.test(t)));
     await page.locator('[data-element="G"] .bench-center').click();
     await expect(page.locator('.bench-inspector')).toContainText('Real lens group');
@@ -324,13 +324,15 @@ try {
     await expect(page.locator('.prescription-dock input, .prescription-dock select, .prescription-dock textarea')).toHaveCount(0);
     await page.getByRole('button',{name:'3D bench',exact:true}).click();
     await expect(page.locator('.bench-inspector')).toContainText('G');
-    await expect(page.locator('.metrics')).toHaveCount(0);
+    // The 3D bench drops the workspace metrics bar; only the compact toolbar readout remains.
+    await expect(page.locator('.analysis-workspace .metrics[aria-label="First-order and spot metrics"]')).toHaveCount(0);
+    await expect(page.locator('.toolbar-metrics')).toHaveCount(1);
     await page.getByRole('textbox',{name:'Message',exact:true}).fill('Set the first lens radius to 80 mm.');
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await expect(page.locator('.chat-panel')).toContainText('Saved the new lens curvature.');
     await expect.poll(async()=>(await optical('system_get')).system.surfaces[0].radius).toBe(80);
     const changed=await optical('bench_trace');assert.notEqual(changed.terminations[0].position[1],original.terminations[0].position[1]);
-    await expect.poll(async()=>page.locator('.document-strip').innerText()).toContain('Revision '+(await optical('system_get')).revision);
+    await expect.poll(async()=>page.locator('.doc-inline .doc-rev').innerText()).toContain('Revision '+(await optical('system_get')).revision);
     await page.getByRole('button',{name:'Lens group section',exact:true}).click();
     await expect(page.locator('.prescription-dock tbody tr').first()).toContainText('80');
     await page.getByRole('button',{name:'2D table',exact:true}).click();
@@ -344,16 +346,19 @@ try {
     const restore=await optical('system_get');restore.system.bench.elements[1].position[2]=75;
     await optical('system_set',{system:restore.system,revision:restore.revision});
     await expect.poll(async()=>Number(await page.locator('.bench-ledger span').filter({hasText:'Detected'}).locator('b').innerText())).toBe(1);
-    const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export coordinates CSV',exact:true}).click();
+    const exportFormat=page.getByLabel('Export format',{exact:true});await exportFormat.selectOption('csv');
+    const downloaded=page.waitForEvent('download');await exportFormat.locator('..').getByRole('button',{name:'Export',exact:true}).click();
     await(await downloaded).saveAs(resolve(target,'bench-assembly-ui.csv'));
     assert((await readFile(resolve(target,'bench-assembly-ui.csv'),'utf8')).includes('lens_group'));
-    const readonlyCalls=new Set(['workspace_status','system_get','materials_list','paraxial','layout','spot_diagram','bench_trace','bench_assembly','material_search','material_index','prescription_report','aperture_report']);
-    for(const call of calls.filter(c=>c.command==='optical_call'))assert(readonlyCalls.has(call.name),'Unexpected UI optical write '+call.name);
+    const readonlyCalls=new Set(['workspace_status','system_get','materials_list','paraxial','layout','spot_diagram','bench_trace','bench_assembly','material_search','material_index','prescription_report','aperture_report','history_list','project_list','bench_lab_check','bench_drawing','bench_catalog','bench_export_blueprint']);
+    assert.deepEqual([...new Set(calls.filter(c=>c.command==='optical_call'&&!readonlyCalls.has(c.name)).map(c=>c.name))],[],'Unexpected UI optical writes');
+    // Below 800 px the toolbar selector lists every view, including Prescription, which the navigator leaves to the dock.
+    await page.setViewportSize({width:768,height:1050});const selector=page.locator('.command-toolbar select[aria-label="Workbench views"]');
     for(const view of ['Prescription','Materials']){
         await selector.selectOption(view);await expect(page.locator('#main textarea')).toHaveCount(0);
-        assert(!await page.getByRole('button',{name:/Apply changes|Import catalog|Use on surface/}).count());
+        assert(!await page.locator('#main').getByRole('button',{name:/Apply changes|Import catalog|Use on surface/}).count());
     }
-    await selector.selectOption('Layout');
+    await selector.selectOption('Layout');await page.setViewportSize({width:1600,height:1050});
     await page.locator('.chat-panel').getByRole('button',{name:'Close assistant',exact:true}).click();
     for(const width of [1600,768,480]){
         await page.setViewportSize({width,height:1050});

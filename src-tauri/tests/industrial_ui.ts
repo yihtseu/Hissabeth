@@ -56,6 +56,8 @@ async function optical(name: string, args: any = {}) {
     });
 }
 import { defaultPreferences } from './ui_preferences';
+import { TABS, type Tab } from '../../src/types';
+import enUS from '../../src/i18n/en-US';
 
 let snapshot: { preferences: any; revision: number; warning?: string } = { preferences: structuredClone(defaultPreferences), revision: 0 };
 let failSave = false;
@@ -100,6 +102,9 @@ async function installBridge(page: import('@playwright/test').Page) {
             }
             return;
         }
+        if (command === 'chat_runtime') return { node: '/node', agents: [] };
+        if (command === 'chat_history') return { conversations: [], activeId: null, activeConversationId: null };
+        if (command === 'chat_models') return [];
         if (command === 'detect_agents') return [
             { name: 'codex', installed: true, executable: '/fixture/codex' },
             { name: 'claude', installed: true, executable: '/fixture/claude' },
@@ -174,7 +179,13 @@ try {
     await expect(main.locator('html')).toHaveAttribute('lang', 'zh-CN');
     const apply = () => settings.locator('.settings-footer button.primary').click();
     const section = (name: string) => settings.getByRole('tab', {name, exact:true}).click();
-    const view = (name: string) => main.locator('.command-toolbar select').selectOption(name);
+    // The toolbar view selector replaces the navigator when it is hidden or the window is narrow.
+    const view = async (name: Tab) => {
+        const select = main.locator('.command-toolbar select[aria-label="Workbench views"]');
+        if (await select.isVisible()) await select.selectOption(name);
+        else await main.locator(`#view-${TABS.indexOf(name)}`).click();
+        await expect(main.locator('.view-heading h1')).toHaveText(enUS.tabs[name]);
+    };
     // Import / Export is a modal dialog from the File menu, never a workbench view.
     const exchange = main.getByRole('dialog', {name:'Import / Export', exact:true});
     const openExchange = async () => {
@@ -187,7 +198,7 @@ try {
     await apply();
     await expect(settings.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();
     await expect(main.locator('html')).toHaveAttribute('lang','en-US');
-    await expect(main.getByRole('heading',{name:'Layout',exact:true})).toBeVisible();
+    await expect(main.getByRole('heading',{name:enUS.tabs.Layout,exact:true})).toBeVisible();
     await main.keyboard.press('Control+,');
     assert.equal(openSettingsCalls,1);
     if (process.argv.includes('--plot-contrast')) {
@@ -203,7 +214,7 @@ try {
         assert.deepEqual(errors,[]);
         console.log('PASS: theme contrast outlines on data marks and spot canvas; saved field and wavelength colors remain unchanged');
     } else if (process.argv.includes('--editor-recovery')) {
-        await view('Prescription');
+        await view('Edit');
         await main.locator('#sys-name').fill('Draft survives language');
         await section('General');await settings.getByLabel('Language',{exact:true}).selectOption('zh-CN');await apply();
         await expect(main.locator('#sys-name')).toHaveValue('Draft survives language');
@@ -211,7 +222,7 @@ try {
         await main.keyboard.press('Control+s');
         await expect.poll(async()=> (await optical('system_get')).system.name).toBe('Draft survives language');
         const originalRows=(await optical('system_get')).system.surfaces.length;
-        await main.locator('.prescription-dock').getByRole('button',{name:'+ Surface',exact:true}).click();
+        await main.locator('#workspace-panel').getByRole('button',{name:'+ Surface',exact:true}).click();
         await expect(main.getByLabel(`Surface ${originalRows+1} label`,{exact:true})).toBeVisible();
         assert.equal((await optical('system_get')).system.surfaces.length,originalRows);
         await main.getByRole('button',{name:'Revert',exact:true}).click();
@@ -227,25 +238,26 @@ try {
         await main.getByRole('button',{name:'New system',exact:true}).click();
         await main.getByRole('button',{name:'Create blank system',exact:true}).click();
         await expect.poll(async()=> (await optical('system_get')).system.surfaces.length).toBe(1);
-        await expect(main.locator('.document-strip')).toContainText('Untitled system');
+        await expect(main.locator('.doc-inline strong')).toContainText('Untitled system');
         await main.locator('#ie-text').fill(exported);
-        await main.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
+        await main.getByRole('button',{name:'Import & replace',exact:true}).click();
         await expect.poll(async()=> (await optical('system_get')).system.surfaces.length).toBe(originalRows);
-        await expect(main.locator('.document-strip')).toContainText('Draft survives language');
+        await expect(main.locator('.doc-inline strong')).toContainText('Draft survives language');
         await closeExchange();
         // A stopped/restarted real broker enters connected recovery from an invalid saved file.
         engine.kill();await new Promise(resolveExit=>engine.once('exit',resolveExit));
         await writeFile(resolve(workspace,'system.json'),'invalid native project');
         await unlink(resolve(workspace,'endpoint.json')).catch(()=>{});await startEngine();
         await expect(main.getByRole('region',{name:'Workspace recovery',exact:true})).toBeVisible({timeout:15000});
-        await expect(main.getByLabel('Recovery project text',{exact:true})).toHaveValue('invalid native project');
-        await main.getByLabel('Recovery project text',{exact:true}).fill(exported);
-        await main.getByRole('button',{name:'Restore from text',exact:true}).click();
+        await expect(main.getByRole('region',{name:'Workspace recovery',exact:true})).toContainText('system.json');
+        // The panel hands repair to the assistant; its recovery tool restores the exported project text.
+        const broken=await optical('workspace_status');assert.equal(broken.state,'recovery');
+        await optical('workspace_recover',{revision:broken.revision,source:{kind:'project',format:'hissabeth',text:exported}});
         await expect(main.getByRole('region',{name:'Workspace recovery',exact:true})).toHaveCount(0);
-        await expect(main.locator('.document-strip')).toContainText('Draft survives language');
+        await expect(main.locator('.doc-inline strong')).toContainText('Draft survives language');
         assert.equal((await optical('workspace_status')).state,'ready');
         assert.deepEqual(errors,[]);
-        console.log('PASS: localized editor preserves draft, staged surface insertion/Revert, saved Apply, project export/New confirmation/import, real engine restart and connected text recovery');
+        console.log('PASS: localized editor preserves draft, staged surface insertion/Revert, saved Apply, project export/New confirmation/import, real engine restart and connected recovery through the engine recovery tool');
     } else if (process.argv.includes('--settings-repair')) {
         snapshot={...snapshot,revision:snapshot.revision+1,warning:'Damaged settings fixture; Apply saves the selected defaults'};await broadcast();
         await expect(settings.locator('.settings-app > .banner.warn')).toContainText('Damaged settings fixture');
@@ -277,19 +289,19 @@ try {
         await expect(main.locator('.plot-grid')).toHaveCount(0);
         await settings.getByLabel('Show plot grid lines',{exact:true}).check();await apply();
         await expect(main.locator('.plot-grid')).toHaveCount(1);
-        const divider=main.locator('.workbench-split > .splitpanes__splitter');
+        const divider=main.locator('.workbench-split > .splitpanes__splitter').first();
         const box=await divider.boundingBox();assert(box);
         const beforeWidth=snapshot.preferences.workspace.navigatorSize;
         await main.mouse.move(box.x+box.width/2,box.y+80);await main.mouse.down();await main.mouse.move(box.x+60,box.y+80,{steps:8});await main.mouse.up();
         await expect.poll(()=>snapshot.preferences.workspace.navigatorSize).not.toBe(beforeWidth);
-        await view('Prescription');
+        await view('Edit');
         await expect(main.getByLabel('Surface 1 interaction',{exact:true}).locator('option').first()).toHaveText('Refract');
         await section('General');await settings.getByLabel('Language',{exact:true}).selectOption('zh-CN');await apply();
         await expect(main.getByLabel('面 1 相互作用',{exact:true}).locator('option').first()).toHaveText('折射');
         await settings.getByLabel('语言',{exact:true}).selectOption('en-US');await apply();
         await settings.getByLabel('Restore the last view at startup',{exact:true}).uncheck();
         await settings.getByLabel('Default view',{exact:true}).selectOption('Materials');await apply();
-        await main.reload();await expect(main.locator('.view-heading h1')).toHaveText('Materials');
+        await main.reload();await expect(main.locator('.view-heading h1')).toHaveText(enUS.tabs.Materials);
         assert.deepEqual(errors,[]);
         console.log('PASS: repeated pristine external updates, retry clears errors, agent menu target, system color scheme, live translated interaction choices');
     } else {
@@ -368,26 +380,24 @@ try {
     await apply();assert.deepEqual(snapshot.preferences.agents.targets,['codex']);
     await section('Display');await settings.getByLabel('Show plot grid lines',{exact:true}).uncheck();await apply();
     await view('MTF');await expect(main.locator('.plot-grid')).toHaveCount(0);
-    // All implemented views remain reachable through the compact view selector.
-    for(const name of ['Analysis','Ray inspection','Materials','Prescription','Prescription JSON','Layout']){
-        await view(name);await expect(main.locator('.view-heading h1')).toHaveText(name);
-    }
+    // Every workbench view the navigator lists opens with its localized heading.
+    for(const name of TABS.filter(name=>name!=='Import / Export'&&name!=='Agent connections'&&name!=='Prescription'))await view(name);
     await expect(main.getByRole('tab',{name:'Import / Export',exact:true})).toHaveCount(0);
     await openExchange();
     await expect(exchange.getByRole('button',{name:'Export saved system',exact:true})).toBeVisible();
     await closeExchange();
     // Draft editing still uses the real Rust workspace and explicit Apply.
-    await view('Prescription JSON');const json=main.locator('.json-panel textarea');
-    const draft=JSON.parse(await json.inputValue());draft.name='Industrial verified';await json.fill(JSON.stringify(draft,null,2));
-    await expect(main.locator('.document-strip')).toContainText('draft');
+    await view('Edit');await main.locator('#sys-name').fill('Industrial verified');
+    await expect(main.locator('.doc-inline .unsaved')).toBeVisible();
     await main.keyboard.press('Control+s');
     await expect.poll(async()=> (await optical('system_get')).system.name).toBe('Industrial verified');
-    await expect(main.locator('.document-strip')).not.toContainText('draft');
+    await expect(main.locator('.doc-inline .unsaved')).toHaveCount(0);
     await view('Layout');
     await main.screenshot({path:resolve(target,'industrial-desktop.png'),fullPage:true});
     for(const width of [1440,1024,768,480,360]){
         await main.setViewportSize({width,height:900});
-        await expect(main.locator('.command-toolbar select')).toBeVisible();
+        // Below 800 px the navigator becomes a drawer and the toolbar's view selector takes its place.
+        await expect(main.locator('.command-toolbar select[aria-label="Workbench views"]')).toHaveCount(width<800?1:0);
         assert(await main.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Horizontal page overflow at ${width}`);
         if(width<800){await main.getByRole('button',{name:'Navigator',exact:true}).click();await expect(main.getByRole('dialog')).toBeVisible();await main.getByRole('tab',{name:'Materials',exact:true}).click();await expect(main.getByRole('dialog')).toHaveCount(0);await view('Layout');}
         if(width===360)await main.screenshot({path:resolve(target,'industrial-narrow.png'),fullPage:true});
@@ -399,7 +409,7 @@ try {
     await main.reload();await expect(main.locator('html')).toHaveAttribute('lang','en-US');
     await expect(main.locator('body')).toHaveCSS('font-size','13px');
     assert.deepEqual(errors,[]);
-    console.log('PASS: production frontend and real Rust optics; settings, locales, four themes, cross-window conflicts, storage failure, pending edits, selected agents, sampling, report, draft Apply, ten views, five viewport widths');
+    console.log('PASS: production frontend and real Rust optics; settings, locales, four themes, cross-window conflicts, storage failure, pending edits, selected agents, sampling, report, draft Apply, twelve views, five viewport widths');
 
     }
 } catch (error) {

@@ -7,6 +7,16 @@ export const i18n = createI18n({
     fallbackLocale: false,
     messages: { 'en-US': english, 'zh-CN': chinese },
 });
-export function tr(key: string, parameters: Record<string, string | number> = {}): string {
-    return i18n.global.t(key, parameters);
+/**
+ * Translate `key`. With `count`, a message written as `one | many` picks its plural form
+ * (Chinese messages have a single form and ignore it).
+ */
+export function tr(
+    key: string,
+    parameters: Record<string, string | number> = {},
+    count?: number,
+): string {
+    return count === undefined
+        ? i18n.global.t(key, parameters)
+        : i18n.global.t(key, parameters, count);
 }

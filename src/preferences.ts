@@ -7,6 +7,7 @@ export type AccentName = 'blue' | 'teal' | 'amber';
 export type DensityName = 'compact' | 'comfortable';
 export type AgentTarget = 'codex' | 'claude';
 export type SamplingKind = PupilSampling['kind'];
+export type ComputeBackend = 'auto' | 'gpu' | 'cpu';
 
 export interface AppearancePreferences {
     theme: ThemeName;
@@ -45,6 +46,7 @@ export interface AnalysisPreferences {
     hexRings: number;
     reportPrecision: number;
     pollIntervalMs: number;
+    computeBackend: ComputeBackend;
 }
 
 export interface AgentPreferences {
@@ -100,6 +102,7 @@ export function defaultPreferences(): Preferences {
             hexRings: 8,
             reportPrecision: 6,
             pollIntervalMs: 1500,
+            computeBackend: 'auto',
         },
         agents: { targets: [], autoRegister: false },
     };
@@ -115,8 +118,6 @@ export const PREF_LIMITS = {
     reportPrecision: { min: 0, max: 15 },
     pollIntervalMs: { min: 500, max: 10000 },
 } as const;
-
-export const AGENT_TARGETS: readonly AgentTarget[] = ['codex', 'claude'];
 
 /** Sampling preset derived from the analysis preferences, used to seed new analysis requests. */
 export function samplingPreset(a: AnalysisPreferences): PupilSampling {

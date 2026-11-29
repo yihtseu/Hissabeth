@@ -9,7 +9,8 @@
             version,
             source: (
                 if (.repository // "") == "" then "https://www.npmjs.com/package/\(.name)"
-                else .repository end
+                # git:// and ssh repository URLs cannot be opened in a browser; serve their https form.
+                else .repository | sub("^(git\\+)?(git|ssh)://(git@)?"; "https://") end
             ),
         },
     }

@@ -1050,8 +1050,9 @@ pub(super) fn vignetting_update(
         let (solved, data) = aperture::update_vignetting(&e.system.resolved()?)?;
         let mut next = e.system.clone();
         next.fields = solved.fields;
+        // Draw semi-diameters follow the vignetted rim rays, so derive them again.
         let revision = e
-            .commit_with_action(next, args.revision, "vignetting_update")?
+            .replace(next, args.revision, "vignetting_update")?
             .revision;
         Ok(Revisioned { revision, data })
     })

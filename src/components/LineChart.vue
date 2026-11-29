@@ -195,8 +195,8 @@ usePlotAppearance(build);
                 {{ s.dashed ? '╌╌' : '━━' }} {{ s.label }}
             </li>
             <li v-if="invalidX.length" class="reflect-key">
-                ▲ {{ invalidX.length }} {{ tr('fragments.invalidSample')
-                }}{{ invalidX.length === 1 ? '' : 's' }} {{ tr('fragments.lineBroken') }}
+                ▲ {{ invalidX.length }} {{ tr('fragments.invalidSample', {}, invalidX.length) }}
+                {{ tr('fragments.lineBroken') }}
             </li>
         </ul>
     </figure>

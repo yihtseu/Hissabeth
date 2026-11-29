@@ -1,7 +1,12 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef } from 'vue';
 import { tr } from '../i18n';
 
-/** The three analysis views share one sub-navigation; the labels are the existing tab route keys. */
+/**
+ * The three analysis views share one sub-navigation; the labels are the existing tab route keys.
+ * It is a toolbar of shortcuts into the main view tabs, not a second tab list, so screen readers
+ * hear one set of view tabs; aria-current marks the view on screen.
+ */
 export type AnalysisView = 'Spot diagram' | 'MTF' | 'Analysis';
 const props = defineProps<{ active: AnalysisView }>();
 const emit = defineEmits<{ navigate: [view: AnalysisView] }>();
@@ -26,18 +31,21 @@ function onKey(e: KeyboardEvent, index: number): void {
     if (target < 0) return;
     e.preventDefault();
     emit('navigate', VIEWS[target]!);
+    // Roving tabindex: focus follows the selection so the next arrow key starts from it.
+    void nextTick(() => buttons.value?.[target]?.focus());
 }
+const buttons = useTemplateRef<HTMLButtonElement[]>('buttons');
 </script>
 
 <template>
-    <div class="analysis-nav" role="tablist" :aria-label="tr('app.workbenchViews')">
+    <div class="analysis-nav" role="toolbar" :aria-label="tr('app.analysisViews')">
         <button
             v-for="(view, i) in VIEWS"
+            ref="buttons"
             :key="view"
             type="button"
-            role="tab"
             class="subnav-pill"
-            :aria-selected="active === view"
+            :aria-current="active === view ? 'page' : undefined"
             :tabindex="active === view ? 0 : -1"
             @click="emit('navigate', view)"
             @keydown="onKey($event, i)"
@@ -50,32 +58,33 @@ function onKey(e: KeyboardEvent, index: number): void {
 <style scoped>
 .analysis-nav {
     display: inline-flex;
-    gap: 2px;
+    gap: 3px;
     padding: 3px;
-    background: var(--surface);
+    margin-bottom: 10px;
+    background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 999px;
+    border-radius: var(--radius);
     width: max-content;
     max-width: 100%;
     overflow-x: auto;
 }
 .subnav-pill {
     flex: none;
-    border: 1px solid transparent;
-    border-radius: 999px;
+    border: 0;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--muted);
     font-size: 12px;
     font-weight: 500;
-    padding: 3px 14px;
-    min-height: 24px;
+    padding: 4px 12px;
+    min-height: 26px;
     white-space: nowrap;
 }
 .subnav-pill:hover {
     color: var(--text);
     background: var(--hover);
 }
-.subnav-pill[aria-selected='true'] {
+.subnav-pill[aria-current='page'] {
     background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
@@ -87,7 +96,7 @@ function onKey(e: KeyboardEvent, index: number): void {
     }
     .subnav-pill {
         flex: 1 0 auto;
-        padding: 3px 10px;
+        padding: 4px 10px;
     }
 }
 </style>

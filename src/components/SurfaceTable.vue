@@ -252,8 +252,18 @@ async function runEdit(operation: SurfaceEditOperation): Promise<void> {
         const n = operation.count;
         let notice =
             operation.kind === 'insert'
-                ? `Inserted ${n} plane dummy ${n === 1 ? 'surface' : 'surfaces'} (zero gap, unclipped, incident medium) before ${operation.before >= oldCount ? tr('rx.insertedImage') : tr('rx.insertedSurface', { n: operation.before + 1 })}.`
-                : `Removed ${n} ${n === 1 ? 'surface' : 'surfaces'} starting at surface ${operation.first + 1}.`;
+                ? tr(
+                      'rx.inserted',
+                      {
+                          n,
+                          where:
+                              operation.before >= oldCount
+                                  ? tr('rx.insertedImage')
+                                  : tr('rx.insertedSurface', { n: operation.before + 1 }),
+                      },
+                      n,
+                  )
+                : tr('rx.removed', { n, first: operation.first + 1 }, n);
         if (r.stop_reassigned) notice += tr('rx.stopMoved', { n: r.system.stop_index + 1 });
         emit('structure-edit', r);
         editStatus.value = notice; // set after the emit so the resulting draft update cannot clear it
@@ -333,7 +343,7 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                 ref="scrollRegion"
                 class="table-scroll"
                 role="region"
-                aria-labelledby="rx-title"
+                :aria-label="tr('rx.tableRegion')"
                 tabindex="0"
             >
                 <table>
@@ -382,7 +392,7 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                                             class="row-toggle"
                                             :aria-expanded="isOpen(i)"
                                             :aria-controls="`rx-detail-${i}`"
-                                            :aria-label="`Surface ${i + 1} details`"
+                                            :aria-label="tr('rx.surfaceDetails', { n: i + 1 })"
                                             @click.stop="setDetailOpen(i, !isOpen(i))"
                                         >
                                             {{ isOpen(i) ? '▾' : '▸' }}
@@ -402,7 +412,9 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                                             :key="chip"
                                             type="button"
                                             class="profile-chip"
-                                            :aria-label="`Surface ${i + 1} ${chip} details`"
+                                            :aria-label="
+                                                tr('rx.surfaceChipDetails', { n: i + 1, chip })
+                                            "
                                             @click.stop="setDetailOpen(i, true)"
                                         >
                                             {{ chip }}
@@ -454,8 +466,8 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                                             class="var-badge"
                                             :class="{ on: hasVar(i, 'radius') }"
                                             :aria-pressed="hasVar(i, 'radius')"
-                                            :aria-label="`Surface ${i + 1} radius optimization variable`"
-                                            title="Toggle optimization variable"
+                                            :aria-label="tr('rx.radiusVariable', { n: i + 1 })"
+                                            :title="tr('rx.toggleVariable')"
                                             @click.stop="toggleVar(i, 'radius')"
                                         >
                                             V
@@ -529,8 +541,8 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                                             class="var-badge"
                                             :class="{ on: hasVar(i, 'thickness') }"
                                             :aria-pressed="hasVar(i, 'thickness')"
-                                            :aria-label="`Surface ${i + 1} thickness optimization variable`"
-                                            title="Toggle optimization variable"
+                                            :aria-label="tr('rx.thicknessVariable', { n: i + 1 })"
+                                            :title="tr('rx.toggleVariable')"
                                             @click.stop="toggleVar(i, 'thickness')"
                                         >
                                             V
@@ -670,7 +682,7 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                                     <div
                                         class="detail-panel"
                                         role="group"
-                                        :aria-label="`Surface ${i + 1} advanced profile parameters`"
+                                        :aria-label="tr('rx.advancedProfile', { n: i + 1 })"
                                     >
                                         <div class="detail-grid">
                                             <section class="param-card">
@@ -695,8 +707,10 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
                                                         class="var-badge"
                                                         :class="{ on: hasVar(i, 'conic') }"
                                                         :aria-pressed="hasVar(i, 'conic')"
-                                                        :aria-label="`Surface ${i + 1} conic optimization variable`"
-                                                        title="Toggle optimization variable"
+                                                        :aria-label="
+                                                            tr('rx.conicVariable', { n: i + 1 })
+                                                        "
+                                                        :title="tr('rx.toggleVariable')"
                                                         @click.stop="toggleVar(i, 'conic')"
                                                     >
                                                         V
@@ -1132,9 +1146,6 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
         </fieldset>
         <div class="legend">
             <span>{{ tr('rx.legendBasics') }}</span>
-            <span>{{ tr('rx.legendEdits') }}</span>
-            <span>{{ tr('rx.legendReflect') }}</span>
-            <span>{{ tr('rx.legendClip') }}</span>
             <span v-if="dirty" class="unsaved">{{ tr('rx.unsaved') }}</span>
         </div>
     </section>

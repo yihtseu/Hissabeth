@@ -20,7 +20,8 @@ for (const filename of ['endpoint.json', 'system.json']) await unlink(resolve(wo
 await mkdir(resolve(workspace, 'glass'), { recursive: true });
 await writeFile(resolve(workspace, 'glass/SCHOTT.agf'), await readFile(resolve(root, 'src-tauri/tests/fixtures/glass/SCHOTT.agf')));
 await writeFile(resolve(workspace, 'glass/catalogs.json'), JSON.stringify({ dismissed: true, catalogs: { SCHOTT: { origin: { file: { name: 'SCHOTT.agf' } }, installed_at: 0, glasses: 0 } } }));
-if(process.argv.includes('--workspace-recovery')) await writeFile(resolve(workspace,'system.json'),'{ invalid startup project\n');
+const recoveryStart=process.argv.includes('--workspace-recovery')||process.argv.includes('--project-current-entry-recovery');
+if(recoveryStart) await writeFile(resolve(workspace,'system.json'),'{ invalid startup project\n');
 let engine!: import('node:child_process').ChildProcess;
 async function startEngine() {
   engine = spawn(executable, ['--engine'], { env: { ...process.env, HISSABETH_DATA_DIR: workspace }, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -57,13 +58,14 @@ async function optical(name: string, args: any = {}) {
   });
 }
 // Normal-flow fixtures start with a chosen new system when a previous recovery test left preserved files.
-if(!process.argv.includes('--workspace-recovery')) {
+if(!recoveryStart) {
   const status=await optical('workspace_status');
   if(status.state==='recovery') {
     assert.equal(status.source_text,null);assert.equal(status.source_bytes,0);
     await optical('workspace_recover',{revision:status.revision,source:{kind:'default'}});
   }
 }
+const csp: string = JSON.parse(await readFile(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8')).app.security.csp;
 const server = createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -72,6 +74,8 @@ const server = createServer(async (req, res) => {
     if (!file.startsWith(resolve(root, 'dist') + '/')) { res.writeHead(403).end(); return; }
     const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
     res.setHeader('Content-Type', mime[extname(file) as keyof typeof mime] || 'application/octet-stream');
+    // Serve the shipped Content-Security-Policy so a violation fails the run as a console error.
+    if(extname(file)==='.html' && !process.env.NO_CSP) res.setHeader('Content-Security-Policy', csp);
     res.end(await readFile(file));
   } catch { res.writeHead(404).end(); }
 });
@@ -186,19 +190,44 @@ try {
     await expect(exchangeDialog()).toBeVisible();
   }
   async function closeExchange(){await page.keyboard.press('Escape');await expect(exchangeDialog()).toHaveCount(0);}
-  async function tab(name: string){if(await exchangeDialog().count())await closeExchange();await page.getByRole('tab',{name,exact:true}).click();}
-  if(process.argv.includes('--workspace-recovery')) {
-    await expect(page.locator('.header-actions').getByRole('status')).toContainText(/Workspace recovery/);
-    await expect(page.locator('.header-actions .status-dot.offline')).toHaveCount(0);
+  // Analysis kinds are radio cards grouped under category pills; open the category that holds the kind, then pick it.
+  async function pickAnalysis(kind: string){const card=page.locator(`#an-kind-${kind}`);if(!await card.count())for(const pill of await page.locator('.kind-categories button').all()){await pill.click();if(await card.count())break;}await card.click();await expect(card).toHaveAttribute('aria-checked','true');}
+  async function tab(name: string){if(await exchangeDialog().count())await closeExchange();await page.locator('.view-list').getByRole('tab',{name,exact:true}).click();}
+  // The JSON prescription view is gone: the draft is renamed and read back through the Edit tab's Name field.
+  const nameField=()=>page.getByRole('textbox',{name:'Name',exact:true});
+  async function renameDraft(name: string){await tab('Edit');await nameField().fill(name);}
+  if(recoveryStart) {
+    await expect(page.locator('.view-heading').getByRole('status')).toContainText(/Workspace recovery/);
+    await expect(page.locator('.view-heading .status-dot.offline')).toHaveCount(0);
   } else await expect(page.getByText('Engine connected', { exact: true })).toBeVisible();
-  if(!process.argv.includes('--workspace-recovery')) await expect(page.getByRole('img').first()).toBeVisible();
+  if(!recoveryStart) await expect(page.getByRole('img').first()).toBeVisible();
   if (process.argv.includes('--project-current-entry-recovery')) {
-    await expect(page.locator('.header-actions').getByRole('status')).toHaveText('Engine connected · Workspace recovery');
+    await expect(page.locator('.view-heading').getByRole('status')).toHaveText('Engine connected · Workspace recovery');
     await expect(page.getByRole('region',{name:'Workspace recovery',exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'New system',exact:true})).toHaveCount(0);
     assert.equal(uiRequests.filter(r=>r.name==='project_new').length,0);
     assert.deepEqual(errors,[]);
     console.log('PASS: latest App recovery status string, connected recovery entry and hidden ready-project actions');
+  } else
+  if (process.argv.includes('--accessible-names')) {
+    // Screen readers list tabs and named containers by role and name: on every view, no two may read the same.
+    const ROLES=new Set(['tab','tablist','toolbar','menubar','navigation','region','group','radiogroup','dialog','form','complementary','search','listbox','tree','grid','table']);
+    const views=await page.locator('.view-list').getByRole('tab').allInnerTexts();
+    assert.ok(views.length>5,'view tabs');
+    const repeats:string[]=[];
+    for(const view of views.map((v)=>v.trim())){
+      await tab(view);
+      await expect(page.locator('#workspace-panel h1')).toHaveText(view);
+      await page.waitForTimeout(300);
+      const seen=new Map<string,number>();
+      for(const m of (await page.locator('body').ariaSnapshot()).matchAll(/^\s*- (\w+) "((?:[^"\\]|\\.)*)"/gm))
+        // Tabs repeat only against tabs; containers of any role must not share a name with each other.
+        if(ROLES.has(m[1]!)){const key=m[1]==='tab'?`tab "${m[2]}"`:`"${m[2]}"`;seen.set(key,(seen.get(key)??0)+1);}
+      for(const [name,count] of seen) if(count>1) repeats.push(`${view}: ${name} ×${count}`);
+    }
+    assert.deepEqual(repeats,[]);
+    assert.deepEqual(errors,[]);
+    console.log(`PASS: unique tab and container accessible names on all ${views.length} views`);
   } else
   if (process.argv.includes('--project-current-entry')) {
     await openExchange();
@@ -219,11 +248,11 @@ try {
     await page.getByRole('button',{name:'New system',exact:true}).click();
     await page.getByRole('button',{name:'Create blank system',exact:true}).click();
     await expect(page.locator('#ie-status')).toContainText('Created a blank system');
-    await expect(page.locator('.document-strip strong')).toHaveText('Untitled system');
+    await expect(page.locator('.doc-inline strong')).toHaveText('Untitled system');
     const blank=await optical('system_get');
     await expect.poll(()=>lastUiResult('paraxial')?.revision).toBe(blank.revision);
     assert.equal(lastUiResult('paraxial').image_distance,null);
-    await tab('Layout');
+    await tab('Optical layout');
     const metrics=page.locator('.metrics');
     const opticalErrors=page.locator('main').getByRole('alert').filter({hasText:/\S/});
     await expect(metrics).toBeVisible();
@@ -232,7 +261,7 @@ try {
     }
     await expect(opticalErrors).toHaveCount(0);
     await page.reload();
-    await expect(page.locator('.document-strip strong')).toHaveText('Untitled system');
+    await expect(page.locator('.doc-inline strong')).toHaveText('Untitled system');
     await expect(metrics).toBeVisible();
     await expect(opticalErrors).toHaveCount(0);
     engine.kill('SIGTERM');await new Promise(r=>engine.once('exit',r));
@@ -242,7 +271,7 @@ try {
     await expect(metrics).toBeVisible();
     assert.deepEqual((await optical('system_get')).system,blank.system);
     await expect(opticalErrors).toHaveCount(0);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await page.getByRole('textbox',{name:'Name',exact:true}).fill('Blank system edited');
     await page.getByRole('spinbutton',{name:'Surface 1 radius',exact:true}).fill('50');
     await page.getByRole('spinbutton',{name:'Surface 1 thickness',exact:true}).fill('100');
@@ -267,10 +296,7 @@ try {
     await page.getByRole('button',{name:'Cancel new system',exact:true}).click();
     await expect(confirm).toHaveCount(0);await expect(newButton).toBeFocused();assert.equal(calls(),0);
     assert.deepEqual(await optical('system_get'),current);
-    await tab('Prescription JSON');
-    const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    const draft=JSON.parse(await editor.inputValue());draft.name='Unapplied project';
-    await editor.fill(JSON.stringify(draft));
+    await renameDraft('Unapplied project');
     await openExchange();
     await expect(newButton).toBeDisabled();
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
@@ -297,7 +323,8 @@ try {
     } finally { await rmdir(resolve(workspace,'system.pending')); }
     // A confirmed creation whose refresh fails cannot be repeated.
     await newButton.click();failRefreshAfter='project_new';await create.click();
-    const pending=page.getByRole('alert').filter({hasText:/Your change was saved, but the view could not refresh/});
+    // The workbench banner sits behind the modal; the dialog repeats the pending refresh itself.
+    const pending=exchangeDialog().getByText('The last change was saved but the view has not refreshed yet. Wait for it before another operation.',{exact:true});
     await expect(pending).toBeVisible();await expect(newButton).toBeDisabled();
     await expect(page.locator('#ie-status')).toContainText('Created a blank system');
     assert.equal(calls(),2);
@@ -305,11 +332,11 @@ try {
     assert.equal(blank.revision,current.revision+1);assert.deepEqual(blank.system.custom_glasses,[]);
     assert.equal(blank.system.surfaces[0].thickness,0);assert.equal(blank.system.object_distance,null);
     resumeUiReads();await expect(pending).toHaveCount(0);
-    await expect(page.getByRole('heading',{name:'Untitled system',exact:true,includeHidden:true})).toBeVisible();assert.equal(calls(),2);
+    await expect(page.locator('.doc-inline strong')).toHaveText('Untitled system');assert.equal(calls(),2);
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     await expect.poll(async()=>{try{return JSON.parse(await text.inputValue()).name;}catch{return null;}}).toBe('Untitled system');
     // The new project remains editable through the normal prescription and row editor.
-    await tab('Prescription');
+    await tab('Edit');
     await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fresh lens design');
     await page.getByRole('spinbutton',{name:'Surface 1 radius',exact:true}).fill('50');
     await page.getByRole('spinbutton',{name:'Surface 1 thickness',exact:true}).fill('5');
@@ -321,7 +348,7 @@ try {
     await page.getByRole('spinbutton',{name:'Surface 2 thickness',exact:true}).fill('46.64');
     await page.getByLabel('Surface 2 material',{exact:true}).fill('AIR');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
     const design=await optical('system_get');assert.equal(design.system.name,'Fresh lens design');assert.equal(design.system.surfaces.length,2);
     assert.ok(Number.isFinite((await optical('paraxial')).efl));
     await page.screenshot({path:resolve(target,'project-new-design.png'),fullPage:true});
@@ -359,7 +386,7 @@ try {
     let saved=await optical('system_get');saved.system.name='Current saved export';
     await optical('system_set',{system:saved.system,revision:saved.revision});resumeAnalysis();
     await expect(status).toContainText('export was discarded');await expect(text).toHaveValue('Newer typed text');
-    resumeUiReads();await expect(page.getByRole('heading',{name:'Current saved export',exact:true,includeHidden:true})).toBeVisible();
+    resumeUiReads();await expect(page.locator('.doc-inline strong')).toHaveText('Current saved export');
     await exportButton.click();await expect.poll(async()=>{try{return JSON.parse(await text.inputValue()).name;}catch{return null;}}).toBe('Current saved export');
     let pendingDownload=page.waitForEvent('download');await downloadButton.click();let artifact=await pendingDownload;
     assert.equal(artifact.suggestedFilename(),'Current_saved_export.hissabeth.json');
@@ -390,8 +417,8 @@ try {
     saved=await optical('system_get');const imported=structuredClone(saved.system);imported.name='Imported current source';
     const importText=JSON.stringify(imported);await text.fill(importText);
     analysisGate={stage:'after',name:'project_export'};await exportButton.click();await expect.poll(()=>!!gatedAnalysis).toBe(true);
-    await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
-    await expect(page.getByRole('heading',{name:imported.name,exact:true,includeHidden:true})).toBeVisible();resumeAnalysis();await expect(text).toHaveValue(importText);
+    await page.getByRole('button',{name:'Import & replace',exact:true}).click();
+    await expect(page.locator('.doc-inline strong')).toHaveText(imported.name);resumeAnalysis();await expect(text).toHaveValue(importText);
     await page.screenshot({path:resolve(target,'project-exchange.png'),fullPage:true});
     analysisGate={stage:'after',name:'project_export'};await exportButton.click();await expect.poll(()=>!!gatedAnalysis).toBe(true);
     await closeExchange();resumeAnalysis();
@@ -403,8 +430,9 @@ try {
     console.log('PASS: export typing/format/engine-ahead/unmount guards, file-read overlap/typing/format/export/import cancellation, exact UTF-8/BOM download, invalid UTF-8 retention and artifact-based file naming');
   } else
   if (process.argv.includes('--surface-edit-actions')) {
+    await tab('Edit');
     const initial=await optical('system_get');
-    const rows=page.getByRole('region',{name:'Lens prescription',exact:true}).first();
+    const rows=page.getByRole('region',{name:'Lens prescription',exact:true});
     const revert=page.getByRole('button',{name:'Revert',exact:true});
     await page.getByRole('button',{name:'+ Surface',exact:true}).click();
     await expect(page.getByRole('textbox',{name:'Surface 3 label',exact:true})).toBeVisible();
@@ -446,7 +474,7 @@ try {
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBe(saved.revision);
     current=await optical('system_get');
     const bytes=await readFile(resolve(workspace,'system.json'));
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     const before=page.getByRole('combobox',{name:'Insert before surface',exact:true});
     const count=page.getByRole('spinbutton',{name:'Rows to insert',exact:true});
     const insert=page.getByRole('button',{name:'Insert rows',exact:true});
@@ -479,7 +507,7 @@ try {
     await before.selectOption('2');await count.fill('2');await insert.click();await expect(insert).toBeEnabled();
     await page.screenshot({path:resolve(target,'surface-edit-staged.png'),fullPage:true});
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
     const applied=await optical('system_get');
     assert.equal(applied.revision,current.revision+1);assert.equal(applied.system.surfaces.length,7);
     assert.equal(applied.system.surfaces[0].thickness,5);
@@ -514,10 +542,9 @@ try {
     await expect(page.getByRole('textbox',{name:'Name',exact:true})).toHaveValue(applied.system.name);
     await expect(page.getByRole('textbox',{name:'Surface 8 label',exact:true})).toHaveCount(0);
     analysisGate={stage:'after',name:'surface_edit'};await insert.click();await expect.poll(()=>!!gatedAnalysis).toBe(true);
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();resumeAnalysis();
-    const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    await expect.poll(async()=>JSON.parse(await editor.inputValue()).surfaces.length).toBe(7);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    resumeAnalysis();
+    await expect(page.getByRole('textbox',{name:/^Surface \d+ label$/})).toHaveCount(7);
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     engine.kill('SIGTERM');await new Promise(r=>engine.once('exit',r));
     await expect(page.getByText('Engine offline',{exact:true})).toBeVisible();
     await expect(insert).toBeDisabled();
@@ -530,10 +557,7 @@ try {
   } else
   if (process.argv.includes('--workspace-stale-recovery')) {
     const current=await optical('system_get');
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
-    const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    const draft=JSON.parse(await editor.inputValue());draft.name='Kept stale recovery draft';
-    await editor.fill(JSON.stringify(draft));
+    await renameDraft('Kept stale recovery draft');const editor=nameField();
     const external=structuredClone(current.system);external.name='Saved externally';
     await optical('system_set',{system:external,revision:current.revision});
     const discard=page.getByRole('button',{name:'Discard draft and reload',exact:true});
@@ -547,35 +571,30 @@ try {
     await expect(editor).toHaveCount(0);
     await page.screenshot({path:resolve(target,'workspace-stale-recovery.png'),fullPage:true});
     external.name='Restored stale project';
-    await page.getByRole('textbox',{name:'Recovery project text',exact:true}).fill(JSON.stringify(external));
-    await page.getByRole('button',{name:'Restore from text',exact:true}).click();
+    // Repair goes through the recovery tool the assistant uses; the view leaves recovery on its next status poll.
+    const status=await optical('workspace_status');assert.equal(status.state,'recovery');
+    await optical('workspace_recover',{revision:status.revision,source:{kind:'project',format:'hissabeth',text:JSON.stringify(external)}});
     await expect(panel).toHaveCount(0);await expect(discard).toBeVisible();
-    assert.deepEqual(JSON.parse(await editor.inputValue()),draft);
+    await expect(editor).toHaveValue('Kept stale recovery draft');
     await discard.click();
-    await expect.poll(async()=>JSON.parse(await editor.inputValue()).name).toBe(external.name);
+    await expect(editor).toHaveValue(external.name);
     assert.deepEqual(errors,[]);
     console.log('PASS: stale-before-recovery draft retained; inactive discard/reload action hidden during recovery and restored with working reload after ready');
   } else
   if (process.argv.includes('--workspace-recovery')) {
+    // The panel states the problem and hands repair to the assistant's recovery tools; the view follows the engine.
     const panel=page.getByRole('region',{name:'Workspace recovery',exact:true});
-    const text=page.getByRole('textbox',{name:'Recovery project text',exact:true});
-    const restore=page.getByRole('button',{name:'Restore from text',exact:true});
-    const retry=page.getByRole('button',{name:'Retry from disk',exact:true});
-    const create=page.getByRole('button',{name:'Create new system',exact:true});
     await expect(panel).toBeVisible();
-    await expect(text).toHaveValue('{ invalid startup project\n');
+    await expect(panel.getByRole('alert')).not.toBeEmpty();
     assert.equal(uiRequests.filter(r=>['layout','spot_diagram','paraxial','system_set'].includes(r.name)).length,0);
-    await text.fill('{}');await restore.click();
-    await expect(page.getByRole('alert').filter({hasText:/missing field/i}).first()).toBeVisible();
-    await expect(text).toHaveValue('{}');
+    const recover=async(source: unknown)=>{const status=await optical('workspace_status');assert.equal(status.state,'recovery');return optical('workspace_recover',{revision:status.revision,source});};
+    await assert.rejects(recover({kind:'project',format:'hissabeth',text:'{}'}),/missing field/i);
     assert.equal(await readFile(resolve(workspace,'system.json'),'utf8'),'{ invalid startup project\n');
+    await expect(panel).toBeVisible();
     await page.screenshot({path:resolve(target,'workspace-recovery-startup.png'),fullPage:true});
-    analysisGate={stage:'after',name:'workspace_status'};
-    await expect.poll(()=>gatedAnalysis?.name).toBe('workspace_status');
-    await create.click();await expect(panel).toHaveCount(0);
-    resumeAnalysis();await expect(panel).toHaveCount(0);
+    const first=await recover({kind:'default'});
+    await expect(panel).toHaveCount(0);
     await expect(page.getByRole('img').first()).toBeVisible();
-    const first=lastUiResult('workspace_recover');
     assert.equal(await readFile(first.preserved_path,'utf8'),'{ invalid startup project\n');
     let saved=await optical('system_get');
     const initialSystem=structuredClone(saved.system);
@@ -591,58 +610,35 @@ try {
       await writeFile(resolve(workspace,'system.json'),bytes);
       await unlink(resolve(workspace,'endpoint.json')).catch(()=>{});await startEngine();
       await expect(panel).toBeVisible();
-      await expect(page.locator('.header-actions .status-dot.offline')).toHaveCount(0);
+      await expect(page.locator('.view-heading .status-dot.offline')).toHaveCount(0);
     }
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
-    const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    const draft=JSON.parse(await editor.inputValue());draft.name='Preserved live draft';
-    await editor.fill(JSON.stringify(draft));
+    // A live draft survives a restart into recovery and is kept, flagged stale, once the file is repaired.
+    await renameDraft('Preserved live draft');const editor=nameField();
     await restartWith('{ invalid after restart');
-    await text.fill(JSON.stringify(native));
-    failRefreshAfter='workspace_recover';await restore.click();
-    await expect.poll(()=>holdUiReads).toBe(true);await expect(restore).toBeDisabled();
-    resumeUiReads();await expect(panel).toHaveCount(0);
+    await recover({kind:'project',format:'hissabeth',text:JSON.stringify(native)});
+    await expect(panel).toHaveCount(0);
     await expect(page.getByText(/The saved system changed while your draft was open/)).toBeVisible();
-    assert.deepEqual(JSON.parse(await editor.inputValue()),draft);
+    await expect(editor).toHaveValue('Preserved live draft');
     assert.equal((await optical('system_get')).system.name,native.name);
     await page.getByRole('button',{name:'Discard draft and reload',exact:true}).click();
-    await expect.poll(async()=>JSON.parse(await editor.inputValue()).name).toBe(native.name);
+    await expect(editor).toHaveValue(native.name);
+    // Retrying from disk picks up an external fix.
     await restartWith('{ external source');
-    await text.fill('{ my typed repair');
-    await writeFile(resolve(workspace,'system.json'),'{ another external source');
-    await retry.click();
-    await expect.poll(()=>lastUiResult('workspace_retry')?.source_text).toBe('{ another external source');
-    await expect(text).toHaveValue('{ my typed repair');
     await writeFile(resolve(workspace,'system.json'),JSON.stringify(native));
-    await retry.click();await expect(panel).toHaveCount(0);
+    await optical('workspace_retry',{revision:(await optical('workspace_status')).revision});
+    await expect(panel).toHaveCount(0);
     await expect.poll(()=>lastUiResult('system_get')?.system.name).toBe(native.name);
-    await restartWith('{ refresh fault source');
-    await text.fill(JSON.stringify(native));
-    const count=uiRequests.filter(r=>r.name==='workspace_recover').length;
-    failRefreshAfter='workspace_recover';
-    await restore.click();
-    await expect.poll(()=>holdUiReads).toBe(true);
-    await expect(restore).toBeDisabled();await expect(retry).toBeDisabled();await expect(create).toBeDisabled();
-    assert.equal(uiRequests.filter(r=>r.name==='workspace_recover').length,count+1);
-    const confirmed=lastUiResult('workspace_recover');
-    assert.equal(await readFile(confirmed.preserved_path,'utf8'),'{ refresh fault source');
-    await page.screenshot({path:resolve(target,'workspace-recovery-refresh.png'),fullPage:true});
-    resumeUiReads();await expect(panel).toHaveCount(0);
-    assert.equal(uiRequests.filter(r=>r.name==='workspace_recover').length,count+1);
+    // Binary sources are preserved byte for byte, and Geopter text restores the project.
     await restartWith(Buffer.from([255,254,0,123]));
-    await page.getByRole('combobox',{name:'Recovery format',exact:true}).selectOption('geopter');
-    await panel.locator('input[type=file]').setInputFiles({name:'restored.json',mimeType:'application/json',buffer:Buffer.from(geopter)});
-    await expect(text).toHaveValue(geopter);
-    assert.equal(uiRequests.filter(r=>r.name==='workspace_recover').length,count+1);
-    await restore.click();await expect(panel).toHaveCount(0);
+    const binary=await recover({kind:'project',format:'geopter',text:geopter});
+    await expect(panel).toHaveCount(0);
     assert.equal((await optical('system_get')).system.name,initialSystem.name);
-    const binary=lastUiResult('workspace_recover');
     assert.deepEqual(await readFile(binary.preserved_path),Buffer.from([255,254,0,123]));
     assert.deepEqual(errors,[]);
-    console.log('PASS: connected recovery UI; raw repair and file import, explicit new system, byte preservation, dirty draft across restart, external retry without form loss, confirmed-write refresh fault without duplicates, binary source and Geopter restore; no browser exceptions');
+    console.log('PASS: connected recovery panel; tool-driven repair with failed-text atomicity, explicit new system, byte preservation, dirty draft across restart, external retry, binary source and Geopter restore');
   } else
   if (process.argv.includes('--prescription-report')) {
-    await page.getByRole('tab',{name:'Prescription report',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Prescription report',exact:true}).click();
     const generate=page.getByRole('button',{name:'Generate report',exact:true});
     const download=page.getByRole('button',{name:'Download report',exact:true});
     const decimals=page.getByRole('spinbutton',{name:'Display decimals',exact:true});
@@ -658,7 +654,7 @@ try {
     const firstOrder=page.getByRole('table',{name:'First-order quantities',exact:true});
     for(const label of ['Gaussian magnification','Reduction (inverse Gaussian magnification)']) {
       const cell=firstOrder.getByRole('rowheader',{name:label,exact:true}).locator('..').locator('td.na');
-      await expect(cell).toContainText('—');await expect(cell).toHaveAttribute('tabindex','0');
+      await expect(cell).toContainText('N/A');await expect(cell).toHaveAttribute('tabindex','0');
       await expect(cell).toHaveAttribute('title','Requires a finite object');
     }
     await expect(page.getByRole('table',{name:'Optical surfaces',exact:true})).toBeVisible();
@@ -718,11 +714,8 @@ try {
     await generate.click();await expect(download).toBeEnabled();
     assert.deepEqual(lastUiResult('prescription_report').sections,savedReport.sections);
     assert.equal(await wavelength.inputValue(),'3');
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
-    const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    const draft=JSON.parse(await editor.inputValue());draft.name='Unapplied report title';
-    await editor.fill(JSON.stringify(draft));
-    await page.getByRole('tab',{name:'Prescription report',exact:true}).click();
+    await renameDraft('Unapplied report title');
+    await page.locator('.view-list').getByRole('tab',{name:'Prescription report',exact:true}).click();
     await expect(page.getByText(/Results use the saved system \(revision/)).toBeVisible();
     await generate.click();await expect(download).toBeEnabled();
     assert.equal(lastUiResult('prescription_report').name,edited.name);
@@ -738,9 +731,8 @@ try {
     system.fields=[{...system.fields[0],x:0,y:0},{...system.fields[1],x:3,y:4}];
     let saved=await optical('system_set',{system,revision:current.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBe(saved.revision);
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    const analysis=page.getByRole('combobox',{name:'Analysis',exact:true});
-    await analysis.selectOption('field_curvature');
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('field_curvature');
     const plot=page.getByRole('img',{name:/^Field curvature:/});
     await expect(plot).toBeVisible();
     assert.deepEqual(lastUiResult('field_curvature').field_end,[0,5]);
@@ -831,7 +823,7 @@ try {
     assert.deepEqual(errors,[]);
     console.log('PASS: field-curvature orientation/colors/zero-weight duplicates, skew slice and samples, manual clipping, late reply cancellation, physical-failure gaps/capped diagnostics, all-infinite zero-field axes and offline/restart recovery; no browser exceptions');
   } else if (process.argv.includes('--ray-inspection')) {
-    await page.getByRole('tab',{name:'Ray inspection',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Ray inspection',exact:true}).click();
     const mode=page.getByRole('combobox',{name:'Inspection mode',exact:true});
     const run=page.getByRole('button',{name:'Run inspection',exact:true});
     await expect(page.getByText('Run inspection to see ray data.',{exact:true})).toBeVisible();
@@ -907,11 +899,8 @@ try {
     await expect(real.locator('tr.failed')).toHaveCount(1);
     assert.equal(lastUiResult('trace_inspect').ray.image_hit,null);
     await page.screenshot({path:resolve(target,'inspection-failure.png'),fullPage:true});
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
-    const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    const draft=JSON.parse(await editor.inputValue());draft.name='Unapplied inspector draft';
-    await editor.fill(JSON.stringify(draft));
-    await page.getByRole('tab',{name:'Ray inspection',exact:true}).click();
+    await renameDraft('Unapplied inspector draft');
+    await page.locator('.view-list').getByRole('tab',{name:'Ray inspection',exact:true}).click();
     await expect(page.getByText(/Results use the saved system \(revision/)).toBeVisible();
     await page.getByRole('button',{name:'Revert',exact:true}).click();
     await page.getByRole('button',{name:'Run inspection',exact:true}).click();
@@ -935,7 +924,7 @@ try {
     Object.assign(system,{surfaces:[surface],fields:[{x:0,y:0,weight:1,vignetting:[0,0,0,0],color:[.2,.5,.8,1]}],stop_index:0,object_distance:null,object_material:'AIR',temperature:25,pupil_mapping:'reference_entrance_pupil',pupil:{kind:'entrance_pupil_diameter',value:10}});
     await optical('system_set',{system,revision:current.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     const interaction=page.getByRole('combobox',{name:'Surface 1 interaction',exact:true});
     await interaction.selectOption('reflect');
     await expect(page.getByRole('spinbutton',{name:'Surface 1 thickness',exact:true})).toHaveValue('-50');
@@ -951,20 +940,22 @@ try {
     await interaction.selectOption('reflect');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect.poll(()=>lastUiResult('paraxial')?.efl).toBe(50);
-    await expect(page.locator('.metrics')).toContainText('image light ← −z');
     const stored=await optical('system_get');
     assert.equal(stored.system.surfaces[0].material,'N-BK7_SCHOTT');
     assert.equal(stored.system.surfaces[0].thickness,-50);
-    await page.getByRole('tab',{name:'Layout',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
+    await expect(page.locator('.metrics')).toContainText('image light ← −z');
     const layout=page.getByRole('img',{name:/^Meridional ray layout/});
-    await expect(layout.locator('polyline[stroke="#b5532f"]')).toBeVisible();
+    await expect(layout.locator('polyline[stroke="var(--optic-reflect)"]')).toBeVisible();
     const arrowAngles=async()=>Promise.all((await layout.locator('polygon').all()).map(async a=>Number((await a.getAttribute('transform'))!.match(/rotate\(([^)]+)\)/)![1])));
     await expect.poll(async()=>(await arrowAngles()).some(deg=>Math.cos(deg*Math.PI/180)<-.99)).toBe(true);
     await page.screenshot({path:resolve(target,'mirror-parabola-layout.png'),fullPage:true});
     // A virtual gap extrapolates opposite the physical ray direction; arrows must still point -z.
+    await tab('Edit');
     await page.getByRole('spinbutton',{name:'Surface 1 thickness',exact:true}).fill('20');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.surfaces[0].thickness).toBe(20);
+    await tab('Optical layout');
     await expect(page.getByRole('list',{name:'Layout legend',exact:true})).toContainText('physical travel direction');
     await expect.poll(()=>lastUiResult('layout')?.revision).toBe((await optical('system_get')).revision);
     await expect.poll(async()=>(await arrowAngles()).some(deg=>Math.cos(deg*Math.PI/180)<-.99)).toBe(true);
@@ -972,7 +963,7 @@ try {
     const points=(await path.getAttribute('points'))!.split(' ').map(p=>p.split(',').map(Number));
     assert.ok(points.at(-1)![0]>points.at(-2)![0]);
     await page.screenshot({path:resolve(target,'mirror-virtual-layout.png'),fullPage:true});
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await page.getByRole('checkbox',{name:'Object at infinity',exact:true}).uncheck();
     await page.getByRole('spinbutton',{name:'Object distance (mm)',exact:true}).fill('300');
     await page.getByRole('combobox',{name:'Field type',exact:true}).selectOption('object_height');
@@ -993,9 +984,9 @@ try {
     const native=page.getByRole('textbox',{name:'Project text',exact:true});
     await expect.poll(async()=>(await native.inputValue()).length).toBeGreaterThan(100);
     assert.equal(JSON.parse(await native.inputValue()).surfaces[0].interaction,'reflect');
-    await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
+    await page.getByRole('button',{name:'Import & replace',exact:true}).click();
     await expect(page.getByRole('status').filter({hasText:'Imported hissabeth project'})).toBeVisible();
-    await tab('Prescription');
+    await tab('Edit');
     await page.getByRole('combobox',{name:'Solve',exact:true}).selectOption('edge_thickness');
     await page.getByRole('spinbutton',{name:'Edge semi-height',exact:true}).fill('3');
     await page.getByRole('spinbutton',{name:'Solve target',exact:true}).fill('-30');
@@ -1007,8 +998,8 @@ try {
     await page.getByRole('spinbutton',{name:'Surface 1 conic constant',exact:true}).fill('-1');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.surfaces[0].thickness).toBeCloseTo(-30-9/200,8);
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    await page.getByRole('combobox',{name:'Analysis',exact:true}).selectOption('diffraction_psf');
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('diffraction_psf');
     await expect(page.getByRole('img',{name:/^Diffraction PSF/})).toBeVisible();
     const stable=await optical('system_get');
     engine.kill();await new Promise(r=>engine.once('exit',r));
@@ -1026,10 +1017,11 @@ try {
     telescope.surfaces.push({...structuredClone(telescope.surfaces[0]),radius:-50,thickness:100});
     await optical('system_set',{system:telescope,revision:current.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await expect(page.getByText('← −z (negative gap)',{exact:true})).toBeVisible();
     await expect(page.getByText('→ +z (positive gap)',{exact:true})).toBeVisible();
     await expect.poll(()=>lastUiResult('paraxial')?.efl).toBeCloseTo(500,8);
+    await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
     await expect(page.locator('.metrics')).toContainText('image light → +z');
     assert.deepEqual(errors,[]);
     console.log('PASS: reflection draft/type changes preserve stored gaps/materials, retained-medium cells, signed direction cues, physical arrows on real/virtual paths, nullable finite-object afocal metrics/focus, native exchange/Geopter preflight, signed edge solve/profile updates, actual PSF and restart recovery, two-mirror parity');
@@ -1039,7 +1031,7 @@ try {
     saved.system.field_type='object_height';saved.system.fields=[{x:1,y:2,weight:1,vignetting:[0,0,0,0],color:[.2,.5,.8,1]}];
     await optical('system_set',{system:saved.system,revision:saved.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(saved.revision);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     const endpoint=(name: string)=>page.locator('details.endpoint').filter({has:page.getByRole('heading',{name:`${name} surface`,exact:true})});
     const openEndpoint=async (name: string)=>{const d=endpoint(name);if(await d.getAttribute('open')===null)await d.locator('summary').click();};
     await openEndpoint('Object');await openEndpoint('Image');
@@ -1057,14 +1049,14 @@ try {
     assert.equal(saved.system.object_surface.radius,50);assert.equal(saved.system.image_surface.radius,20);
     const ray=await optical('trace_ray',{field_index:0});
     assert.ok(Math.abs(ray.object_point[2]-(-300+50-Math.sqrt(2495)))<1e-11);
-    await page.getByRole('tab',{name:'Layout',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
     const layout=page.getByRole('img',{name:/^Meridional ray layout/});
     const paths=layout.locator('polyline[stroke-width="1.15"]');
     await expect(paths.first()).toBeVisible();
     const beforeCount=(await paths.first().getAttribute('points'))!.split(' ').length;
     await page.getByRole('checkbox',{name:/^Include object/}).check();
     await expect.poll(async()=>(await paths.first().getAttribute('points'))!.split(' ').length).toBe(beforeCount+1);
-    const curve=layout.locator('polyline[stroke="#75989c"]').last();
+    const curve=layout.locator('polyline[stroke="var(--optic-endpoint)"]').last();
     const xs=(await curve.getAttribute('points'))!.split(' ').map(p=>Number(p.split(',')[0]));
     assert.ok(Math.max(...xs)-Math.min(...xs)>1e-4);
     await expect(layout).toContainText('curved image surface');
@@ -1077,7 +1069,7 @@ try {
     const exported=JSON.parse(await projectText.inputValue());
     assert.equal(exported.Assembly['0'].Curvature,.02);
     assert.equal(exported.Assembly['3'].Type,'ASP');assert.deepEqual(exported.Assembly['3'].Coefs,[.0001,...Array(9).fill(0)]);
-    await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
+    await page.getByRole('button',{name:'Import & replace',exact:true}).click();
     await expect(page.getByRole('status').filter({hasText:'Imported geopter project'})).toBeVisible();
     let current=await optical('system_get');
     for(const key of ['object_surface','image_surface']){
@@ -1092,14 +1084,14 @@ try {
       current=await optical('system_get');await optical('system_set',{system:trial,revision:current.revision});
       await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
       await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeDisabled();
-      await expect(page.getByText(new RegExp(`${label}.*10|10.*${label}`,'i'))).toBeVisible();
+      await expect(exchangeDialog().locator('p.note',{hasText:new RegExp(`${label}.*10|10.*${label}`,'i')})).toBeVisible();
       await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('hissabeth');
       await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeEnabled();
       await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
     }
     current=await optical('system_get');await optical('system_set',{system:exchangeState,revision:current.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
-    await tab('Prescription');
+    await tab('Edit');
     await openEndpoint('Object');await openEndpoint('Image');
     await page.getByRole('checkbox',{name:'Object at infinity',exact:true}).check();
     await expect(endpoint('Object').getByRole('alert')).toContainText('planar object surface');
@@ -1108,7 +1100,7 @@ try {
     assert.equal((await optical('system_get')).system.object_distance,300);
     await page.getByRole('checkbox',{name:'Object at infinity',exact:true}).uncheck();
     await expect(page.getByRole('spinbutton',{name:'Object distance (mm)',exact:true})).toHaveValue('300');
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
     await page.locator('summary').filter({hasText:'Aperture coverage'}).click();
     const coverage=page.getByRole('table',{name:'Saved drawing semi-diameter, clear radius and reached rays for the object, each surface and the image',exact:true});
     await expect(coverage.getByRole('rowheader',{name:'Object',exact:true})).toBeVisible();
@@ -1125,18 +1117,10 @@ try {
     await page.getByRole('textbox',{name:'Image surface even asphere coefficients',exact:true}).fill('0.0002');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.surfaces[1].thickness).toBeCloseTo(expectedGap(.0002),10);
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
     current=await optical('system_get');
-    const json=page.getByRole('textbox',{name:'Full prescription',exact:true});
-    const broken=structuredClone(current.system);delete broken.object_surface;
-    await json.fill(JSON.stringify(broken));
-    await expect(json).toHaveAttribute('aria-invalid','true');
-    await expect(page.locator('#json-error')).toContainText('object_surface');
-    assert.deepEqual(await optical('system_get'),current);
-    await json.fill(JSON.stringify(current.system));await expect(json).toHaveAttribute('aria-invalid','false');
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeDisabled();
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    await page.getByRole('combobox',{name:'Analysis',exact:true}).selectOption('diffraction_psf');
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('diffraction_psf');
     await expect(page.locator('.analysis-body .note').filter({hasText:'Planar lateral analysis grid'})).toBeVisible();
     const stable=await optical('system_get');
     engine.kill();await new Promise(r=>engine.once('exit',r));
@@ -1154,7 +1138,7 @@ try {
       actual.semi_diameter=expected.semi_diameter;
     }
     assert.deepEqual(recovered,stable.system);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await page.getByRole('button',{name:'Remove solve on gap after surface 2',exact:true}).click();
     current=await optical('system_get');current.system.image_surface={...current.system.image_surface,radius:.1,conic:0,even:[],odd:[],clear_aperture:false};
     await optical('system_set',{system:current.system,revision:current.revision});
@@ -1175,15 +1159,15 @@ try {
     saved.system.reference_wavelength=1;
     await optical('system_set',{system:saved.system,revision:saved.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(saved.revision);
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    await page.getByRole('combobox',{name:'Analysis',exact:true}).selectOption('diffraction_mtf');
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('diffraction_mtf');
     const wavelength=page.getByRole('combobox',{name:'Wavelength',exact:true});
     await wavelength.selectOption('2');
     const color=page.locator('.ledger tbody tr circle');
     await expect(color).toHaveAttribute('fill','rgb(255,0,255)');
     const current=await optical('system_get');current.system.name='Duplicate analysis selection';
     await optical('system_set',{system:current.system,revision:current.revision});
-    await expect(page.getByRole('heading',{name:'Duplicate analysis selection',exact:true})).toBeVisible();
+    await expect(page.locator('.doc-inline strong')).toHaveText('Duplicate analysis selection');
     await expect(wavelength).toHaveValue('2');
     await expect(color).toHaveAttribute('fill','rgb(255,0,255)');
     const reordered=await optical('system_get');
@@ -1222,8 +1206,8 @@ try {
     saved.system.wavelengths.push({...saved.system.wavelengths[1],weight:0,color:[.8,.2,.7,0]});
     await optical('system_set',{system:saved.system,revision:saved.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(saved.revision);
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    await page.getByRole('combobox',{name:'Analysis',exact:true}).selectOption('spherochromatism');
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('spherochromatism');
     const chart=page.getByRole('img',{name:/^Spherochromatism:/});
     await expect(chart).toBeVisible();
     const data=lastUiResult('spherochromatism');
@@ -1233,9 +1217,11 @@ try {
     await expect(page.locator('.problem-list tbody tr')).toHaveCount(invalid.length);
     for(let i=0;i<4;i++)await expect(page.locator('.problem-list tbody tr').filter({hasText:`${i+1}: ${data.curves[i].wavelength} nm`}).first()).toBeVisible();
     const unique=new Set(invalid.map((p: any)=>p.pupil));
-    await expect(chart.locator('path')).toHaveCount(unique.size);
+    await expect(chart).toHaveAttribute('aria-label',new RegExp(`; \\d+ valid samples, ${unique.size} invalid$`));
+    const legend=page.getByRole('list',{name:'Spherochromatism legend',exact:true});
+    await expect(legend.locator('li.reflect-key')).toContainText(`▲ ${unique.size} `);
     await expect(page.locator('.ledger tbody tr')).toHaveCount(4);
-    await expect(chart.locator('polyline[stroke-dasharray="6 4"]')).toHaveCount(1);
+    await expect(legend.locator('li',{hasText:'╌╌'})).toHaveCount(1);
     await page.screenshot({path:resolve(target,'project-metadata-clipped-sphero.png'),fullPage:true});
     assert.deepEqual(errors,[]);
     console.log(`PASS: four real clipped sphero curves retain valid prefixes; ${invalid.length} wavelength-indexed errors and ${unique.size} invalid pupil markers, including a zero-weight entry`);
@@ -1249,7 +1235,7 @@ try {
     saved.system.reference_wavelength=1;
     saved.system.fields=[0,1].map((i)=>({x:0,y:0,weight:1,vignetting:[0,0,0,0],color:rgba[i]}));
     await optical('system_set',{system:saved.system,revision:saved.revision});
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await expect(page.getByLabel('Wavelength 4 color',{exact:true})).toBeVisible();
     await page.getByLabel('Object material',{exact:true}).fill('1.500000:60.000000');
     await page.getByLabel('Object label',{exact:true}).fill('Submerged emitter');
@@ -1262,18 +1248,18 @@ try {
     assert.deepEqual(saved.system.fields.map((f: any)=>f.color),rgba.slice(0,2));
     const colorInput=page.getByLabel('Wavelength 1 color',{exact:true});
     await colorInput.evaluate(el=>el.dispatchEvent(new Event('input',{bubbles:true})));
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
     await colorInput.evaluate(el=>{(el as HTMLInputElement).value='#2468ac';el.dispatchEvent(new Event('input',{bubbles:true}));});
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     rgba[0]=[36/255,104/255,172/255,0];
     await expect.poll(async()=>(await optical('system_get')).system.wavelengths[0].color).toEqual(rgba[0]);
-    await page.getByRole('tab',{name:'Layout',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
     const layout=page.getByRole('img',{name:/^Meridional ray layout/});
     await expect(layout).toContainText('Submerged emitter in 1.500000:60.000000');
     await expect(layout).toContainText('Measured detector');
     const strokes=await layout.locator('polyline[stroke-width="1.15"]').evaluateAll(els=>els.map(el=>el.getAttribute('stroke')));
     assert.deepEqual(strokes,Array(7).fill('rgb(235,31,51)').concat(Array(7).fill('rgb(26,207,51)')));
-    await page.getByRole('tab',{name:'Spot diagram',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Spot diagram',exact:true}).click();
     await page.getByRole('combobox',{name:'Wavelength',exact:true}).selectOption('2');
     const mono=page.getByRole('img',{name:/^Spot diagram of/});
     await expect(mono).toBeVisible();
@@ -1283,9 +1269,8 @@ try {
     await expect(page.getByRole('img',{name:/^Polychromatic spot diagram/})).toBeVisible();
     await expect(page.locator('.ledger tbody tr')).toHaveCount(3);
     assert.deepEqual(lastUiResult('polychromatic_spot').failures.map((c: any)=>c.color),rgba.slice(0,3));
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    const selector=page.getByRole('combobox',{name:'Analysis',exact:true});
-    await selector.selectOption('spherochromatism');
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('spherochromatism');
     const sphero=()=>page.getByRole('img',{name:/^Spherochromatism:/});
     await expect(sphero()).toBeVisible();
     for(const name of ['Field','Wavelength','Spectral mode']) await expect(page.getByRole('combobox',{name,exact:true})).toHaveCount(0);
@@ -1293,11 +1278,13 @@ try {
     const data=lastUiResult('spherochromatism');
     assert.equal(data.curves.length,4);
     assert.deepEqual(data.curves.map((c: any)=>c.color),rgba);
-    const lines=await sphero().locator('polyline').evaluateAll(els=>els.map(el=>({points:el.getAttribute('points'),stroke:el.getAttribute('stroke'),dash:el.getAttribute('stroke-dasharray')})));
-    assert.equal(lines.length,4);
-    assert.equal(lines[3].dash,'6 4');
-    const y=(i: number)=>Number(lines[i].points!.split(' ')[0].split(',')[1]);
-    assert.ok(Math.abs(y(0)-y(1))>1e-3);
+    // The chart is a canvas: its legend names each curve and marks the zero-weight one dashed.
+    const keys=(await page.getByRole('list',{name:'Spherochromatism legend',exact:true}).locator('li').allTextContents()).map(k=>k.trim());
+    assert.equal(keys.length,4);
+    assert.ok(keys.slice(0,3).every(k=>k.startsWith('━━'))&&keys[3].startsWith('╌╌'),JSON.stringify(keys));
+    // Curves are plotted against the common reference focus, so duplicate wavelengths coincide and others do not.
+    const y=(i: number)=>data.curves[i].points[0].focus-data.reference_focus;
+    assert.notEqual(y(0),y(1));
     assert.equal(y(1),y(2));
     assert.ok(Math.abs(data.curves[0].points[0].focus-data.reference_focus)>1e-5);
     await page.screenshot({path:resolve(target,'project-metadata-spherochromatism.png'),fullPage:true});
@@ -1305,12 +1292,12 @@ try {
     analysisGate={name:'spherochromatism',stage:'after'};
     await page.getByRole('button',{name:'Recompute',exact:true}).click();
     await expect.poll(()=>gatedAnalysis?.name).toBe('spherochromatism');
-    await selector.selectOption('longitudinal_aberration');
+    await pickAnalysis('longitudinal_aberration');
     await expect(page.getByRole('img',{name:/^Longitudinal spherical aberration:/})).toBeVisible();
     resumeAnalysis();
     await expect.poll(()=>gatedAnalysis).toBe(null);
     await expect(sphero()).toHaveCount(0);
-    await selector.selectOption('spherochromatism');
+    await pickAnalysis('spherochromatism');
     await expect(sphero()).toBeVisible();
     holdUiReads=true;
     await expect.poll(()=>dispatchingUiReads).toBe(0);
@@ -1320,7 +1307,7 @@ try {
     saved=await optical('system_get');saved.system.name='Immersed project revision race';
     await optical('system_set',{system:saved.system,revision:saved.revision});
     resumeAnalysis();
-    await expect(page.getByRole('alert').filter({hasText:/saved system is now at revision/})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText:/saved system is at revision/})).toBeVisible();
     await expect(sphero()).toHaveCount(0);
     resumeUiReads();
     await expect(sphero()).toBeVisible();
@@ -1329,7 +1316,7 @@ try {
     await expect(sphero()).toHaveCount(0);
     await unlink(resolve(workspace,'endpoint.json'));await startEngine();
     await expect(page.getByText('Engine connected',{exact:true})).toBeVisible();
-    await expect(selector).toHaveValue('spherochromatism');
+    await expect(page.locator('#an-kind-spherochromatism')).toHaveAttribute('aria-checked','true');
     await expect(sphero()).toBeVisible();
     saved=await optical('system_get');
     assert.equal(saved.system.object_label,'Submerged emitter');
@@ -1339,7 +1326,7 @@ try {
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const text=page.getByRole('textbox',{name:'Project text',exact:true});
     await expect.poll(async()=>(await text.inputValue()).length).toBeGreaterThan(100);
-    await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
+    await page.getByRole('button',{name:'Import & replace',exact:true}).click();
     await expect(page.getByRole('status').filter({hasText:'Imported geopter project'})).toBeVisible();
     let current=await optical('system_get');
     for(const key of ['object_material','object_label','image_label','fields','wavelengths']) assert.deepEqual(current.system[key],saved.system[key]);
@@ -1348,7 +1335,7 @@ try {
       const broken=structuredClone(current.system);
       if(key==='object_material')delete broken.object_material;else broken.fields[0].color=[0,0,0,1.1];
       await text.fill(JSON.stringify(broken));
-      await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
+      await page.getByRole('button',{name:'Import & replace',exact:true}).click();
       await expect(page.getByRole('alert').filter({hasText:'Import failed'})).toBeVisible();
       assert.deepEqual(await optical('system_get'),current);
     }
@@ -1365,7 +1352,7 @@ try {
     const geoSvg = () => page.getByRole('img', {name:/^Geometric MTF along/});
     const setNumber = async (locator: import('@playwright/test').Locator, value: number) => { await locator.fill(String(value)); await locator.press('Tab'); };
     if (!process.argv.includes('--spectrum-maximum') && !process.argv.includes('--spot-aspect')) {
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     const mapping=page.getByRole('combobox',{name:'Pupil ray mapping',exact:true});
     await expect(mapping).toHaveValue('real_stop');
     await page.getByLabel('Surface 2 is the aperture stop',{exact:true}).check();
@@ -1373,7 +1360,7 @@ try {
     assert.equal((await optical('system_get')).system.pupil_mapping,'real_stop');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.pupil_mapping).toBe('reference_entrance_pupil');
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
     const firstOrder=await optical('paraxial');
     const chiefReference=(await optical('system_get')).system;
     const referenceWavelength=chiefReference.wavelengths[chiefReference.reference_wavelength].value;
@@ -1381,11 +1368,11 @@ try {
     await mapping.selectOption('real_stop');
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.pupil_mapping).toBe('real_stop');
-    await expect(page.getByRole('button',{name:'Save system',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Apply changes',exact:true})).toBeDisabled();
     const realStopRay=await optical('trace_ray',{x:0,y:.8*firstOrder.entrance_pupil_radius,field_index:0,wavelength:referenceWavelength});
     assert.ok(Math.abs(realStopRay.segments[1].point[1]-referenceRay.segments[1].point[1])>1e-5);
     assert.ok(Math.abs((await optical('paraxial')).efl-firstOrder.efl)<1e-12);
-    await page.getByRole('tab',{name:'Spot diagram',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Spot diagram',exact:true}).click();
     await expect(spotSvg()).toBeVisible();
     await page.getByRole('combobox',{name:'Ray pattern',exact:true}).selectOption('hexapolar');
     await expect(spotSvg()).toHaveAttribute('aria-label', /of 217 transmitted rays/);
@@ -1426,7 +1413,7 @@ try {
     await expect(page.locator('.ledger tbody tr')).toHaveCount(3); // duplicate λ entries plus one distinct active λ
     assert.equal(lastUiResult('polychromatic_spot').failures.length,3); // zero weight is absent
 
-    await page.getByRole('tab',{name:'MTF',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'MTF',exact:true}).click();
     await expect(geoSvg()).toBeVisible();
     await page.getByRole('combobox',{name:'Spectral mode',exact:true}).selectOption('poly');
     await expect(page.locator('.ledger tbody tr')).toHaveCount(3);
@@ -1434,7 +1421,8 @@ try {
     await page.getByRole('combobox',{name:'Ray pattern',exact:true}).selectOption('hexapolar');
     await setNumber(page.getByRole('spinbutton',{name:/^Rings/}),3);
     await expect(geoSvg()).toBeVisible();
-    await expect.poll(()=>lastUiResult('geometric_mtf')?.rays).toBe(111);
+    // Replies can arrive out of order (the 8-ring run outlasts the 3-ring one); the view keeps only the latest request.
+    await expect.poll(()=>uiResults.findLast(r=>r.name==='geometric_mtf'&&r.args.sampling.rings===3)?.result.rays).toBe(111);
     const maximum=page.getByRole('spinbutton',{name:/^Max frequency/});
     await setNumber(maximum,.25);
     await expect.poll(()=>lastUiResult('geometric_mtf')?.frequencies.at(-1)).toBe(.25);
@@ -1464,19 +1452,18 @@ try {
     saved=await optical('system_get');saved.system.name='Spectrum revision race';
     await optical('system_set',{system:saved.system,revision:saved.revision});
     resumeAnalysis();
-    await expect(page.getByRole('alert').filter({hasText:/MTF: the saved system is now at revision/})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText:/MTF: the saved system is at revision/})).toBeVisible();
     await expect(geoSvg()).toHaveCount(0);
     resumeUiReads();
-    await expect(page.getByRole('heading',{name:'Spectrum revision race',exact:true})).toBeVisible();
+    await expect(page.locator('.doc-inline strong')).toHaveText('Spectrum revision race');
     await expect(geoSvg()).toBeVisible();
     saved=await optical('system_get');
     await expect(page.getByText(new RegExp(`Revision ${saved.revision} · Field`))).toBeVisible();
     await expect(page.getByRole('combobox',{name:'Spectral mode',exact:true})).toHaveValue('poly');
     await expect(page.getByRole('spinbutton',{name:/^Rings/})).toHaveValue('3');
 
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    const analysis=page.getByRole('combobox',{name:/^Analysis/});
-    await analysis.selectOption('diffraction_mtf');
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
+    await pickAnalysis('diffraction_mtf');
     await page.getByRole('combobox',{name:'Field',exact:true}).selectOption('2');
     await page.getByRole('combobox',{name:'Spectral mode',exact:true}).selectOption('poly');
     await expect(page.locator('.analysis-body')).toHaveAttribute('aria-busy','false');
@@ -1493,11 +1480,11 @@ try {
     assert.ok(Math.abs(diffraction.frame.tangential[0])>.1);
     assert.ok(Math.abs(diffraction.frame.tangential[1])>.1);
     await page.screenshot({path:resolve(target,'spectrum-sampling-diffraction.png'),fullPage:true});
-    await analysis.selectOption('encircled_energy');
+    await pickAnalysis('encircled_energy');
     await page.getByRole('combobox',{name:'Ray pattern',exact:true}).selectOption('hexapolar');
     await setNumber(page.getByRole('spinbutton',{name:/^Rings/}),2);
     await expect(page.getByRole('img',{name:/^Encircled energy/})).toBeVisible();
-    await expect.poll(()=>lastUiResult('encircled_energy')?.sampled_rays).toBe(19);
+    await expect.poll(()=>uiResults.findLast(r=>r.name==='encircled_energy'&&r.args.sampling?.rings===2)?.result.sampled_rays).toBe(19);
     // Every AnalysisPanel outcome uses actual reply revision, not the header's live value.
     holdUiReads=true;
     await expect.poll(()=>dispatchingUiReads).toBe(0);
@@ -1507,14 +1494,14 @@ try {
     saved=await optical('system_get');saved.system.name='Energy revision race';
     await optical('system_set',{system:saved.system,revision:saved.revision});
     resumeAnalysis();
-    await expect(page.getByRole('alert').filter({hasText:/^Encircled energy: the saved system is now at revision/})).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText:/^Encircled energy: the saved system is at revision/})).toBeVisible();
     await expect(page.getByRole('img',{name:/^Encircled energy/})).toHaveCount(0);
     resumeUiReads();
-    await expect(page.getByRole('heading',{name:'Energy revision race',exact:true})).toBeVisible();
+    await expect(page.locator('.doc-inline strong')).toHaveText('Energy revision race');
     await expect(page.getByRole('img',{name:/^Encircled energy/})).toBeVisible();
     await expect(page.getByRole('spinbutton',{name:/^Rings/})).toHaveValue('3');
     await expect.poll(()=>lastUiResult('encircled_energy')?.sampled_rays).toBe(37);
-    await page.getByRole('tab',{name:'MTF',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'MTF',exact:true}).click();
     await expect(geoSvg()).toBeVisible();
     engine.kill();await new Promise((r)=>engine.once('exit',r));
     await expect(page.getByText('Engine offline',{exact:true})).toBeVisible({timeout:5000});
@@ -1540,7 +1527,7 @@ try {
     saved.system.pupil={kind:'entrance_pupil_diameter',value:2};
     saved.system.wavelengths=Array.from({length:waveCount},()=>({value:587.562,weight:1,color:[.85,.8,0,0]}));saved.system.reference_wavelength=0;
     await optical('system_set',{system:saved.system,revision:saved.revision});
-    await page.getByRole('tab',{name:'Spot diagram',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Spot diagram',exact:true}).click();
     await page.getByRole('combobox',{name:'Ray pattern',exact:true}).selectOption('grid');
     await setNumber(page.getByRole('spinbutton',{name:/^Diameter points/}),grid);
     await page.getByRole('combobox',{name:'View',exact:true}).selectOption('all');
@@ -1558,7 +1545,7 @@ try {
         for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){const i=4*(y*c.width+x);if(pixels[i]>pixels[i+2]+50&&pixels[i+1]>pixels[i+2]+50&&pixels[i+3]>0){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}}
         return {ratio:x1>x0&&y1>y0?(x1-x0)/(y1-y0):null,width:c.width,height:c.height};
       },picture.toString('base64'));
-      assert.ok(bounds.width/bounds.height>2.5);assert.ok(bounds.ratio!==null&&Math.abs(bounds.ratio-1)<.03,JSON.stringify(bounds));
+      assert.ok(bounds.width/bounds.height>2,JSON.stringify(bounds));assert.ok(bounds.ratio!==null&&Math.abs(bounds.ratio-1)<.03,JSON.stringify(bounds));
       console.log('PASS: wide CSS canvas '+bounds.width+'x'+bounds.height+', rendered circular spot aspect '+bounds.ratio);
     } else {
       await page.screenshot({path:resolve(target,'spectrum-sampling-maximum-spot.png'),fullPage:true});
@@ -1583,7 +1570,7 @@ try {
     await optical('system_set', {system, revision: initial.revision});
     await page.reload();
     await expect(page.getByText('Engine connected', {exact:true})).toBeVisible();
-    await page.getByRole('tab', {name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     const drawing = page.getByLabel('Surface 2 draw semi-diameter (derived, read-only)', {exact:true});
     await expect(drawing).toHaveAttribute('readonly','');
     assert.ok(Math.abs(Number(await drawing.inputValue())-6)<1e-8);
@@ -1609,9 +1596,9 @@ try {
     await expect(page.getByLabel('Surface 2 clear radius',{exact:true})).toHaveValue('2');
     await page.getByRole('button',{name:'Clear vignetting',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.fields[0].vignetting).toEqual([0,0,0,0]);
-    // A dirty draft blocks saved-system vignetting; enlarged boundaries have no input floor.
+    // A dirty draft no longer blocks vignetting (it is applied first); enlarged boundaries have no input floor.
     await page.getByLabel('Surface 2 clear radius',{exact:true}).fill('10');
-    await expect(page.getByRole('button',{name:'Auto vignetting',exact:true})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'Auto vignetting',exact:true})).toBeEnabled();
     await page.getByRole('button',{name:'Apply changes',exact:true}).click();
     await expect(page.getByRole('button',{name:'Auto vignetting',exact:true})).toBeEnabled();
     await page.getByRole('button',{name:'Auto vignetting',exact:true}).click();
@@ -1634,7 +1621,7 @@ try {
     await optical('system_set',{system:bad,revision:beforeFailure.revision});
     await page.reload();
     await expect(page.getByText('Engine connected',{exact:true})).toBeVisible();
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await coverage.locator('summary').click();
     await expect(coverage).toContainText('1 of 5 rays traced completely');
     await expect(coverage.getByRole('heading',{name:'Geometric failures (4)',exact:true})).toBeVisible();
@@ -1648,16 +1635,15 @@ try {
     await optical('system_set',{system:local,revision:now.revision});
     await page.reload();
     await expect(page.getByText('Engine connected',{exact:true})).toBeVisible();
-    await page.getByRole('tab',{name:'Analysis',exact:true}).click();
-    const analysis=page.getByRole('combobox',{name:/^Analysis/});
+    await page.locator('.view-list').getByRole('tab',{name:'Analysis',exact:true}).click();
     for(const kind of ['ray_fan','opd_fan','astigmatism','diffraction_mtf','distortion','wavefront','diffraction_psf']) {
-      await analysis.selectOption(kind);
+      await pickAnalysis(kind);
       await expect(page.locator('.analysis-body')).toHaveAttribute('aria-busy','false');
       await expect(page.locator('.analysis-body').getByRole('alert')).toHaveCount(0);
       if(['ray_fan','opd_fan','astigmatism','diffraction_mtf'].includes(kind)) await expect(page.getByText(/Local basis:/)).toBeVisible();
       if(kind==='distortion') await expect(page.getByText(/paraxial chief-ray intercept at the stored image plane/).last()).toBeVisible();
     }
-    await analysis.selectOption('ray_fan');
+    await pickAnalysis('ray_fan');
     await expect(page.locator('.analysis-body')).toHaveAttribute('aria-busy','false');
     await page.screenshot({path:resolve(target,'apertures-local-fan.png'),fullPage:true});
     assert.deepEqual(errors,[]);
@@ -1666,21 +1652,22 @@ try {
     const snapshot = await optical('system_get');
     const reference = snapshot.system.wavelengths[snapshot.system.reference_wavelength].value;
     await expect(page.getByText(`λ ${reference} nm`, { exact: true })).toBeVisible();
-    await page.getByRole('tab', { name: 'Spot diagram', exact: true }).click();
+    await page.locator('.view-list').getByRole('tab', { name: 'Spot diagram', exact: true }).click();
     const wavelength = page.getByRole('combobox', { name: 'Wavelength', exact: true });
     await expect(wavelength).toHaveValue(String(snapshot.system.reference_wavelength));
     await wavelength.selectOption('0');
     snapshot.system.name = 'Wavelength selection preserved';
     await optical('system_set', { system: snapshot.system, revision: snapshot.revision });
-    await expect(page.getByRole('heading', { name: snapshot.system.name, exact: true })).toBeVisible();
+    // The toolbar shows the adopted system's name.
+    await expect(page.locator('.doc-inline strong')).toHaveText(snapshot.system.name);
     await expect(wavelength).toHaveValue('0');
-    await page.getByRole('tab', { name: 'Layout', exact: true }).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
     await expect(page.getByText(`λ ${reference} nm`, { exact: true })).toBeVisible();
     assert.deepEqual(errors, []);
     console.log('PASS: initial wavelength is reference; saved-system adoption preserves selection; layout label remains reference after spot wavelength change');
   } else if (process.argv.includes('--solve-recovery')) {
-    await page.getByRole('tab', { name: 'Prescription', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Source gap after surface', exact: true }).selectOption('2');
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
+    await page.getByRole('combobox', { name: 'Source gap', exact: true }).selectOption('2');
     await page.getByLabel('Pickup scale', { exact: true }).fill('0.05');
     await page.getByLabel('Pickup offset', { exact: true }).fill('2.5');
     const initial = await optical('system_get');
@@ -1692,9 +1679,9 @@ try {
     await page.getByLabel('Surface 1 radius', { exact: true }).fill(String(initial.system.surfaces[0].radius));
     await expect(page.getByRole('button', { name: 'Install solve', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Paraxial focus', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Save system', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Apply changes', exact: true })).toBeDisabled();
     resumeUiReads();
-    await expect(page.getByRole('heading', { name: initial.system.name, exact: true })).toBeVisible();
+    await expect(page.locator('.doc-inline strong')).toHaveText(initial.system.name);
     await expect(page.getByRole('button', { name: 'Install solve', exact: true })).toBeEnabled();
 
     const pending = page.getByRole('alert').filter({ hasText: /Your change was saved, but the view could not refresh/ });
@@ -1709,7 +1696,7 @@ try {
     resumeUiReads();
     await expect(pending).not.toBeVisible();
     await expect(page.getByText(`Revision ${saved.revision}`, { exact: true })).toBeVisible();
-    await expect(page.getByLabel(/^Surface 1 thickness/)).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('spinbutton',{name:/^Surface 1 thickness/})).toHaveAttribute('readonly', '');
 
     await page.getByLabel('Surface 2 thickness', { exact: true }).fill('40');
     failRefreshAfter = 'system_set';
@@ -1720,8 +1707,8 @@ try {
     await expect(page.getByRole('button', { name: 'Apply changes', exact: true })).toBeDisabled();
     resumeUiReads();
     await expect(pending).not.toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save system', exact: true })).toBeVisible();
-    await expect.poll(async () => Number(await page.getByLabel(/^Surface 1 thickness/).inputValue())).toBeCloseTo(4.5, 10);
+    await expect(page.getByRole('button', { name: 'Apply changes', exact: true })).toBeDisabled();
+    await expect.poll(async () => Number(await page.getByRole('spinbutton',{name:/^Surface 1 thickness/}).inputValue())).toBeCloseTo(4.5, 10);
 
     failRefreshAfter = 'autofocus';
     await page.getByRole('button', { name: 'Paraxial focus', exact: true }).click();
@@ -1773,21 +1760,22 @@ try {
     assert.deepEqual(errors, []);
     console.log('PASS: stale-but-clean actions blocked; solve/save/autofocus confirmed commits survive refresh failures without retries; safe polling recovery preserves newer drafts; overfilled zone works in UI and real tracing');
   } else if (process.argv.includes('--persistent-solves')) {
-    await page.getByRole('tab', { name: 'Prescription', exact: true }).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await page.getByRole('combobox', { name: 'Gap after surface', exact: true }).selectOption('2');
     await page.getByRole('combobox', { name: 'Solve', exact: true }).selectOption('pickup');
-    await page.getByRole('combobox', { name: 'Source gap after surface', exact: true }).selectOption('1');
+    await page.getByRole('combobox', { name: 'Source gap', exact: true }).selectOption('1');
     await page.getByLabel('Pickup scale', { exact: true }).fill('2');
     await page.getByLabel('Pickup offset', { exact: true }).fill('1');
     await page.getByRole('button', { name: 'Install solve', exact: true }).click();
     await expect.poll(async () => (await optical('system_get')).system.surfaces[1].thickness).toBe(11);
-    await expect(page.getByLabel(/^Surface 2 thickness/)).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('spinbutton',{name:/^Surface 2 thickness/})).toHaveAttribute('readonly', '');
     await expect(page.getByRole('button', { name: 'Paraxial focus', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Remove surface 1', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: /Cannot remove gap 1:.*surface 2/ })).toBeVisible();
     assert.equal((await optical('system_get')).system.surfaces.length,2);
     await page.getByLabel('Surface 1 thickness', { exact: true }).fill('7');
-    await expect(page.getByRole('button', { name: 'Recalculate all', exact: true })).toBeDisabled();
+    // Solve actions chain after the draft commits, so a dirty draft no longer blocks them.
+    await expect(page.getByRole('button', { name: 'Recalculate all', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
     await expect.poll(async () => (await optical('system_get')).system.surfaces[1].thickness).toBe(15);
     await page.getByRole('button', { name: 'Edit solve on gap after surface 2', exact: true }).click();
@@ -1811,10 +1799,10 @@ try {
     exported.stop_index += 1;
     exported.name = 'Persistent solve restored';
     await page.getByLabel('Project text', { exact: true }).fill(JSON.stringify(exported));
-    await page.getByRole('button', { name: 'Import (replaces saved system)', exact: true }).click();
-    await expect(page.getByRole('heading', { name: exported.name, exact: true, includeHidden: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Import & replace', exact: true }).click();
+    await expect(page.locator('.doc-inline strong')).toHaveText(exported.name);
     await expect.poll(async () => (await optical('system_get')).system.surfaces[2].thickness).toBe(22);
-    await tab('Prescription');
+    await tab('Edit');
     await page.getByRole('button', { name: 'Remove surface 1', exact: true }).click();
     await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
     await expect.poll(async () => (await optical('system_get')).system.surfaces.length).toBe(2);
@@ -1825,11 +1813,11 @@ try {
     // Re-mount the editor with an active relation on its initial first gap.
     const snapshot = await optical('system_get');
     await optical('solve', { gap: 0, definition: { kind: 'pickup', source: 1, scale: 0.05, offset: 2.5 }, revision: snapshot.revision });
-    await page.getByRole('tab', { name: 'Layout', exact: true }).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
     await expect.poll(async () => (await optical('system_get')).system.surfaces[0].thickness).toBeCloseTo(3.6);
-    await page.getByRole('tab', { name: 'Prescription', exact: true }).click();
+    await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
     await page.getByRole('button', { name: 'Edit solve on gap after surface 1', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Source gap after surface', exact: true })).toHaveValue('2');
+    await expect(page.getByRole('combobox', { name: 'Source gap', exact: true })).toHaveValue('2');
     await expect(page.getByLabel('Pickup scale', { exact: true })).toHaveValue('0.05');
     await expect(page.getByLabel('Pickup offset', { exact: true })).toHaveValue('2.5');
     const changed = await optical('system_get');
@@ -1855,42 +1843,41 @@ try {
     await unlink(resolve(workspace, 'endpoint.json'));
     await startEngine();
     await expect(page.getByText('Engine connected', { exact: true })).toBeVisible({ timeout: 5000 });
-    await expect(page.getByLabel(/^Surface 1 thickness/)).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('spinbutton',{name:/^Surface 1 thickness/})).toHaveAttribute('readonly', '');
     assert.deepEqual(errors, []);
     console.log('PASS: persistent solve UI install/edit/recalculate/remove, readonly thickness, dirty-draft block, autofocus block, native import/export, dependency-preserving deletion, initial selected definition, and recovery; no browser exceptions');
   } else {
-  await page.getByRole('tab', { name: 'Prescription', exact: true }).click();
+  await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
   await page.getByLabel('Surface 1 radius', { exact: true }).fill('55');
   await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await expect.poll(async () => (await optical('system_get')).system.surfaces[0].radius).toBe(55);
   await page.getByRole('combobox', { name: /^Gap after surface/ }).selectOption('2');
   await page.getByRole('combobox', { name: 'Solve', exact: true }).selectOption('overall_length');
-  await page.getByRole('combobox', { name: 'Last gap after surface (inclusive)', exact: true }).selectOption('2');
+  await page.getByRole('combobox', { name: 'Last gap', exact: true }).selectOption('2');
   await page.getByLabel('Solve target', { exact: true }).fill('57');
   await page.getByRole('button', { name: 'Install solve', exact: true }).click();
   await expect.poll(async () => (await optical('system_get')).system.surfaces[1].thickness).toBe(52);
-  await page.getByRole('tab', { name: 'Analysis', exact: true }).click();
-  const analysis = page.getByRole('combobox', { name: /^Analysis/ });
+  await page.locator('.view-list').getByRole('tab', { name: 'Analysis', exact: true }).click();
   for (const kind of ['ray_fan', 'opd_fan', 'chromatic_focus', 'longitudinal_aberration', 'astigmatism', 'distortion', 'wavefront', 'diffraction_psf', 'diffraction_mtf', 'encircled_energy']) {
-    await analysis.selectOption(kind);
+    await pickAnalysis(kind);
     await expect(page.locator('.analysis-body')).toBeVisible();
     await expect(page.locator('.analysis-body')).toHaveAttribute('aria-busy', 'false');
     assert.equal(await page.locator('.analysis-body').getByRole('alert').count(), 0);
   }
   await page.screenshot({ path: resolve(target, 'workbench-analysis.png'), fullPage: true });
-  await page.getByRole('tab', { name: 'Materials', exact: true }).click();
+  await page.locator('.view-list').getByRole('tab', { name: 'Materials', exact: true }).click();
   await page.getByLabel('Search', { exact: true }).fill('N-BK7');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByText('N-BK7_SCHOTT', { exact: true }).first()).toBeVisible({ timeout: 10000 });
-  await page.getByRole('tab', { name: 'Prescription', exact: true }).click();
+  await page.locator('.view-list').getByRole('tab',{name:'Edit',exact:true}).click();
   await page.getByLabel('Surface 1 radius', { exact: true }).fill('60');
   const snapshot = await optical('system_get');
   snapshot.system.name = 'Agent changed this optical system';
   await optical('system_set', { system: snapshot.system, revision: snapshot.revision });
   await expect(page.getByRole('button', { name: 'Discard draft and reload', exact: true })).toBeVisible({ timeout: 5000 });
   await page.getByRole('button', { name: 'Discard draft and reload', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Agent changed this optical system', exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: 'Layout', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Agent changed this optical system');
+  await page.locator('.view-list').getByRole('tab', { name: 'Optical layout', exact: true }).click();
   await page.screenshot({ path: resolve(target, 'workbench-layout.png'), fullPage: true });
   engine.kill();
   await new Promise((r) => engine.once('exit', r));

@@ -1040,7 +1040,7 @@
       {
         "name": "eventsource",
         "version": "3.0.7",
-        "source": "git://git@github.com/EventSource/eventsource"
+        "source": "https://github.com/EventSource/eventsource"
       }
     ]
   },
@@ -1792,18 +1792,8 @@
         "source": "https://github.com/tauri-apps/plugins-workspace"
       },
       {
-        "name": "@tauri-apps/plugin-log",
-        "version": "2.10.1",
-        "source": "https://github.com/tauri-apps/plugins-workspace"
-      },
-      {
         "name": "@tauri-apps/plugin-opener",
         "version": "2.7.2",
-        "source": "https://github.com/tauri-apps/plugins-workspace"
-      },
-      {
-        "name": "@tauri-apps/plugin-store",
-        "version": "2.5.0",
         "source": "https://github.com/tauri-apps/plugins-workspace"
       }
     ]

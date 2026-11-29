@@ -56,23 +56,39 @@ pub(crate) fn geometric_mtf_field(
     if !max.is_finite() || max <= 0. || max > 10000. {
         return Err("max_frequency must be in (0,10000] cycles/mm".into());
     }
-    let frequencies: Vec<_> = (0..65).map(|i| max * i as f64 / 64.).collect();
-    let mut real = vec![];
-    let mut imaginary = vec![];
-    let mut values = vec![];
-    for frequency in &frequencies {
-        let (re, im) = bundle.points.iter().zip(&bundle.weights).fold(
-            (0., 0.),
-            |(re, im), (point, weight)| {
-                let angle = std::f64::consts::TAU * frequency * (point[axis] - origin[axis]);
+    let step = max / 64.;
+    let frequencies: Vec<_> = (0..65).map(|i| step * i as f64).collect();
+    let samples: Vec<(f64, f64)> = bundle
+        .points
+        .iter()
+        .zip(&bundle.weights)
+        .map(|(point, weight)| (point[axis] - origin[axis], weight / total))
+        .collect();
+    let mut real = Vec::with_capacity(frequencies.len());
+    let mut imaginary = Vec::with_capacity(frequencies.len());
+    let mut values = Vec::with_capacity(frequencies.len());
+    let backend = if let Some(gpu_otf) =
+        crate::optics::gpu::try_weighted_dft_1d(&samples, step, frequencies.len())
+    {
+        for [re, im] in gpu_otf {
+            real.push(re);
+            imaginary.push(im);
+            values.push(re.hypot(im));
+        }
+        "gpu"
+    } else {
+        for frequency in &frequencies {
+            let (re, im) = samples.iter().fold((0., 0.), |(re, im), &(pos, w)| {
+                let angle = std::f64::consts::TAU * frequency * pos;
                 let (sin, cos) = angle.sin_cos();
-                (re + weight * cos / total, im - weight * sin / total)
-            },
-        );
-        real.push(re);
-        imaginary.push(im);
-        values.push(re.hypot(im));
-    }
+                (re + w * cos, im - w * sin)
+            });
+            real.push(re);
+            imaginary.push(im);
+            values.push(re.hypot(im));
+        }
+        "cpu"
+    };
     Ok(GeometricMtf {
         spectrum,
         sampling,
@@ -85,7 +101,7 @@ pub(crate) fn geometric_mtf_field(
         transmitted_weight: total,
         normalization: "incident spectral weights times sampled pupil transmission; normalized at DC",
         units: "cycles/mm",
-        backend: "cpu",
+        backend,
         rays: bundle.points.len(),
     })
 }

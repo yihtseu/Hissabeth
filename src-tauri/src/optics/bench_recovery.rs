@@ -912,20 +912,28 @@ pub(crate) fn recovery(bench: &Bench, system: &System) -> Result<Option<Recovery
             let mut saturated = vec![0; n];
             let (mut recovered, mut scanned, mut lost) = (0, 0, 0);
             let mut rms = Vec::new();
-            for _ in 0..mc.samples {
-                let error: Vec<f64> = model
-                    .dofs
-                    .iter()
-                    .map(|d| {
-                        let sigma = match d.actuator {
-                            Actuator::Tilt { .. } => mc.sigma_quarter_turns,
-                            Actuator::Stage(_) => mc.sigma_stage_mm,
-                            Actuator::Pzt(_) => mc.sigma_pzt_um,
-                        };
-                        sigma * rng.normal()
-                    })
-                    .collect();
-                let outcome = model.simulate(&error, &scan)?;
+            // Draw every trial's misalignment in seed order, simulate the
+            // independent trials in parallel, then fold them in trial order.
+            let errors: Vec<Vec<f64>> = (0..mc.samples)
+                .map(|_| {
+                    model
+                        .dofs
+                        .iter()
+                        .map(|d| {
+                            let sigma = match d.actuator {
+                                Actuator::Tilt { .. } => mc.sigma_quarter_turns,
+                                Actuator::Stage(_) => mc.sigma_stage_mm,
+                                Actuator::Pzt(_) => mc.sigma_pzt_um,
+                            };
+                            sigma * rng.normal()
+                        })
+                        .collect()
+                })
+                .collect();
+            let outcomes =
+                crate::optics::parallel::par_map(&errors, 1, |error| model.simulate(error, &scan));
+            for (error, outcome) in errors.iter().zip(outcomes) {
+                let outcome = outcome?;
                 if let Some(report) = &outcome.scan {
                     scanned += 1;
                     lost += usize::from(!report.found);

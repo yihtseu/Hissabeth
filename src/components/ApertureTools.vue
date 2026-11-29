@@ -139,7 +139,11 @@ async function auto(): Promise<void> {
         (n, f) => n + f.boundaries.filter((b) => b.status === 'aperture').length,
         0,
     );
-    status.value = `Revision ${result.revision}: vignetting updated in ${result.iterations} ${result.iterations === 1 ? 'iteration' : 'iterations'} (${limited} aperture-limited ${limited === 1 ? 'boundary' : 'boundaries'}).`;
+    status.value = tr(
+        'aperture.autoStatus',
+        { revision: result.revision, iterations: result.iterations, limited },
+        result.iterations,
+    );
 }
 
 async function clear(): Promise<void> {

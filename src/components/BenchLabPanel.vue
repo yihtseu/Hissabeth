@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { watchDebounced } from '@vueuse/core';
 import {
     AlertTriangle,
     CheckCircle2,
@@ -95,16 +96,20 @@ const catalogQuery = ref('');
 const catalogKind = ref('');
 const catalogError = ref('');
 
+/** Latest alignment request; an older reply arriving late is dropped. */
+let alignmentRequest = 0;
 async function loadAlignment(): Promise<void> {
     if (!props.online) return;
+    const request = ++alignmentRequest;
     guidePending.value = true;
     guideError.value = '';
     try {
-        guide.value = await callTool('bench_alignment_guide', { bench: props.bench });
+        const result = await callTool('bench_alignment_guide', { bench: props.bench });
+        if (request === alignmentRequest) guide.value = result;
     } catch (e) {
-        guideError.value = errorMessage(e);
+        if (request === alignmentRequest) guideError.value = errorMessage(e);
     } finally {
-        guidePending.value = false;
+        if (request === alignmentRequest) guidePending.value = false;
     }
 }
 
@@ -127,12 +132,13 @@ watch(subtab, (t) => {
     if (t === 'catalog' && catalogItems.value.length === 0) void loadCatalog();
 });
 
-watch(
+// A drag edits the bench on every pointer move; ask for the guide once it rests.
+watchDebounced(
     () => props.bench,
     () => {
         if (subtab.value === 'alignment') void loadAlignment();
     },
-    { deep: true },
+    { deep: true, debounce: 250 },
 );
 
 onMounted(() => {

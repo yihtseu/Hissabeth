@@ -11,6 +11,8 @@ pub mod editing;
 pub mod epsilon;
 pub mod focus;
 pub mod gaussian;
+pub mod gpu;
+mod gpu_shaders;
 pub mod inspection;
 pub mod interval;
 pub mod material;
@@ -946,54 +948,6 @@ impl System {
             .map_err(|e| format!("Object surface: {e}"))?
             .0;
         Ok([x, y, -d + z])
-    }
-    fn launch(&self, first: [f64; 2], field: &Field, w: f64) -> Result<trace::Launch, String> {
-        let radial = first[0].hypot(first[1]);
-        let first_profile = self.surfaces[0].profile();
-        let sag_at_vertex = if first_profile.is_radial() {
-            sag(&self.surfaces[0], radial)?.0
-        } else {
-            first_profile.sag2(first[0], first[1])?.0
-        };
-        let plane = sag_at_vertex.min(0.) - radial.clamp(1., 100.) * 2.;
-        if self.object_distance.is_some() {
-            let obj = self.object_point(field, w)?;
-            let object_distance = -obj[2];
-            if object_distance.abs() < 1e-12 {
-                return Err("Object point lies in the first vertex plane".into());
-            }
-            let direction = unit([
-                (first[0] - obj[0]) / object_distance,
-                (first[1] - obj[1]) / object_distance,
-                1.,
-            ])?;
-            let z = plane.max(obj[2]);
-            let distance = (z - obj[2]) / direction[2];
-            let p = [
-                first[0] + z * direction[0] / direction[2],
-                first[1] + z * direction[1] / direction[2],
-                z,
-            ];
-            Ok(trace::Launch {
-                point: p,
-                direction,
-                entrance_opl: distance * self.object_index(w)?,
-                object_point: Some(obj),
-            })
-        } else {
-            let v = unit([field.x.to_radians().tan(), field.y.to_radians().tan(), 1.])?;
-            let p = [
-                first[0] + plane * v[0] / v[2],
-                first[1] + plane * v[1] / v[2],
-                plane,
-            ];
-            Ok(trace::Launch {
-                point: p,
-                direction: v,
-                entrance_opl: dot(p, v) * self.object_index(w)?,
-                object_point: None,
-            })
-        }
     }
     pub fn trace(&self, x: f64, y: f64, field: f64, w: f64) -> Result<Ray, String> {
         self.trace_field(x, y, &Field::meridional(field), w)

@@ -834,6 +834,8 @@ export function useWorkbench(wantMtf: Ref<boolean>) {
         () => void analyzeMtf(),
     );
 
+    /** Set on unmount; the async mount steps stop and release what they registered. */
+    let disposed = false;
     onMounted(async () => {
         if (!inDesktop()) {
             offlineReason.value = tr('workbench.m4');
@@ -846,6 +848,10 @@ export function useWorkbench(wantMtf: Ref<boolean>) {
         } catch {
             // Event listener optional outside Tauri runtime; polling fallback remains active.
         }
+        if (disposed) {
+            unlistenWorkspace?.();
+            return;
+        }
         try {
             unlistenCatalogs = await listen('glass-catalogs-changed', () => {
                 materialsLoaded = false;
@@ -855,7 +861,13 @@ export function useWorkbench(wantMtf: Ref<boolean>) {
         } catch {
             // Without the event, new catalogs show up after the next system change.
         }
+        if (disposed) {
+            unlistenWorkspace?.();
+            unlistenCatalogs?.();
+            return;
+        }
         await poll();
+        if (disposed) return;
         timer = setInterval(() => void poll(), preferences.preferences.analysis.pollIntervalMs);
     });
     watch(
@@ -868,6 +880,7 @@ export function useWorkbench(wantMtf: Ref<boolean>) {
         },
     );
     onBeforeUnmount(() => {
+        disposed = true;
         if (timer !== undefined) clearInterval(timer);
         if (liveSyncTimer !== undefined) clearTimeout(liveSyncTimer);
         unlistenWorkspace?.();

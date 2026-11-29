@@ -9,7 +9,7 @@
     "env": {
         "browser": true
     },
-    "ignorePatterns": ["dist/**", "src-tauri/**", "reference/**", "**/*.d.ts"],
+    "ignorePatterns": ["dist/**", "site/dist/**", "src-tauri/**", "reference/**", "**/*.d.ts"],
     "rules": {
         "no-unused-vars": [
             "error",
@@ -19,7 +19,11 @@
                 "caughtErrorsIgnorePattern": "^_"
             }
         ],
-        "typescript/no-explicit-any": "warn"
+        "typescript/no-explicit-any": "warn",
+        "no-underscore-dangle": [
+            "warn",
+            { "allow": ["__TAURI_INTERNALS__", "__TAURI_EVENT_PLUGIN_INTERNALS__"] }
+        ]
     },
     "overrides": [
         {

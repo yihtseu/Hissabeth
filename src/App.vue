@@ -29,6 +29,7 @@ import {
     DialogContent,
     DialogTitle,
     DialogClose,
+    FocusScope,
     TooltipProvider,
     TooltipRoot,
     TooltipTrigger,
@@ -114,6 +115,12 @@ const navGroups: { key: string; items: WorkbenchView[] }[] = [
         items: ['Prescription report', 'Materials', 'History'],
     },
 ];
+/** The navigator's tabs in display order; arrow keys move through exactly these. */
+const navOrder = navGroups.flatMap((group) => group.items);
+/** Roving tab stop: the active view's tab, or the first tab while an unlisted view (Prescription) is open. */
+const tabStop = computed(() =>
+    navOrder.includes(tab.value as WorkbenchView) ? tab.value : navOrder[0],
+);
 const NAV_ICONS: Partial<Record<WorkbenchView, unknown>> = {
     Layout: Route,
     'Spot diagram': Target,
@@ -151,6 +158,16 @@ const liveSync = computed<boolean>({
 
 const { width } = useWindowSize();
 const narrow = computed(() => width.value < 800);
+const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? '');
+const mod = isMac ? '⌘' : 'Ctrl+';
+const shiftMod = isMac ? '⇧⌘' : 'Ctrl+Shift+';
+const mainPaneSize = computed(() => {
+    const nav =
+        p.value.workspace.showNavigator && !narrow.value ? p.value.workspace.navigatorSize : 0;
+    const chat = chatOpen.value && !narrow.value ? chatSize.value : 0;
+    return Math.max(30, 100 - nav - chat);
+});
 const canSave = computed(
     () =>
         wb.online.value &&
@@ -171,6 +188,11 @@ const canQuickAction = computed(
         !wb.dirty.value &&
         !!wb.system.value,
 );
+// The engine refuses autofocus while a gap solve controls the image distance.
+const canAutofocus = computed(() => {
+    const surfaces = wb.system.value?.surfaces ?? [];
+    return canQuickAction.value && surfaces[surfaces.length - 1]?.gap_solve.kind === 'fixed';
+});
 const activeFileName = computed(() => {
     const filePath = wb.activeProjectPath.value;
     if (!filePath) return '';
@@ -199,12 +221,8 @@ watch(
     },
     { immediate: true },
 );
-const effectiveMode = computed<OpticalMode>({
-    get: () => (wb.system.value?.bench ? opticalMode.value : 'section'),
-    set: (mode) => {
-        opticalMode.value = mode;
-    },
-});
+// Bench mode stays reachable without a bench: it shows the empty bench and its templates.
+const effectiveMode = opticalMode;
 function setMode(mode: OpticalMode): void {
     opticalMode.value = mode;
 }
@@ -486,26 +504,28 @@ function onTabKey(e: KeyboardEvent, index: number): void {
             : e.key === 'ArrowUp' || e.key === 'ArrowLeft'
               ? -1
               : 0;
+    const count = navOrder.length;
     const target =
         e.key === 'Home'
             ? 0
             : e.key === 'End'
-              ? views.length - 1
+              ? count - 1
               : step
-                ? (index + step + views.length) % views.length
+                ? (index + step + count) % count
                 : -1;
     if (target < 0) return;
     e.preventDefault();
-    tab.value = views[target] as Tab;
-    void nextTick(() => document.getElementById(`view-${target}`)?.focus());
+    const view = navOrder[target]!;
+    tab.value = view;
+    void nextTick(() => document.getElementById(`view-${TABS.indexOf(view)}`)?.focus());
 }
 </script>
 <template>
-    <TooltipProvider>
+    <TooltipProvider :delay-duration="350">
         <div class="industrial-app">
             <a class="skip-link" href="#main">{{ tr('app.skip') }}</a>
             <div class="menubar-shell">
-                <MenubarRoot class="menubar" :aria-label="tr('app.workbenchViews')">
+                <MenubarRoot class="menubar" :aria-label="tr('app.mainMenu')">
                     <MenubarMenu
                         ><MenubarTrigger>{{ tr('menu.file') }}</MenubarTrigger
                         ><MenubarPortal
@@ -528,7 +548,7 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                         ><MenubarPortal
                             ><MenubarContent class="menu-popup"
                                 ><MenubarItem :disabled="!canApplyAll" @select="unifiedSave()"
-                                    >{{ tr('menu.applyChanges') }}<kbd>Ctrl+S</kbd></MenubarItem
+                                    >{{ tr('menu.applyChanges') }}<kbd>{{ mod }}S</kbd></MenubarItem
                                 ><MenubarItem
                                     :disabled="!wb.dirty.value || wb.busy.value"
                                     @select="wb.revert()"
@@ -536,13 +556,13 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                 ><MenubarSeparator /><MenubarItem
                                     :disabled="!canQuickAction || !wb.canUndo.value"
                                     @select="wb.undo()"
-                                    >{{ tr('menu.undo') }}<kbd>Ctrl+Z</kbd></MenubarItem
+                                    >{{ tr('menu.undo') }}<kbd>{{ mod }}Z</kbd></MenubarItem
                                 ><MenubarItem
                                     :disabled="!canQuickAction || !wb.canRedo.value"
                                     @select="wb.redo()"
-                                    >{{ tr('menu.redo') }}<kbd>Ctrl+Shift+Z</kbd></MenubarItem
+                                    >{{ tr('menu.redo') }}<kbd>{{ shiftMod }}Z</kbd></MenubarItem
                                 ><MenubarSeparator /><MenubarItem
-                                    :disabled="!canQuickAction"
+                                    :disabled="!canAutofocus"
                                     @select="wb.autofocus()"
                                     >{{ tr('menu.paraxialFocus') }}</MenubarItem
                                 ></MenubarContent
@@ -560,9 +580,10 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                     >{{ tr(`tabs.${view}`)
                                     }}<span v-if="tab === view">✓</span></MenubarItem
                                 ><MenubarSeparator /><MenubarItem @select="toggleNavigator"
-                                    >{{ tr('menu.navigator') }}<kbd>Ctrl+B</kbd></MenubarItem
+                                    >{{ tr('menu.navigator') }}<kbd>{{ mod }}B</kbd></MenubarItem
                                 ><MenubarItem @select="toggleDock"
-                                    >{{ tr('menu.prescriptionDock') }}<kbd>Ctrl+J</kbd></MenubarItem
+                                    >{{ tr('menu.prescriptionDock')
+                                    }}<kbd>{{ mod }}J</kbd></MenubarItem
                                 ><MenubarItem
                                     @select="
                                         preferences.patchWorkspace({
@@ -594,20 +615,24 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                     tr('menu.glassCatalogs')
                                 }}</MenubarItem
                                 ><MenubarItem @select="openSettings"
-                                    >{{ tr('menu.settings') }}<kbd>Ctrl+,</kbd></MenubarItem
+                                    >{{ tr('menu.settings') }}<kbd>{{ mod }},</kbd></MenubarItem
                                 ></MenubarContent
                             ></MenubarPortal
                         ></MenubarMenu
                     >
                 </MenubarRoot>
             </div>
-            <ToolbarRoot class="command-toolbar" :aria-label="tr('app.workbenchViews')">
-                <ToolbarButton
-                    :aria-label="tr('app.navigator')"
-                    :title="tr('app.navigator')"
-                    @click="toggleNavigator"
-                    ><PanelLeft :size="16"
-                /></ToolbarButton>
+            <ToolbarRoot class="command-toolbar" :aria-label="tr('app.commands')">
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton :aria-label="tr('app.navigator')" @click="toggleNavigator"
+                            ><PanelLeft :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('app.navigator') }} ({{ mod }}B)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
+                >
                 <ToolbarSeparator />
                 <div
                     v-if="wb.system.value?.bench"
@@ -633,42 +658,68 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                     >
                 </div>
                 <ToolbarSeparator v-if="wb.system.value?.bench" />
-                <ToolbarButton
-                    :disabled="!canApplyAll"
-                    :title="tr('app.applyChanges')"
-                    :aria-label="tr('app.applyChanges')"
-                    @click="unifiedSave()"
-                    ><Save :size="16" /><span class="tool-label">{{
-                        tr('app.applyChanges')
-                    }}</span></ToolbarButton
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            :class="{ primary: canApplyAll }"
+                            :disabled="!canApplyAll"
+                            :aria-label="tr('app.applyChanges')"
+                            @click="unifiedSave()"
+                            ><Save :size="16" /><span class="tool-label">{{
+                                tr('app.applyChanges')
+                            }}</span></ToolbarButton
+                        ></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('app.applyChanges') }} ({{ mod }}S)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
+                >
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            :disabled="!wb.dirty.value || wb.busy.value || !!wb.recovery.value"
+                            :aria-label="tr('app.revert')"
+                            @click="wb.revert()"
+                            ><RotateCcw :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip">{{
+                            tr('app.revert')
+                        }}</TooltipContent></TooltipPortal
+                    ></TooltipRoot
+                >
+                <ToolbarSeparator />
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            class="secondary-tool"
+                            :disabled="!canQuickAction || !wb.canUndo.value"
+                            :aria-label="tr('menu.undo')"
+                            @click="wb.undo()"
+                            ><Undo2 :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('menu.undo') }} ({{ mod }}Z)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
+                >
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            class="secondary-tool"
+                            :disabled="!canQuickAction || !wb.canRedo.value"
+                            :aria-label="tr('menu.redo')"
+                            @click="wb.redo()"
+                            ><Redo2 :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('menu.redo') }} ({{ shiftMod }}Z)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
                 >
                 <ToolbarButton
-                    :disabled="!wb.dirty.value || wb.busy.value || !!wb.recovery.value"
-                    :title="tr('app.revert')"
-                    :aria-label="tr('app.revert')"
-                    @click="wb.revert()"
-                    ><RotateCcw :size="16"
-                /></ToolbarButton>
-                <ToolbarSeparator />
-                <ToolbarButton
                     class="secondary-tool"
-                    :disabled="!canQuickAction || !wb.canUndo.value"
-                    :title="tr('menu.undo') + ' (Ctrl+Z)'"
-                    :aria-label="tr('menu.undo')"
-                    @click="wb.undo()"
-                    ><Undo2 :size="16"
-                /></ToolbarButton>
-                <ToolbarButton
-                    class="secondary-tool"
-                    :disabled="!canQuickAction || !wb.canRedo.value"
-                    :title="tr('menu.redo') + ' (Ctrl+Shift+Z)'"
-                    :aria-label="tr('menu.redo')"
-                    @click="wb.redo()"
-                    ><Redo2 :size="16"
-                /></ToolbarButton>
-                <ToolbarButton
-                    class="secondary-tool"
-                    :disabled="!canQuickAction"
+                    :disabled="!canAutofocus"
                     :title="tr('app.paraxialFocus')"
                     :aria-label="tr('app.paraxialFocus')"
                     @click="wb.autofocus()"
@@ -750,13 +801,14 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                     class="menu-item"
                                     :disabled="!canUseProject"
                                     @select="browseProject('project_open')"
-                                    >{{ tr('proj.openDialog') }}<kbd>Ctrl+O</kbd></DropdownMenuItem
+                                    >{{ tr('proj.openDialog')
+                                    }}<kbd>{{ mod }}O</kbd></DropdownMenuItem
                                 ><DropdownMenuItem
                                     class="menu-item"
                                     :disabled="!canUseProject"
                                     @select="browseProject('project_save_as')"
                                     >{{ tr('proj.saveAsDialog')
-                                    }}<kbd>Ctrl+Shift+S</kbd></DropdownMenuItem
+                                    }}<kbd>{{ shiftMod }}S</kbd></DropdownMenuItem
                                 ><DropdownMenuItem class="menu-item" @select="newSystem()">{{
                                     tr('proj.newWorkspace')
                                 }}</DropdownMenuItem
@@ -838,7 +890,9 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                 : tr('app.benchUnsaved')
                         }}</span
                     >
-                    <span class="doc-rev">{{ tr('app.revision', { n: wb.revision.value }) }}</span>
+                    <span class="doc-rev" :title="tr('app.revision', { n: wb.revision.value })">{{
+                        tr('app.revision', { n: wb.revision.value })
+                    }}</span>
                 </div>
                 <MetricsBar
                     v-if="p.workspace.showMetrics && wb.paraxial.value && !narrow && !showMetrics"
@@ -848,27 +902,39 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                     :spot="wb.spot.value"
                 />
                 <div class="spacer"></div>
-                <ToolbarButton
-                    :aria-label="tr('menu.prescriptionDock')"
-                    :title="tr('menu.prescriptionDock')"
-                    @click="toggleDock"
-                    ><PanelBottom :size="16"
-                /></ToolbarButton>
-                <ToolbarButton
-                    :aria-label="tr('chat.title')"
-                    :title="tr('chat.title')"
-                    :aria-pressed="chatOpen"
-                    @click="chatOpen = !chatOpen"
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            :aria-label="tr('menu.prescriptionDock')"
+                            :aria-pressed="p.workspace.showPrescriptionDock"
+                            @click="toggleDock"
+                            ><PanelBottom :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('menu.prescriptionDock') }} ({{ mod }}J)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
                 >
-                    <MessageSquare :size="16" />
-                </ToolbarButton>
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            :aria-label="tr('chat.title')"
+                            :aria-pressed="chatOpen"
+                            @click="chatOpen = !chatOpen"
+                            ><MessageSquare :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip">{{
+                            tr('chat.title')
+                        }}</TooltipContent></TooltipPortal
+                    ></TooltipRoot
+                >
                 <TooltipRoot
                     ><TooltipTrigger as-child
                         ><ToolbarButton :aria-label="tr('settings.title')" @click="openSettings"
                             ><Settings2 :size="16" /></ToolbarButton></TooltipTrigger
                     ><TooltipPortal
                         ><TooltipContent class="tooltip"
-                            >{{ tr('app.openSettings') }} (Ctrl+,)</TooltipContent
+                            >{{ tr('app.openSettings') }} ({{ mod }},)</TooltipContent
                         ></TooltipPortal
                     ></TooltipRoot
                 >
@@ -933,9 +999,9 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                     role="tab"
                                     :aria-selected="tab === view"
                                     aria-controls="workspace-panel"
-                                    :tabindex="tab === view ? 0 : -1"
+                                    :tabindex="tabStop === view ? 0 : -1"
                                     @click="activate(view)"
-                                    @keydown="onTabKey($event, views.indexOf(view))"
+                                    @keydown="onTabKey($event, navOrder.indexOf(view))"
                                 >
                                     <component
                                         :is="NAV_ICONS[view]"
@@ -947,10 +1013,9 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                 </button>
                             </template>
                         </div>
-                        <div class="navigator-meta">CPU · f64<br />mm / nm</div>
                     </aside></Pane
                 >
-                <Pane :min-size="30">
+                <Pane :size="mainPaneSize" :min-size="30">
                     <Splitpanes
                         horizontal
                         @resized="resizeDock"
@@ -1128,7 +1193,10 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                             @scope="layoutSection = $event"
                                         />
                                         <AnalysisNavigator
-                                            v-if="analysisView"
+                                            v-if="
+                                                analysisView &&
+                                                (narrow || !p.workspace.showNavigator)
+                                            "
                                             :active="analysisView"
                                             @navigate="tab = $event"
                                         />
@@ -1301,15 +1369,28 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                     class="assistant-pane"
                     :class="{ 'assistant-overlay': narrow }"
                 >
-                    <ChatPanel
-                        :visible="chatOpen"
-                        :online="wb.online.value"
-                        :dirty="wb.dirty.value"
-                        :locked="wb.busy.value || wb.stale.value || wb.refreshPending.value"
-                        @settings="openSettings('agents')"
-                        @close="chatOpen = false"
-                        @locate="locateOnBench"
-                    />
+                    <!-- Narrow windows draw the chat as a modal drawer: keep focus inside it, close on
+                         Escape, and hand focus back to whatever opened it. -->
+                    <FocusScope
+                        as-child
+                        :trapped="narrow"
+                        loop
+                        @mount-auto-focus="(e: Event) => !narrow && e.preventDefault()"
+                        @keydown.escape="
+                            (e: KeyboardEvent) =>
+                                narrow && !e.defaultPrevented && (chatOpen = false)
+                        "
+                    >
+                        <ChatPanel
+                            :visible="chatOpen"
+                            :online="wb.online.value"
+                            :dirty="wb.dirty.value"
+                            :locked="wb.busy.value || wb.stale.value || wb.refreshPending.value"
+                            @settings="openSettings('agents')"
+                            @close="chatOpen = false"
+                            @locate="locateOnBench"
+                        />
+                    </FocusScope>
                 </Pane>
             </Splitpanes>
             <footer v-if="p.workspace.showStatusBar" class="statusbar">
@@ -1384,9 +1465,9 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                     role="tab"
                                     :aria-selected="tab === view"
                                     aria-controls="workspace-panel"
-                                    :tabindex="tab === view ? 0 : -1"
+                                    :tabindex="tabStop === view ? 0 : -1"
                                     @click="activate(view)"
-                                    @keydown="onTabKey($event, views.indexOf(view))"
+                                    @keydown="onTabKey($event, navOrder.indexOf(view))"
                                 >
                                     <component
                                         :is="NAV_ICONS[view]"

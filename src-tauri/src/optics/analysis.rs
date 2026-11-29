@@ -37,7 +37,8 @@ pub(crate) fn ray_fan_report(
     if !(3..=257).contains(&samples) {
         return Err("Fan samples must be 3–257".into());
     }
-    let chief = s.trace_field(0., 0., f, w)?;
+    let tracer = s.tracer();
+    let chief = tracer.trace_field(0., 0., f, w)?;
     let c = chief.image();
     let radius = s.pupil_radius(w)?;
     let frame = s.field_frame(f);
@@ -50,7 +51,7 @@ pub(crate) fn ray_fan_report(
             (frame.sagittal, &mut sagittal),
         ] {
             out.push(
-                match s.trace_field(radius * p * axis[0], radius * p * axis[1], f, w) {
+                match tracer.trace_field(radius * p * axis[0], radius * p * axis[1], f, w) {
                     Ok(ray) => {
                         let h = ray.image();
                         let error = [h[0] - c[0], h[1] - c[1]];
@@ -412,9 +413,12 @@ struct WavefrontReference {
     image: V3,
     radius: f64,
     wavelength: f64,
+    /// The finite object point and object-space index, shared by every ray's OPD.
+    object: Option<Result<V3, String>>,
+    object_index: Result<f64, String>,
 }
 impl WavefrontReference {
-    fn new(s: &System, f: &Field, w: f64) -> Result<Self, String> {
+    fn new(s: &super::trace::Tracer, f: &Field, w: f64) -> Result<Self, String> {
         let chief = s.trace_field(0., 0., f, w)?;
         let image = chief.image();
         let radius = norm(sub(image, chief.last().point));
@@ -426,6 +430,8 @@ impl WavefrontReference {
             image,
             radius,
             wavelength: w,
+            object: s.object_distance.map(|_| s.object_point(f, w)),
+            object_index: s.object_index(w),
         })
     }
     fn sphere_distance(&self, ray: &Ray) -> Result<f64, String> {
@@ -448,10 +454,10 @@ impl WavefrontReference {
             Err("Invalid reference sphere distance".into())
         }
     }
-    fn opd(&self, s: &System, f: &Field, ray: &Ray) -> Result<f64, String> {
+    fn opd(&self, ray: &Ray) -> Result<f64, String> {
         let chief = &self.chief;
-        let input_difference = if s.object_distance.is_some() {
-            let object = s.object_point(f, self.wavelength)?;
+        let input_difference = if let Some(object) = &self.object {
+            let object = object.clone()?;
             let a = sub(ray.points[0], object);
             let b = sub(chief.points[0], object);
             let length = norm(a) + norm(b);
@@ -463,7 +469,7 @@ impl WavefrontReference {
         } else {
             dot(sub(ray.points[0], chief.points[0]), chief.launch_direction)
         };
-        let opd = s.object_index(self.wavelength)? * input_difference
+        let opd = self.object_index.clone()? * input_difference
             + (ray.last().opl - chief.last().opl)
             + chief.last().n_after * (self.sphere_distance(ray)? - self.sphere_distance(chief)?);
         let waves = opd / (self.wavelength * 1e-6);
@@ -478,21 +484,22 @@ pub fn wavefront(s: &System, f: &Field, w: f64, grid: usize) -> Result<Wavefront
     if !(5..=129).contains(&grid) {
         return Err("Wavefront grid must be 5–129".into());
     }
-    let reference = WavefrontReference::new(s, f, w)?;
+    let tracer = s.tracer();
+    let reference = WavefrontReference::new(&tracer, f, w)?;
     let r = s.pupil_radius(w)?;
-    let mut values = vec![];
-    let mut pupils = vec![];
-    let (mut valid, mut failed) = (0, 0);
-    for i in 0..grid {
-        for j in 0..grid {
-            let x = (j as f64 - (grid / 2) as f64) / (grid / 2) as f64;
-            let y = (i as f64 - (grid / 2) as f64) / (grid / 2) as f64;
-            pupils.push([x, y]);
-            if x * x + y * y > 1. {
-                values.push(None);
-                continue;
-            }
-            match s
+    let half = (grid / 2) as f64;
+    let pupils: Vec<[f64; 2]> = (0..grid * grid)
+        .map(|k| {
+            [
+                ((k % grid) as f64 - half) / half,
+                ((k / grid) as f64 - half) / half,
+            ]
+        })
+        .collect();
+    // Samples are independent; the parallel map keeps lattice order.
+    let samples = super::parallel::par_map(&pupils, 16, |&[x, y]| {
+        (x * x + y * y <= 1.).then(|| {
+            tracer
                 // The FFT lattice is calibrated to the full nominal pupil.
                 // Stored ray-coordinate compression must not rescale this lattice;
                 // physical apertures still mask the traced pupil directly.
@@ -509,19 +516,16 @@ pub fn wavefront(s: &System, f: &Field, w: f64, grid: usize) -> Result<Wavefront
                     },
                 )
                 .map_err(|e| e.to_string())
-                .and_then(|ray| reference.opd(s, f, &ray))
-            {
-                Ok(v) => {
-                    values.push(Some(v));
-                    valid += 1;
-                }
-                Err(_) => {
-                    values.push(None);
-                    failed += 1;
-                }
-            }
-        }
-    }
+                .and_then(|ray| reference.opd(&ray))
+                .ok()
+        })
+    });
+    let valid = samples
+        .iter()
+        .filter(|v| matches!(v, Some(Some(_))))
+        .count();
+    let failed = samples.iter().filter(|v| matches!(v, Some(None))).count();
+    let values: Vec<Option<f64>> = samples.into_iter().map(Option::flatten).collect();
     if valid < 3 {
         return Err("Insufficient transmitted wavefront samples".into());
     }
@@ -565,7 +569,8 @@ pub(crate) fn opd_fan_report(
     if !(3..=257).contains(&samples) {
         return Err("Fan samples must be 3–257".into());
     }
-    let reference = WavefrontReference::new(s, f, w)?;
+    let tracer = s.tracer();
+    let reference = WavefrontReference::new(&tracer, f, w)?;
     let frame = s.field_frame(f);
     let radius = s.pupil_radius(w)?;
     let mut tangential = vec![];
@@ -576,9 +581,9 @@ pub(crate) fn opd_fan_report(
             (frame.tangential, &mut tangential),
             (frame.sagittal, &mut sagittal),
         ] {
-            let result = s
+            let result = tracer
                 .trace_field(p * radius * axis[0], p * radius * axis[1], f, w)
-                .and_then(|ray| reference.opd(s, f, &ray));
+                .and_then(|ray| reference.opd(&ray));
             out.push(match result {
                 Ok(opd) => OpdPoint {
                     pupil: p,
@@ -683,6 +688,7 @@ struct PsfData {
     failed: usize,
     valid: usize,
     chief_image: [f64; 2],
+    backend: &'static str,
 }
 struct ExitMapping {
     index: f64,
@@ -765,6 +771,7 @@ fn psf_data(s: &System, f: &Field, w: f64, grid: usize) -> Result<PsfData, Strin
         failed: wf.failed,
         valid: wf.valid,
         chief_image: map.chief_image,
+        backend: "cpu",
     })
 }
 
@@ -844,27 +851,33 @@ fn huygens_psf_data(
             })
         })
         .collect();
-    let half = (size / 2) as f64;
-    let rows: Vec<Vec<f64>> = super::parallel::par_map_index(size, 4, |i| {
-        let y = (i as f64 - half) * pixel;
-        let mut row_re = vec![0.; size];
-        let mut row_im = vec![0.; size];
-        for &(px, py, phase_opd) in &valid_pupils {
-            let row = scale * y * py - phase_opd;
-            for j in 0..size {
-                let x = (j as f64 - half) * pixel;
-                let (sin, cos) = (row + scale * x * px).sin_cos();
-                row_re[j] += cos;
-                row_im[j] -= sin;
+    let (mut intensity, backend) = if let Some(gpu_intensity) =
+        super::gpu::try_huygens_psf_intensity(&valid_pupils, size, pixel, scale)
+    {
+        (gpu_intensity, "gpu")
+    } else {
+        let half = (size / 2) as f64;
+        let rows: Vec<Vec<f64>> = super::parallel::par_map_index(size, 4, |i| {
+            let y = (i as f64 - half) * pixel;
+            let mut row_re = vec![0.; size];
+            let mut row_im = vec![0.; size];
+            for &(px, py, phase_opd) in &valid_pupils {
+                let row = scale * y * py - phase_opd;
+                for j in 0..size {
+                    let x = (j as f64 - half) * pixel;
+                    let (sin, cos) = (row + scale * x * px).sin_cos();
+                    row_re[j] += cos;
+                    row_im[j] -= sin;
+                }
             }
-        }
-        row_re
-            .into_iter()
-            .zip(row_im)
-            .map(|(re, im)| re * re + im * im)
-            .collect()
-    });
-    let mut intensity: Vec<f64> = rows.into_iter().flatten().collect();
+            row_re
+                .into_iter()
+                .zip(row_im)
+                .map(|(re, im)| re * re + im * im)
+                .collect()
+        });
+        (rows.into_iter().flatten().collect(), "cpu")
+    };
     let peak = intensity.iter().copied().fold(0., f64::max);
     let total = intensity.iter().sum::<f64>();
     if total <= 0. {
@@ -881,6 +894,7 @@ fn huygens_psf_data(
         failed: wf.failed,
         valid: wf.valid,
         chief_image: map.chief_image,
+        backend,
     })
 }
 
@@ -897,6 +911,7 @@ pub(crate) struct HuygensPsf {
     image_sampling: &'static str,
     failed_pupil_rays: usize,
     units: &'static str,
+    backend: &'static str,
 }
 
 pub fn huygens_psf(
@@ -931,6 +946,7 @@ pub(crate) fn huygens_psf_report(
         image_sampling: IMAGE_SAMPLING,
         failed_pupil_rays: psf.failed,
         units: "mm",
+        backend: psf.backend,
     })
 }
 pub fn huygens_mtf(
@@ -1009,6 +1025,12 @@ fn psf_otf_cut(psf: &PsfData, axis: [f64; 2], shift: f64, frequencies: &[f64]) -
                 *weight / norm,
             )
         }));
+    }
+    if let Some(gpu_cut) = super::gpu::try_weighted_dft_1d(&projected, step, valid) {
+        for (dst, [re, im]) in out.iter_mut().take(valid).zip(gpu_cut) {
+            *dst = Complex { re, im };
+        }
+        return out;
     }
     for (position, weight) in projected {
         let angle = std::f64::consts::TAU * step * position;
@@ -1446,6 +1468,7 @@ mod tests {
                 failed: 0,
                 valid: n * n,
                 chief_image: [0., 0.],
+                backend: "cpu",
             };
             let frequencies: Vec<_> = (0..=n / 2).map(|k| k as f64 / n as f64).collect();
             let cut = psf_otf_cut(&data, axis, 0., &frequencies)
@@ -1657,6 +1680,7 @@ mod spectral_tests {
                 valid,
                 failed: 10 - valid,
                 chief_image: [0., y],
+                backend: "cpu",
             },
             spectral: SpectralComponent {
                 wavelength,

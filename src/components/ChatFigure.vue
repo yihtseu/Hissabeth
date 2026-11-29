@@ -12,6 +12,7 @@ import {
     ZoomIn,
     ZoomOut,
 } from 'lucide-vue-next';
+import { FocusScope } from 'reka-ui';
 import { tr } from '../i18n';
 import { useFreshness, useStaleLabel } from '../composables/useFreshness';
 import type { ChatFigure } from '../stores/chat';
@@ -214,76 +215,78 @@ const transform = computed(
         <figcaption v-else-if="!source" class="chat-figure-omitted">
             {{ tr('chat.figureOmitted', { name: figure.filename, size }) }}
         </figcaption>
-        <div
-            v-if="source && full"
-            ref="dialog"
-            class="chat-figure-dialog"
-            role="dialog"
-            aria-modal="true"
-            :aria-label="figure.filename"
-            tabindex="-1"
-            @keydown="key"
-        >
-            <div class="chat-figure-toolbar">
-                <span class="chat-figure-name">{{ figure.filename }}</span>
-                <button
-                    type="button"
-                    class="small"
-                    :aria-label="tr('chat.figureZoomIn')"
-                    @click="scaleBy(1.25)"
-                >
-                    <ZoomIn :size="12" />
-                </button>
-                <button
-                    type="button"
-                    class="small"
-                    :aria-label="tr('chat.figureZoomOut')"
-                    @click="scaleBy(0.8)"
-                >
-                    <ZoomOut :size="12" />
-                </button>
-                <button
-                    type="button"
-                    class="small"
-                    :aria-label="tr('chat.figureFit')"
-                    @click="reset"
-                >
-                    <Maximize2 :size="12" />
-                </button>
-                <button
-                    type="button"
-                    class="small"
-                    :aria-label="tr('chat.figureDownload')"
-                    @click="download"
-                >
-                    <Download :size="12" />
-                </button>
-                <button
-                    type="button"
-                    class="small chat-figure-close"
-                    :aria-label="tr('chat.figureClose')"
-                    @click="full = false"
-                >
-                    <X :size="12" />
-                </button>
-            </div>
+        <!-- The lightbox is modal: Tab cycles inside it and closing returns focus to the opener. -->
+        <FocusScope v-if="source && full" as-child trapped loop>
             <div
-                class="chat-figure-view is-full"
-                @wheel.prevent="wheel"
-                @pointerdown="down"
-                @pointermove="move"
-                @pointerup="up"
-                @pointercancel="up"
-                @dblclick="reset"
+                ref="dialog"
+                class="chat-figure-dialog"
+                role="dialog"
+                aria-modal="true"
+                :aria-label="figure.filename"
+                tabindex="-1"
+                @keydown="key"
             >
-                <img
-                    :src="source"
-                    :alt="figure.filename"
-                    :style="{ transform }"
-                    draggable="false"
-                />
+                <div class="chat-figure-toolbar">
+                    <span class="chat-figure-name">{{ figure.filename }}</span>
+                    <button
+                        type="button"
+                        class="small"
+                        :aria-label="tr('chat.figureZoomIn')"
+                        @click="scaleBy(1.25)"
+                    >
+                        <ZoomIn :size="12" />
+                    </button>
+                    <button
+                        type="button"
+                        class="small"
+                        :aria-label="tr('chat.figureZoomOut')"
+                        @click="scaleBy(0.8)"
+                    >
+                        <ZoomOut :size="12" />
+                    </button>
+                    <button
+                        type="button"
+                        class="small"
+                        :aria-label="tr('chat.figureFit')"
+                        @click="reset"
+                    >
+                        <Maximize2 :size="12" />
+                    </button>
+                    <button
+                        type="button"
+                        class="small"
+                        :aria-label="tr('chat.figureDownload')"
+                        @click="download"
+                    >
+                        <Download :size="12" />
+                    </button>
+                    <button
+                        type="button"
+                        class="small chat-figure-close"
+                        :aria-label="tr('chat.figureClose')"
+                        @click="full = false"
+                    >
+                        <X :size="12" />
+                    </button>
+                </div>
+                <div
+                    class="chat-figure-view is-full"
+                    @wheel.prevent="wheel"
+                    @pointerdown="down"
+                    @pointermove="move"
+                    @pointerup="up"
+                    @pointercancel="up"
+                    @dblclick="reset"
+                >
+                    <img
+                        :src="source"
+                        :alt="figure.filename"
+                        :style="{ transform }"
+                        draggable="false"
+                    />
+                </div>
             </div>
-        </div>
+        </FocusScope>
     </figure>
 </template>
 

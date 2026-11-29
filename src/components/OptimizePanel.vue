@@ -547,7 +547,10 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                         <tbody>
                             <tr v-for="(v, idx) in vars" :key="v.id">
                                 <td>
-                                    <select v-model="v.kind">
+                                    <select
+                                        :aria-label="`${tr('opt.kind')} ${idx + 1}`"
+                                        v-model="v.kind"
+                                    >
                                         <option value="radius">
                                             {{ tr('opt.varKind.radius') }}
                                         </option>
@@ -574,7 +577,10 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                                     </select>
                                 </td>
                                 <td>
-                                    <select v-model.number="v.surface">
+                                    <select
+                                        :aria-label="`${tr('opt.surface')} ${idx + 1}`"
+                                        v-model.number="v.surface"
+                                    >
                                         <option
                                             v-for="(s, si) in system.surfaces"
                                             :key="si"
@@ -584,8 +590,22 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                                         </option>
                                     </select>
                                 </td>
-                                <td><input v-model="v.min" type="text" placeholder="−∞" /></td>
-                                <td><input v-model="v.max" type="text" placeholder="+∞" /></td>
+                                <td>
+                                    <input
+                                        :aria-label="`${tr('opt.min')} ${idx + 1}`"
+                                        v-model="v.min"
+                                        type="text"
+                                        placeholder="−∞"
+                                    />
+                                </td>
+                                <td>
+                                    <input
+                                        :aria-label="`${tr('opt.max')} ${idx + 1}`"
+                                        v-model="v.max"
+                                        type="text"
+                                        placeholder="+∞"
+                                    />
+                                </td>
                                 <td>
                                     <button
                                         type="button"
@@ -624,7 +644,10 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                         <tbody>
                             <tr v-for="(o, idx) in ops" :key="o.id">
                                 <td>
-                                    <select v-model="o.kind">
+                                    <select
+                                        :aria-label="`${tr('opt.kind')} ${idx + 1}`"
+                                        v-model="o.kind"
+                                    >
                                         <option value="rms_spot">
                                             {{ tr('opt.opKind.rms_spot') }}
                                         </option>
@@ -666,6 +689,7 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                                             o.kind === 'edge_thickness'
                                         "
                                         v-model.number="o.surface"
+                                        :aria-label="`${tr('opt.scope')} ${idx + 1}`"
                                     >
                                         <option
                                             v-for="(_, si) in system.surfaces"
@@ -686,6 +710,7 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                                             ].includes(o.kind)
                                         "
                                         v-model.number="o.field_index"
+                                        :aria-label="`${tr('opt.scope')} ${idx + 1}`"
                                     >
                                         <option v-if="o.kind === 'rms_spot'" :value="-1">
                                             {{ tr('opt.allFields') }}
@@ -701,18 +726,27 @@ const fmt = (n: number) => (Math.abs(n) >= 1e-3 || n === 0 ? n.toFixed(5) : n.to
                                     <span v-else class="note">—</span>
                                 </td>
                                 <td>
-                                    <select v-model="o.mode">
+                                    <select
+                                        :aria-label="`${tr('opt.mode')} ${idx + 1}`"
+                                        v-model="o.mode"
+                                    >
                                         <option value="eq">=</option>
                                         <option value="lt">≤</option>
                                         <option value="gt">≥</option>
                                     </select>
                                 </td>
                                 <td>
-                                    <input v-model.number="o.target" type="number" step="any" />
+                                    <input
+                                        :aria-label="`${tr('opt.target')} ${idx + 1}`"
+                                        v-model.number="o.target"
+                                        type="number"
+                                        step="any"
+                                    />
                                 </td>
                                 <td>
                                     <input
                                         v-model.number="o.weight"
+                                        :aria-label="`${tr('opt.weight')} ${idx + 1}`"
                                         type="number"
                                         min="0"
                                         step="any"

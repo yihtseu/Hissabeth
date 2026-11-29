@@ -801,6 +801,19 @@ export interface FieldCurvature {
 /** Huygens PSF shares the FFT PSF shape and adds the pupil lattice size. */
 export interface HuygensPsf extends DiffractionPsf {
     pupil_grid: number;
+    backend?: 'cpu' | 'gpu' | string;
+}
+
+export interface ComputeDeviceInfo {
+    available: boolean;
+    name: string | null;
+    backend: string | null;
+    deviceType: string | null;
+    cpuThreads: number;
+    configured: 'auto' | 'gpu' | 'cpu';
+    effective: 'auto' | 'gpu' | 'cpu';
+    envOverride?: string;
+    reason?: string;
 }
 
 export interface ZernikeTerm {

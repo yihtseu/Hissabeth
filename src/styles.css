@@ -191,7 +191,6 @@ kbd {
 code,
 pre,
 .raw,
-.json-panel textarea,
 .paste,
 .diff-chip {
     font-family: var(--font-mono);
@@ -366,6 +365,17 @@ h4 {
     color: var(--accent);
     border-color: transparent;
 }
+.command-toolbar button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    box-shadow: var(--shadow-sm);
+}
+.command-toolbar button.primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+    background: var(--accent);
+    border-color: var(--accent);
+}
 .command-toolbar [role='separator'] {
     width: 1px;
     height: 18px;
@@ -409,16 +419,21 @@ h4 {
 .doc-rev {
     font-size: 11px;
     color: var(--muted);
-    padding: 1px 6px;
+    padding: 1px 7px;
     border-radius: 99px;
     background: var(--surface);
     border: 1px solid var(--border);
     font-variant-numeric: tabular-nums;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.8;
 }
 .file-pill {
     font-size: 11px;
     padding: 1px 7px;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     background: var(--surface);
     border: 1px solid var(--border);
     color: var(--muted);
@@ -757,36 +772,54 @@ h4 {
 .metrics {
     margin: 0 0 10px;
     border-radius: var(--radius);
-    padding: 10px 4px;
+    padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-    gap: 8px 0;
-    background: var(--panel);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--border);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm);
+    overflow: hidden;
 }
 .metrics > div {
-    padding: 0 14px;
-    border-right: 1px solid var(--border);
-}
-.metrics > div:last-child {
-    border-right: 0;
+    padding: 9px 14px;
+    background: var(--panel);
+    min-width: 0;
 }
 .metrics dt {
     font-size: 11px;
     color: var(--muted);
     font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .metrics dd {
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 600;
     margin: 3px 0 0;
     letter-spacing: -0.01em;
     font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+}
+.metrics .metric-val {
+    white-space: nowrap;
 }
 .metrics small {
-    font-size: 12px;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--muted);
+    margin-left: 3px;
+}
+.metrics .metric-sub {
+    display: block;
+    margin: 2px 0 0;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .metrics-compact {
     display: inline-flex;
@@ -795,10 +828,17 @@ h4 {
     gap: 0;
     margin: 0;
     padding: 2px 4px;
+    background: var(--panel);
     border-radius: var(--radius-sm);
+    overflow: visible;
 }
 .metrics-compact > div {
     padding: 0 10px;
+    background: transparent;
+    border-right: 1px solid var(--border);
+}
+.metrics-compact > div:last-child {
+    border-right: 0;
 }
 .metrics-compact dt {
     font-size: 10px;
@@ -840,7 +880,8 @@ h4 {
     padding: 0 0 8px;
     border: 0;
 }
-.panel svg {
+/* Figures fill the panel; Lucide icons keep their own size. */
+.panel svg:not(.lucide) {
     display: block;
     width: 100%;
     max-height: 440px;
@@ -881,9 +922,9 @@ h4 {
     overflow-wrap: anywhere;
 }
 .problems {
-    margin: 0 0 18px;
-    padding: 12px 14px 12px 32px;
-    border-radius: 2px;
+    margin: 0 0 14px;
+    padding: 10px 14px 10px 30px;
+    border-radius: var(--radius-sm);
 }
 .empty {
     padding: 20px;
@@ -941,38 +982,10 @@ h4 {
 .plain-fieldset:disabled {
     opacity: 0.75;
 }
-.json-panel {
-    padding: 22px;
-}
-.json-panel p {
-    color: var(--muted);
-    line-height: 1.7;
-}
-.json-panel textarea {
-    width: 100%;
-    height: 520px;
-    resize: vertical;
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    padding: 18px;
-    line-height: 1.6;
-}
 .json-error {
     color: var(--danger) !important;
     min-height: 1.7em;
     margin: 6px 0 0;
-}
-.agent {
-    display: grid;
-    grid-template-columns: 160px 100px 1fr;
-    padding: 20px 0;
-    border-top: 1px solid var(--border);
-    gap: 10px;
-}
-.agent code {
-    overflow-wrap: anywhere;
-    color: var(--muted);
 }
 pre {
     white-space: pre-wrap;
@@ -1000,8 +1013,8 @@ pre {
     color: var(--text);
 }
 .field input {
-    border: 1px solid var(--border);
-    border-radius: 2px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
     padding: 6px 8px;
     color: var(--text);
 }
@@ -1012,8 +1025,8 @@ pre {
 .field select,
 .field textarea,
 .subpanel textarea {
-    border: 1px solid var(--border);
-    border-radius: 2px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
     padding: 6px 8px;
     color: var(--text);
     background: var(--panel);
@@ -1035,10 +1048,10 @@ pre {
 }
 .controls select,
 .controls input {
-    padding: 5px;
-    border: 1px solid var(--border);
+    padding: 5px 8px;
+    border: 1px solid var(--border-strong);
     background: var(--panel);
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
 }
 .controls input[type='search'],
 .controls input[type='text'] {
@@ -1228,8 +1241,9 @@ tbody tr.row-selected th {
     padding: 8px 12px 0;
 }
 .rx-edit-toggle {
-    min-height: 22px;
-    padding: 2px 6px;
+    min-height: 24px;
+    padding: 2px 8px;
+    font-size: 11px;
 }
 .rx-input {
     display: inline-flex;
@@ -1380,11 +1394,11 @@ tbody tr.row-selected th {
     font-size: 11px;
     color: var(--muted);
 }
-.svg.zoomable {
+svg.zoomable {
     cursor: grab;
     touch-action: none;
 }
-.svg.zoomable:active {
+svg.zoomable:active {
     cursor: grabbing;
 }
 .optical-viewbar {
@@ -1487,14 +1501,14 @@ tbody tr.row-selected th {
 .report-section {
     margin: 0 20px 14px;
     border: 1px solid var(--border);
-    border-radius: 2px;
+    border-radius: var(--radius);
+    overflow: hidden;
 }
 .report-section > summary {
     cursor: pointer;
     font-weight: 600;
     padding: 10px 12px;
     background: var(--surface);
-    border-radius: 2px;
 }
 .report-section .report-para {
     margin: 8px 12px;
@@ -1606,7 +1620,7 @@ tbody tr.row-selected th {
     padding: 10px 12px;
     background: var(--plot);
     border: 1px solid var(--border);
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
 }
 .sparkline-svg {
     max-width: 440px;
@@ -1624,7 +1638,7 @@ tbody tr.row-selected th {
     display: inline-flex;
     align-items: center;
     padding: 2px 7px;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     font-size: 11px;
     font-weight: 600;
 }
@@ -1707,12 +1721,6 @@ tbody tr.row-selected th {
     gap: 6px;
     margin-top: 8px;
 }
-.transform-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 190px;
-}
 .transform-grid {
     display: grid;
     grid-template-columns: repeat(5, minmax(46px, 1fr));
@@ -1722,17 +1730,6 @@ tbody tr.row-selected th {
     min-width: 0 !important;
     padding: 2px 4px;
     font-size: 11px;
-}
-.transform-flags {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-.transform-flags input[type='checkbox'] {
-    min-width: 0;
-    width: auto;
-    min-height: 0;
 }
 
 /* ---- settings window --------------------------------------------------------------------- */
@@ -1910,7 +1907,7 @@ tbody tr.row-selected th {
         display: none;
     }
     .metrics {
-        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
     .statusbar {
         gap: 10px;
@@ -1920,6 +1917,18 @@ tbody tr.row-selected th {
     }
     .doc-inline strong {
         max-width: 120px;
+    }
+}
+/* Matches App.vue's narrow layout (window width < 800 px): keep project menu and unsaved cue reachable. */
+@media (max-width: 799.98px) {
+    .command-toolbar .secondary-tool,
+    .command-toolbar .toolbar-metrics,
+    .doc-inline strong,
+    .doc-inline .doc-rev {
+        display: none;
+    }
+    .metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 @media (max-width: 600px) {
@@ -1938,11 +1947,6 @@ tbody tr.row-selected th {
         gap: 2px;
         padding: 4px;
         flex-wrap: nowrap;
-    }
-    .command-toolbar .secondary-tool,
-    .command-toolbar .toolbar-metrics,
-    .doc-inline {
-        display: none;
     }
     .command-toolbar [role='separator'] {
         margin: 0 2px;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr, i18n } from '../i18n';
+import { tr } from '../i18n';
 import { usePreferencesStore } from '../stores/preferences';
 import { samplingPreset } from '../preferences';
 import { computed, nextTick, ref, watch } from 'vue';
@@ -447,13 +447,7 @@ const DEFS: Def[] = [
 ];
 
 // Visual selector grouping: geometric aberrations, wavefront & diffraction, Gaussian beam.
-// Category labels have no i18n entries, so both locales live here (i18n files are off-limits).
 type CategoryId = 'geometric' | 'wavefront' | 'gaussian';
-const CATEGORY_LABELS: Record<CategoryId, { en: string; zh: string }> = {
-    geometric: { en: 'Geometric aberrations', zh: '几何像差' },
-    wavefront: { en: 'Wavefront & diffraction', zh: '波前与衍射' },
-    gaussian: { en: 'Gaussian beam', zh: '高斯光束' },
-};
 const CATEGORIES: { id: CategoryId; kinds: AnalysisKind[] }[] = [
     {
         id: 'geometric',
@@ -485,8 +479,7 @@ const CATEGORIES: { id: CategoryId; kinds: AnalysisKind[] }[] = [
 const KIND_CATEGORY = new Map<AnalysisKind, CategoryId>(
     CATEGORIES.flatMap((c) => c.kinds.map((k) => [k, c.id])),
 );
-const categoryLabel = (id: CategoryId): string =>
-    i18n.global.locale.value === 'zh-CN' ? CATEGORY_LABELS[id].zh : CATEGORY_LABELS[id].en;
+const categoryLabel = (id: CategoryId): string => tr(`analysis.categories.${id}`);
 
 const kind = ref<AnalysisKind>('ray_fan');
 const fieldIndex = ref(0);
@@ -513,6 +506,7 @@ const gaussianValid = computed(
         Number.isFinite(gaussianWaist.value) &&
         gaussianWaist.value > 0 &&
         gaussianWaist.value <= 1000 &&
+        Number.isFinite(gaussianWaistZ.value) &&
         Math.abs(gaussianWaistZ.value) <= 1e9 &&
         (kind.value !== 'fiber_coupling' ||
             (Number.isFinite(fiberMfd.value) && fiberMfd.value > 0 && fiberMfd.value <= 1000)),
@@ -649,7 +643,7 @@ const sliceText = (sys: OpticalSystem): string => {
                     return tr('analysis.sliceYMinus');
                 },
             } as Record<string, string>
-        )[slice.value] ?? '+Y maximum'
+        )[slice.value] ?? tr('analysis.sliceYPlus')
     );
 };
 // A stored-field slice must keep addressing an existing field after the prescription changes.
@@ -683,7 +677,7 @@ async function run(): Promise<void> {
     }
     if (isGaussian.value && !gaussianValid.value) {
         outcome.value = null;
-        error.value = '';
+        error.value = tr('analysis.gaussianInvalid');
         return;
     }
     // Everything the response is labeled with is captured here, before dispatch.
@@ -854,7 +848,11 @@ watch(
         </div>
         <div class="analysis-controls">
             <div class="kind-picker">
-                <div class="kind-categories" role="group" :aria-label="tr('analysis.title')">
+                <div
+                    class="kind-categories"
+                    role="group"
+                    :aria-label="tr('analysis.categoryGroup')"
+                >
                     <button
                         v-for="c in categoryButtons"
                         :key="c.id"
@@ -869,7 +867,7 @@ watch(
                 <div
                     class="kind-grid"
                     role="radiogroup"
-                    aria-labelledby="an-title"
+                    :aria-label="tr('analysis.kindGroup')"
                     aria-describedby="an-help"
                 >
                     <button
@@ -890,8 +888,7 @@ watch(
                 </div>
             </div>
             <p v-if="isCurvature && !samplesValid" class="note warn-text" role="status">
-                {{ tr('fragments.fieldSamplesMustBeAWholeNumberFrom') }} {{ CURVATURE_MIN }} to
-                {{ CURVATURE_MAX }}{{ tr('fragments.nothingIsSentUntilItIsValidAndApplied') }}
+                {{ tr('analysis.samplesRange', { min: CURVATURE_MIN, max: CURVATURE_MAX }) }}
             </p>
             <p v-else-if="isCurvature && samplesUnapplied" class="note" role="status">
                 {{ tr('fragments.showing') }} {{ curvatureSamples }}

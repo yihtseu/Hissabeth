@@ -263,15 +263,38 @@ const connPort = ref('reflected');
 const connTo = ref('');
 const templateChoice = ref('mach_zehnder');
 /** Export choice: a blueprint format, coordinates CSV, or the 3-D layout as PDF or PNG. */
-const exportFormat = ref<
+type ExportFormat =
     | BlueprintFormat
     | 'csv'
     | 'layout3d-pdf'
     | 'layout3d-png'
     | 'lines3d'
     | 'lines3d-pdf'
-    | 'lines3d-png'
->('svg');
+    | 'lines3d-png';
+const EXPORT_FORMATS: ExportFormat[] = [
+    'svg',
+    'pdf',
+    'png',
+    'layout3d',
+    'layout3d-pdf',
+    'layout3d-png',
+    'lines3d',
+    'lines3d-pdf',
+    'lines3d-png',
+    'dxf',
+    'stl',
+    'alignment_md',
+    'csv',
+];
+const POLARIZATIONS = [
+    'unpolarized',
+    'horizontal',
+    'vertical',
+    'diagonal45',
+    'right_circular',
+    'left_circular',
+] as const;
+const exportFormat = ref<ExportFormat>('svg');
 /** PNG resolution in pixels per drawing millimetre (4 px/mm ≈ 102 dpi). */
 const exportPxPerMm = ref(4);
 
@@ -535,7 +558,13 @@ function supplyInput(index: number, key: string, fallback: number | undefined): 
     const typed = pendingEntries.value[key];
     const value = typed === undefined || typed === '' ? fallback : Number(typed);
     const bench = ensureDraft();
-    if (!bench || value === undefined || !supplyPending(bench, index, value)) return;
+    if (
+        !bench ||
+        value === undefined ||
+        !Number.isFinite(value) ||
+        !supplyPending(bench, index, value)
+    )
+        return;
     delete pendingEntries.value[key];
     schedulePreview();
 }
@@ -663,6 +692,7 @@ function nextElementId(prefix: string): string {
 }
 
 function snapCoord(value: number, originAxis: number, pitchMm: number): number {
+    if (!validPitch(pitchMm)) return value;
     return originAxis + Math.round((value - originAxis) / pitchMm) * pitchMm;
 }
 
@@ -718,7 +748,7 @@ function addBeamDumpAt(position: Vec3, direction: Vec3, branchName: string): voi
     const yawDeg = (Math.atan2(-direction[1], -direction[0]) * 180) / Math.PI;
     b.elements.push({
         id,
-        label: `Beam Dump (${branchName})`,
+        label: tr('benchLab.beamDumpLabel', { branch: branchName }),
         kind: 'blocker',
         position: [position[0], position[1], position[2]],
         rotation: [0, 0, Number(yawDeg.toFixed(2))],
@@ -812,7 +842,7 @@ function removeConnection(from: string, port: string): void {
 
 const holeDots = computed(() => {
     const b = scene.value;
-    if (!b || plan.value) return [];
+    if (!b || plan.value || !validPitch(b.hole_pitch)) return [];
     const [w, h] = b.table_size;
     const cols = Math.floor(w / b.hole_pitch) + 1;
     const rows = Math.floor(h / b.hole_pitch) + 1;
@@ -1053,8 +1083,9 @@ const floor = computed(() => {
 });
 const grid = computed(() => {
     const b = scene.value;
-    if (!b) return [];
+    if (!b || !validPitch(b.hole_pitch)) return [];
     const [w, h] = b.table_size;
+    if (!Number.isFinite(w) || !Number.isFinite(h)) return [];
     const [x, y, z] = b.origin;
     const step = b.hole_pitch * Math.max(1, Math.ceil(Math.max(w, h) / b.hole_pitch / 60));
     const lines: Vec3[][] = [];
@@ -1096,9 +1127,20 @@ const gaussianPolygons = computed(() => {
         .filter(Boolean);
 });
 
+/** A number input's value, or `current` when the field is blank or not a finite number. */
+function readNumber<T>(event: Event, current: T): number | T {
+    const text = (event.target as HTMLInputElement).value.trim();
+    const value = Number(text);
+    return text !== '' && Number.isFinite(value) ? value : current;
+}
+/** Hole pitch the grid and snapping can step by; a bad pitch from an imported file must not hang them. */
+function validPitch(pitchMm: number): boolean {
+    return Number.isFinite(pitchMm) && pitchMm > 0;
+}
+
 function setRotation(element: BenchElement, axis: 0 | 1 | 2, event: Event): void {
     if (!element.rotation) return;
-    element.rotation[axis] = Number((event.target as HTMLInputElement).value);
+    element.rotation[axis] = readNumber(event, element.rotation[axis]);
     schedulePreview();
 }
 
@@ -1499,7 +1541,9 @@ defineExpose({ saveBench, discardBench, locate });
                     ● {{ tr('statusbar.draft') }}
                 </span>
 
-                <select v-model="templateChoice" aria-label="Lab template">
+                <span class="bench-sep" aria-hidden="true"></span>
+
+                <select v-model="templateChoice" :aria-label="tr('benchLab.templateAria')">
                     <option v-for="tpl in TEMPLATES" :key="tpl" :value="tpl">
                         {{ tr('benchLab.templates.' + tpl) }}
                     </option>
@@ -1507,6 +1551,8 @@ defineExpose({ saveBench, discardBench, locate });
                 <button type="button" :disabled="!online" @click="loadTemplate(templateChoice)">
                     <Sparkles :size="13" /> {{ tr('benchLab.loadTemplate') }}
                 </button>
+
+                <span class="bench-sep" aria-hidden="true"></span>
 
                 <button type="button" :disabled="!online" @click="runAutoAim">
                     <Crosshair :size="13" /> {{ tr('benchLab.autoAim') }}
@@ -1537,20 +1583,12 @@ defineExpose({ saveBench, discardBench, locate });
                     <RotateCcw :size="13" /> {{ tr('app.revert') }}
                 </button>
 
-                <select v-model="exportFormat" aria-label="Export format">
-                    <option value="svg">Blueprint SVG (1:1)</option>
-                    <option value="pdf">Blueprint PDF (print at 100%)</option>
-                    <option value="png">Blueprint PNG</option>
-                    <option value="layout3d">3D layout SVG</option>
-                    <option value="layout3d-pdf">3D layout PDF</option>
-                    <option value="layout3d-png">3D layout PNG</option>
-                    <option value="lines3d">3D hidden-line SVG</option>
-                    <option value="lines3d-pdf">3D hidden-line PDF</option>
-                    <option value="lines3d-png">3D hidden-line PNG</option>
-                    <option value="dxf">AutoCAD DXF</option>
-                    <option value="stl">3D CAD STL</option>
-                    <option value="alignment_md">Lab SOP (Markdown)</option>
-                    <option value="csv">Coordinates CSV</option>
+                <span class="bench-sep" aria-hidden="true"></span>
+
+                <select v-model="exportFormat" :aria-label="tr('benchLab.exportFormatAria')">
+                    <option v-for="f in EXPORT_FORMATS" :key="f" :value="f">
+                        {{ tr(`benchLab.exportFormats.${f}`) }}
+                    </option>
                 </select>
                 <label v-if="exportFormat.endsWith('png')" class="export-resolution">
                     <input
@@ -1559,7 +1597,7 @@ defineExpose({ saveBench, discardBench, locate });
                         min="0.5"
                         max="40"
                         step="0.5"
-                        aria-label="PNG resolution (px/mm)"
+                        :aria-label="tr('benchLab.pngResolutionAria')"
                     />
                     px/mm
                 </label>
@@ -1608,7 +1646,7 @@ defineExpose({ saveBench, discardBench, locate });
                         <button
                             type="button"
                             class="small"
-                            aria-label="Zoom in"
+                            :aria-label="tr('chat.figureZoomIn')"
                             @click="zoom = Math.min(8, zoom * 1.2)"
                         >
                             <ZoomIn :size="12" />
@@ -1616,7 +1654,7 @@ defineExpose({ saveBench, discardBench, locate });
                         <button
                             type="button"
                             class="small"
-                            aria-label="Zoom out"
+                            :aria-label="tr('chat.figureZoomOut')"
                             @click="zoom = Math.max(0.15, zoom / 1.2)"
                         >
                             <ZoomOut :size="12" />
@@ -2207,9 +2245,7 @@ defineExpose({ saveBench, discardBench, locate });
                                 :readonly="!!selectedStage"
                                 :value="entity.position[0]"
                                 @change="
-                                    entity.position[0] = Number(
-                                        ($event.target as HTMLInputElement).value,
-                                    );
+                                    entity.position[0] = readNumber($event, entity.position[0]);
                                     schedulePreview();
                                 "
                             />
@@ -2222,9 +2258,7 @@ defineExpose({ saveBench, discardBench, locate });
                                 :readonly="!!selectedStage"
                                 :value="entity.position[1]"
                                 @change="
-                                    entity.position[1] = Number(
-                                        ($event.target as HTMLInputElement).value,
-                                    );
+                                    entity.position[1] = readNumber($event, entity.position[1]);
                                     schedulePreview();
                                 "
                             />
@@ -2238,9 +2272,7 @@ defineExpose({ saveBench, discardBench, locate });
                                 :title="zLocked ? tr('bench.zFromLayer') : undefined"
                                 :value="entity.position[2]"
                                 @change="
-                                    entity.position[2] = Number(
-                                        ($event.target as HTMLInputElement).value,
-                                    );
+                                    entity.position[2] = readNumber($event, entity.position[2]);
                                     schedulePreview();
                                 "
                             />
@@ -2376,7 +2408,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     />
                                 </label>
                                 <label>
-                                    Roll (°)
+                                    {{ tr('bench.roll') }} (°)
                                     <input
                                         type="number"
                                         step="1"
@@ -2386,7 +2418,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     />
                                 </label>
                                 <label>
-                                    Pitch (°)
+                                    {{ tr('bench.pitch') }} (°)
                                     <input
                                         type="number"
                                         step="1"
@@ -2396,7 +2428,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     />
                                 </label>
                                 <label>
-                                    Yaw (°)
+                                    {{ tr('bench.yaw') }} (°)
                                     <input
                                         type="number"
                                         step="1"
@@ -2414,9 +2446,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     min="0.5"
                                     :value="entity.aperture"
                                     @change="
-                                        entity.aperture = Number(
-                                            ($event.target as HTMLInputElement).value,
-                                        );
+                                        entity.aperture = readNumber($event, entity.aperture);
                                         schedulePreview();
                                     "
                                 />
@@ -2428,8 +2458,9 @@ defineExpose({ saveBench, discardBench, locate });
                                     step="5"
                                     :value="entity.focal_length"
                                     @change="
-                                        entity.focal_length = Number(
-                                            ($event.target as HTMLInputElement).value,
+                                        entity.focal_length = readNumber(
+                                            $event,
+                                            entity.focal_length,
                                         );
                                         schedulePreview();
                                     "
@@ -2442,8 +2473,9 @@ defineExpose({ saveBench, discardBench, locate });
                                     step="0.25"
                                     :value="entity.retardance_waves ?? 0.5"
                                     @change="
-                                        entity.retardance_waves = Number(
-                                            ($event.target as HTMLInputElement).value,
+                                        entity.retardance_waves = readNumber(
+                                            $event,
+                                            entity.retardance_waves,
                                         );
                                         schedulePreview();
                                     "
@@ -2458,8 +2490,9 @@ defineExpose({ saveBench, discardBench, locate });
                                     step="5"
                                     :value="entity.fast_axis_deg ?? 0"
                                     @change="
-                                        entity.fast_axis_deg = Number(
-                                            ($event.target as HTMLInputElement).value,
+                                        entity.fast_axis_deg = readNumber(
+                                            $event,
+                                            entity.fast_axis_deg,
                                         );
                                         schedulePreview();
                                     "
@@ -2473,8 +2506,9 @@ defineExpose({ saveBench, discardBench, locate });
                                     min="1"
                                     :value="entity.extinction_ratio ?? 1000"
                                     @change="
-                                        entity.extinction_ratio = Number(
-                                            ($event.target as HTMLInputElement).value,
+                                        entity.extinction_ratio = readNumber(
+                                            $event,
+                                            entity.extinction_ratio,
                                         );
                                         schedulePreview();
                                     "
@@ -2515,9 +2549,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     step="1"
                                     :value="entity.wavelength"
                                     @change="
-                                        entity.wavelength = Number(
-                                            ($event.target as HTMLInputElement).value,
-                                        );
+                                        entity.wavelength = readNumber($event, entity.wavelength);
                                         schedulePreview();
                                     "
                                 />
@@ -2543,9 +2575,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     min="0.01"
                                     :value="entity.waist ?? entity.beam_radius"
                                     @change="
-                                        entity.waist = Number(
-                                            ($event.target as HTMLInputElement).value,
-                                        );
+                                        entity.waist = readNumber($event, entity.waist);
                                         schedulePreview();
                                     "
                                 />
@@ -2558,9 +2588,7 @@ defineExpose({ saveBench, discardBench, locate });
                                     min="1"
                                     :value="entity.m2 ?? 1"
                                     @change="
-                                        entity.m2 = Number(
-                                            ($event.target as HTMLInputElement).value,
-                                        );
+                                        entity.m2 = readNumber($event, entity.m2);
                                         schedulePreview();
                                     "
                                 />
@@ -2575,12 +2603,9 @@ defineExpose({ saveBench, discardBench, locate });
                                         )
                                     "
                                 >
-                                    <option value="unpolarized">Unpol</option>
-                                    <option value="horizontal">H (0°)</option>
-                                    <option value="vertical">V (90°)</option>
-                                    <option value="diagonal45">45°</option>
-                                    <option value="right_circular">RHC</option>
-                                    <option value="left_circular">LHC</option>
+                                    <option v-for="p in POLARIZATIONS" :key="p" :value="p">
+                                        {{ tr(`benchLab.polarizations.${p}`) }}
+                                    </option>
                                 </select>
                             </label>
                         </template>
@@ -2632,8 +2657,8 @@ defineExpose({ saveBench, discardBench, locate });
                     </template>
                     <p v-else class="note">{{ tr('bench.selectHelp') }}</p>
                 </section>
-                <BenchCollections :bench="scene" @change="schedulePreview()" />
             </div>
+            <BenchCollections :bench="scene" @change="schedulePreview()" />
 
             <!-- LAB ENGINEERING STUDIO SUB-PANEL -->
             <BenchLabPanel
@@ -2693,9 +2718,27 @@ defineExpose({ saveBench, discardBench, locate });
 .bench-controls {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     flex-wrap: wrap;
     margin-bottom: 10px;
+    padding: 6px 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+}
+.bench-controls button,
+.bench-controls select {
+    font-size: 12px;
+    min-height: 26px;
+    padding: 3px 8px;
+}
+.bench-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--border);
+    margin: 0 2px;
+    flex: none;
 }
 .bench-count {
     margin-left: auto;
@@ -2812,8 +2855,8 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench button[aria-pressed='true'] {
     color: var(--accent);
-    background: var(--hover);
-    outline: 1px solid var(--accent);
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 .bench-stage {
     min-width: 0;
@@ -2996,13 +3039,13 @@ defineExpose({ saveBench, discardBench, locate });
     font-style: italic;
 }
 .plan-labels text.pass {
-    fill: var(--success, #26734d);
+    fill: var(--positive);
 }
 .plan-labels text.fail {
     fill: var(--danger);
 }
 .plan-labels text.indeterminate {
-    fill: #b54708;
+    fill: var(--warning);
 }
 .plan-labels text.zone,
 .plan-labels text.stage {
@@ -3196,28 +3239,37 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench-ledger {
     display: flex;
-    gap: 10px;
+    gap: 10px 18px;
     flex-wrap: wrap;
-    padding: 10px;
+    padding: 8px 12px;
     border-top: 1px solid var(--border);
+    background: var(--panel);
     font-size: 11px;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
 }
 .bench-ledger span {
     display: grid;
-    gap: 4px;
+    gap: 2px;
 }
 .bench-ledger b {
     font-size: 13px;
+    color: var(--text);
 }
 .bench-branch {
     display: flex;
     gap: 8px;
-    margin: 0 10px 10px;
+    margin: 0;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
     align-items: center;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--muted);
 }
 .bench-branch select {
-    width: 100%;
+    flex: 1;
     min-width: 0;
 }
 .bench-map-list {
