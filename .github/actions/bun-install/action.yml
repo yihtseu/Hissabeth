@@ -1,0 +1,17 @@
+name: Install Bun dependencies
+description: Set up Bun, restore its package cache keyed on bun.lock, and install frontend dependencies.
+
+runs:
+    using: composite
+    steps:
+        - uses: oven-sh/setup-bun@v2
+        - name: Restore Bun package cache
+          uses: actions/cache@v6
+          with:
+              path: ~/.bun/install/cache
+              key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+              restore-keys: |
+                  bun-${{ runner.os }}-${{ runner.arch }}-
+        - name: Install frontend dependencies
+          shell: bash
+          run: bun install --frozen-lockfile

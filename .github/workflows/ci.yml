@@ -8,6 +8,9 @@ on:
 permissions:
     contents: read
 
+env:
+    CARGO_TERM_COLOR: always
+
 concurrency:
     group: ci-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -31,15 +34,14 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
             - name: Test Rust library
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib
             - name: Test headless bench script
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test batch_script
-            - uses: oven-sh/setup-bun@v2
+            - uses: ./.github/actions/bun-install
             - name: Build desktop assets
-              run: |
-                  bun install --frozen-lockfile
-                  bun run build
+              run: bun run build
             - uses: taiki-e/install-action@v2
               with:
                   tool: cargo-about
@@ -54,6 +56,35 @@ jobs:
             - name: Check desktop application
               run: cargo check --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
 
+    macos:
+        runs-on: macos-latest
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Fetch optical project test fixtures
+              uses: actions/checkout@v7
+              with:
+                  repository: heterophyllus/Geopter
+                  ref: 0edfbf52fcf0e3fc660e5ae33c354fd7a6be80d7
+                  path: reference/upstream
+                  sparse-checkout: example
+                  persist-credentials: false
+            - uses: dtolnay/rust-toolchain@stable
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
+            - name: Test Rust library
+              run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib
+            - name: Test headless bench script
+              run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test batch_script
+            - uses: ./.github/actions/bun-install
+            - name: Build desktop assets
+              run: bun run build
+            - name: Check desktop application
+              run: cargo check --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+
     mcp:
         runs-on: ubuntu-latest
         steps:
@@ -64,6 +95,7 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
             - name: Build the headless broker and relay
               run: cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin hissabeth --target-dir src-tauri/target
             - name: Test MCP transport and workspace recovery
@@ -95,6 +127,7 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
             - name: Run reference cases in-process and through the headless CLI
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test oracle oracle_ -- --include-ignored --nocapture
 
@@ -104,8 +137,7 @@ jobs:
             - uses: actions/checkout@v7
               with:
                   persist-credentials: false
-            - uses: oven-sh/setup-bun@v2
-            - run: bun install --frozen-lockfile
+            - uses: ./.github/actions/bun-install
             - run: bun run typecheck
             - run: bun run test
             - run: bun run lint
