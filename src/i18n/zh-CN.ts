@@ -50,7 +50,22 @@ export default {
         chatgptUsingPlan: 'ChatGPT 请求使用你的 ChatGPT 套餐用量。',
         chatgptChooseModel: '选择模型',
         chatgptNoModels: 'ChatGPT 未返回可选模型。你可以输入模型 ID。',
-        chatgptRuntime: '请安装 Node.js 22 或更高版本以使用 ChatGPT。',
+        chatgptInstall: '安装 ChatGPT 组件',
+        chatgptInstalling: '正在安装 ChatGPT 组件…',
+        chatgptInstallNotice:
+            '使用 ChatGPT 登录需要 OpenAI 的 Sign in with ChatGPT DevKit。Hissabeth 不包含、不转发它；安装由本机直接从 GitHub 上的 OpenAI 仓库和 npm 获取，不经过任何第三方。',
+        chatgptInstallTerms:
+            '该组件以 OpenAI 的非商业许可证发布，使用须符合其许可范围，由你自行负责。',
+        chatgptInstallLicense: '阅读许可证',
+        chatgptInstallAccept: '我已阅读许可证，并将按其条款安装和使用。',
+        chatgptLicenseFailed: '无法打开许可证页面。',
+        chatgptNodeMissing:
+            '未检测到 Node.js 或 Bun。使用 ChatGPT 需要 Node.js 22 或更高版本（或 Bun）：请从 nodejs.org 安装 Node.js（安装包自带 npm），然后点“重新检测”。',
+        chatgptNodeOld:
+            '检测到 Node.js {version}，使用 ChatGPT 需要 22 或更高版本。请从 nodejs.org 升级，或安装 Bun，然后点“重新检测”。',
+        chatgptNpmMissing:
+            '已检测到 Node.js，但没有找到 npm，无法安装 ChatGPT 组件。npm 随 nodejs.org 的 Node.js 安装包提供；装好后点“重新检测”。',
+        chatgptNodeSiteFailed: '无法打开 nodejs.org。',
         chatgptStopped: '已停止。',
         chatgptContext:
             '当前对话的消息会发给 ChatGPT。需要操作光学工作区时，请选择 Codex 或 Claude。',
@@ -70,7 +85,7 @@ export default {
         defaultModel: '使用助手默认模型',
         new: '新建对话',
         connections: '外部助手连接',
-        runtime: '请安装 Node.js 22 或更高版本及所选助手 CLI，并完成认证。',
+        runtime: '请安装 Node.js 22 或更高版本（或 Bun）及所选助手 CLI，并完成认证。',
         detect: '重新检测',
         dirty: '请先应用或撤销处方草稿，再发送消息。',
         transcript: '对话与工具活动',

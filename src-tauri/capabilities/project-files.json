@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "project-files",
-  "description": "Choose project paths and read selected project files in the workbench.",
+  "description": "Choose project and export paths, read selected project files and write chosen export files in the workbench.",
   "windows": ["main"],
   "permissions": [
     "dialog:allow-open",
     "dialog:allow-save",
-    "fs:allow-read-text-file"
+    "fs:allow-read-text-file",
+    "fs:allow-write-text-file"
   ]
 }

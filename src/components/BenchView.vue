@@ -20,7 +20,9 @@ import {
     ZoomIn,
     ZoomOut,
 } from 'lucide-vue-next';
-import { callTool, errorMessage, settleArtifact } from '../api';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { writeTextFile } from '@tauri-apps/plugin-fs';
+import { callTool, errorMessage, inDesktop, settleArtifact } from '../api';
 import { tr } from '../i18n';
 import {
     benchPorts,
@@ -1368,6 +1370,17 @@ function downloadBlob(content: BlobPart, filename: string, mime: string): void {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Asks where to save `filename`, keeping its extension; null when the dialog is cancelled. */
+async function pickSavePath(filename: string): Promise<string | null> {
+    const extension = filename.slice(filename.lastIndexOf('.') + 1);
+    const chosen = await saveDialog({
+        defaultPath: filename,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    if (!chosen) return null;
+    return chosen.toLowerCase().endsWith(`.${extension}`) ? chosen : `${chosen}.${extension}`;
+}
+
 async function exportDeliverable(): Promise<void> {
     const input = labInput.value;
     if (!props.online || !input.bench) return;
@@ -1419,11 +1432,15 @@ async function exportDeliverable(): Promise<void> {
                     '',
                 ]),
             ];
-            downloadBlob(
-                rows.map((r) => r.map(cell).join(',')).join('\r\n'),
-                'optical-assembly.csv',
-                'text/csv',
-            );
+            const csv = rows.map((r) => r.map(cell).join(',')).join('\r\n');
+            if (!inDesktop()) {
+                downloadBlob(csv, 'optical-assembly.csv', 'text/csv');
+                return;
+            }
+            const chosen = await pickSavePath('optical-assembly.csv');
+            if (!chosen) return;
+            await writeTextFile(chosen, csv);
+            statusMsg.value = tr('benchLab.exported', { file: chosen });
             return;
         }
         const choice = exportFormat.value;
@@ -1461,6 +1478,13 @@ async function exportDeliverable(): Promise<void> {
         const drawing = ['svg', 'pdf', 'png', 'layout3d'].includes(format);
         if (drawing && (input !== labInput.value || status.revision !== input.revision)) {
             error.value = tr('benchLab.revisionChanged');
+            return;
+        }
+        if (inDesktop() && status.filename) {
+            const chosen = await pickSavePath(status.filename);
+            if (!chosen) return;
+            const saved = await callTool('artifact_export', { id, path: chosen });
+            statusMsg.value = tr('benchLab.exported', { file: saved.path });
             return;
         }
         const out = await callTool('artifact_fetch', { id });

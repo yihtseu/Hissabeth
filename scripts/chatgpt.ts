@@ -1,10 +1,12 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { BridgeEvent } from './agent-bridge';
 import type { AgentModelInfo } from './agent-models';
+import { installChatGPT } from './chatgpt-install';
 
 type Session = {
     status: 'disconnected' | 'connected' | 'reauth_required';
@@ -12,6 +14,8 @@ type Session = {
     profileId?: string;
     identity?: { name?: string; email?: string };
     error?: { message: string };
+    /** False while the DevKit has yet to be installed on this computer. */
+    installed?: boolean;
 };
 
 interface CredentialEncryption {
@@ -65,7 +69,7 @@ function readKey(encoded: string | null | undefined): Buffer {
 async function openClient(runtime: string, storageDir: string): Promise<ChatGPTClient> {
     const sdkPath = join(runtime, 'sdk.mjs');
     await access(sdkPath).catch(() => {
-        throw new Error('Install the ChatGPT DevKit with bun run setup:chatgpt.');
+        throw new Error('The ChatGPT component is not installed.');
     });
     const require = createRequire(pathToFileURL(sdkPath));
     const { AsyncEntry } = require('@napi-rs/keyring') as {
@@ -76,7 +80,7 @@ async function openClient(runtime: string, storageDir: string): Promise<ChatGPTC
         ) => KeyringEntry;
     };
     const entry = () =>
-        new AsyncEntry('cn.ac.yizhou.hissabeth', 'chatgpt-encryption', {
+        new AsyncEntry('org.hissabeth.desktop', 'chatgpt-encryption', {
             linux: { store: 'secret-service' },
         });
     const credentialEncryption: CredentialEncryption = {
@@ -113,7 +117,7 @@ async function openClient(runtime: string, storageDir: string): Promise<ChatGPTC
     const { createChatGPT } = (await import(pathToFileURL(sdkPath).href)) as ChatGPTModule;
     return createChatGPT({
         appName: 'Hissabeth',
-        appId: 'cn.ac.yizhou.hissabeth',
+        appId: 'org.hissabeth.desktop',
         redirectPort: 0,
         storageDir,
         sendHostId: true,
@@ -126,6 +130,9 @@ export async function chatGPTAccount(
     storage: string,
     action: string,
 ): Promise<Session> {
+    if (action === 'install') await installChatGPT(runtime);
+    else if (action === 'status' && !existsSync(join(runtime, 'sdk.mjs')))
+        return { status: 'disconnected', sharing: false, installed: false };
     const client = await openClient(runtime, storage);
     if (action === 'sign-in' || action === 'enable-plan') {
         await client.signIn({

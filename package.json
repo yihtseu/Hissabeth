@@ -17,7 +17,6 @@
         "lint:fix": "oxlint --fix",
         "format": "oxfmt",
         "format:check": "oxfmt --check",
-        "setup:chatgpt": "bun scripts/setup-chatgpt.mjs",
         "build:agent": "bun build scripts/agent-bridge.ts --target=node --outfile=dist/agent-bridge.mjs",
         "licenses": "bun run licenses:rust && bun run licenses:javascript",
         "licenses:rust": "cargo about generate --format json --frozen --fail -m src-tauri/Cargo.toml | jq -f scripts/licenses/rust.jq > src/assets/licenses-rust.json",

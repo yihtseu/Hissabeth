@@ -53,7 +53,23 @@ export default {
         chatgptUsingPlan: 'ChatGPT requests use your ChatGPT plan.',
         chatgptChooseModel: 'Choose a model',
         chatgptNoModels: 'ChatGPT returned no models. You can enter a model ID.',
-        chatgptRuntime: 'Install Node.js 22 or later to use ChatGPT.',
+        chatgptInstall: 'Install the ChatGPT component',
+        chatgptInstalling: 'Installing the ChatGPT component…',
+        chatgptInstallNotice:
+            "Signing in with ChatGPT needs OpenAI's Sign in with ChatGPT DevKit. Hissabeth does not include or redistribute it; this computer fetches it directly from OpenAI's repository on GitHub and from npm, with no third party in between.",
+        chatgptInstallTerms:
+            'OpenAI publishes the component under its noncommercial license. Using it within that license is your responsibility.',
+        chatgptInstallLicense: 'Read the license',
+        chatgptInstallAccept:
+            'I have read the license and will install and use the component under its terms.',
+        chatgptLicenseFailed: 'Could not open the license page.',
+        chatgptNodeMissing:
+            'Neither Node.js nor Bun was found. ChatGPT needs Node.js 22 or later, or Bun: install Node.js from nodejs.org (the installer includes npm), then choose Detect again.',
+        chatgptNodeOld:
+            'Found Node.js {version}; ChatGPT needs 22 or later. Upgrade from nodejs.org or install Bun, then choose Detect again.',
+        chatgptNpmMissing:
+            'Node.js was found, but npm was not, so the ChatGPT component cannot be installed. npm comes with the Node.js installer from nodejs.org; install it, then choose Detect again.',
+        chatgptNodeSiteFailed: 'Could not open nodejs.org.',
         chatgptStopped: 'Stopped.',
         chatgptContext:
             'ChatGPT receives the messages in this conversation. For workspace tools, select Codex or Claude.',
@@ -74,7 +90,7 @@ export default {
         new: 'New conversation',
         connections: 'Agent connections',
         runtime:
-            'Install Node.js 22 or later and the selected agent CLI. Configure its authentication before sending.',
+            'Install Node.js 22 or later (or Bun) and the selected agent CLI. Configure its authentication before sending.',
         detect: 'Detect again',
         dirty: 'Apply or revert the prescription draft before sending a message.',
         transcript: 'Conversation and tool activity',

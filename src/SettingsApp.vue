@@ -234,7 +234,7 @@ void detect();
 
 <template>
     <div class="settings-app">
-        <header class="settings-heading">
+        <header class="settings-heading tw:items-center">
             <Settings2 :size="18" />
             <h1>{{ tr('settings.title') }}</h1>
             <span>{{ tr('settings.subtitle') }}</span>

@@ -177,7 +177,7 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
 
 <template>
     <div class="settings-app glass-app">
-        <header class="settings-heading">
+        <header class="settings-heading tw:items-center">
             <Library :size="18" />
             <h1>{{ tr('glass.title') }}</h1>
             <span>{{ tr('glass.subtitle') }}</span>

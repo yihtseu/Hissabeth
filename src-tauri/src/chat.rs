@@ -233,8 +233,57 @@ fn read_figure(dir: &std::path::Path, file: &str) -> Result<String, String> {
         std::fs::read(dir.join(file)).map_err(|e| format!("Read chat figure {file}: {e}"))?;
     Ok(crate::optics::blueprint_render::base64(&bytes))
 }
+/// The JavaScript runtime that runs the agent bridge, with the version when it
+/// is Node.js: Node.js 22 or later, else Bun, else whatever Node.js there is.
+fn js_runtime() -> Option<(PathBuf, Option<String>)> {
+    let node = agents::executable("node").map(|node| {
+        let version = agents::run(Command::new(&node).arg("--version"))
+            .ok()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .trim_start_matches('v')
+                    .to_string()
+            })
+            .filter(|version| !version.is_empty());
+        (node, version)
+    });
+    let current = |version: &Option<String>| {
+        version
+            .as_deref()
+            .and_then(|version| version.split('.').next()?.parse::<u32>().ok())
+            .is_none_or(|major| major >= 22)
+    };
+    match node {
+        Some((node, version)) if current(&version) => Some((node, version)),
+        old => agents::executable("bun").map(|bun| (bun, None)).or(old),
+    }
+}
+
+const NO_JS_RUNTIME: &str = "Install Node.js 22 or later, or Bun, to use built-in chat";
+
 pub fn runtime() -> Value {
-    json!({"node": agents::executable("node"), "agents": agents::detect()})
+    let (js, node_version) = js_runtime().unzip();
+    // What installing the ChatGPT component looks for, as in scripts/chatgpt-install.ts:
+    // the npm beside the runtime, else npm, bun or pnpm on PATH.
+    let packages = js
+        .as_ref()
+        .and_then(|js| js.canonicalize().ok())
+        .and_then(|js| js.parent().map(PathBuf::from))
+        .is_some_and(|dir| {
+            ["node_modules", "../lib/node_modules"]
+                .iter()
+                .any(|modules| dir.join(modules).join("npm/bin/npm-cli.js").is_file())
+        })
+        || ["npm", "bun", "pnpm"]
+            .iter()
+            .any(|name| agents::executable(name).is_some());
+    json!({
+        "js": js,
+        "node_version": node_version.flatten(),
+        "packages": packages,
+        "agents": agents::detect(),
+    })
 }
 fn bridge_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
@@ -267,7 +316,7 @@ fn chatgpt_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
 
 fn chatgpt_command(app: &tauri::AppHandle, action: &str) -> Result<Value, String> {
     let (runtime, storage) = chatgpt_paths(app)?;
-    let node = agents::executable("node").ok_or("Install Node.js 22 or later to use ChatGPT")?;
+    let node = js_runtime().ok_or(NO_JS_RUNTIME)?.0;
     let output = Command::new(node)
         .arg(bridge_path(app)?)
         .args(["--chatgpt", action])
@@ -285,7 +334,7 @@ pub fn account(app: &tauri::AppHandle, state: &State, action: &str) -> Result<Va
     if action == "status" {
         return chatgpt_command(app, action);
     }
-    if !matches!(action, "sign-in" | "enable-plan" | "disconnect") {
+    if !matches!(action, "install" | "sign-in" | "enable-plan" | "disconnect") {
         return Err("Unknown ChatGPT account action".into());
     }
     {
@@ -309,7 +358,7 @@ pub fn models(app: tauri::AppHandle, provider: Provider) -> Result<Value, String
     }
     let executable =
         agents::executable(provider.name()).ok_or("Install the selected agent CLI first")?;
-    let node = agents::executable("node").ok_or("Install Node.js to read agent models")?;
+    let node = js_runtime().ok_or(NO_JS_RUNTIME)?.0;
     let output = agents::run(
         Command::new(node)
             .arg(bridge_path(&app)?)
@@ -348,8 +397,7 @@ pub fn start(
     if request.provider == Provider::Chatgpt && request.model.trim().is_empty() {
         return Err("Select a ChatGPT model first".into());
     }
-    let node =
-        agents::executable("node").ok_or("Install Node.js 22 or later to use built-in chat")?;
+    let node = js_runtime().ok_or(NO_JS_RUNTIME)?.0;
     let bridge = bridge_path(&app)?;
     let workspace = service::data_dir();
     let mut chat = state.lock().map_err(|e| e.to_string())?;

@@ -19,6 +19,8 @@ interface ChatGPTSession {
     sharing: boolean;
     identity?: { name?: string; email?: string };
     error?: { message: string };
+    /** False while the ChatGPT component has yet to be installed on this computer. */
+    installed?: boolean;
 }
 
 export interface AgentModel {
@@ -160,7 +162,15 @@ export const useChatStore = defineStore('chat', () => {
     const error = ref('');
     const storageError = ref('');
     const loaded = ref(false);
-    const runtime = ref<{ node: string | null; agents: AgentInfo[] } | null>(null);
+    const runtime = ref<{
+        /** The Node.js or Bun that runs the agent bridge. */
+        js: string | null;
+        /** As `node --version` prints it, without the leading v; null under Bun. */
+        node_version: string | null;
+        /** Whether npm, bun or pnpm can install the ChatGPT component. */
+        packages: boolean;
+        agents: AgentInfo[];
+    } | null>(null);
     const account = ref<ChatGPTSession | null>(null);
     const accountAction = ref('');
     const accountError = ref('');
@@ -222,7 +232,7 @@ export const useChatStore = defineStore('chat', () => {
     const ready = computed(
         () =>
             loaded.value &&
-            !!runtime.value?.node &&
+            !!runtime.value?.js &&
             (provider.value === 'chatgpt'
                 ? !!account.value?.sharing && !!model.value.trim() && !accountAction.value
                 : !!runtime.value.agents.find((agent) => agent.name === provider.value)?.installed),
@@ -235,7 +245,7 @@ export const useChatStore = defineStore('chat', () => {
         }
     }
     async function updateAccount(
-        action: 'status' | 'sign-in' | 'enable-plan' | 'disconnect' = 'status',
+        action: 'status' | 'install' | 'sign-in' | 'enable-plan' | 'disconnect' = 'status',
     ): Promise<void> {
         if (accountAction.value) return;
         accountAction.value = action;

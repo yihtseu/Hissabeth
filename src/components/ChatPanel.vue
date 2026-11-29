@@ -116,6 +116,35 @@ async function openUsage(): Promise<void> {
         chat.accountError = tr('chat.chatgptUsageFailed');
     }
 }
+const installAccepted = ref(false);
+/** What the selected provider still needs on this computer, or nothing. */
+const runtimeNotice = computed(() => {
+    const runtime = chat.runtime;
+    if (!runtime) return '';
+    if (!isChatGPT.value)
+        return runtime.js && runtime.agents.find((agent) => agent.name === chat.provider)?.installed
+            ? ''
+            : tr('chat.runtime');
+    if (!runtime.js) return tr('chat.chatgptNodeMissing');
+    if (runtime.node_version && parseInt(runtime.node_version, 10) < 22)
+        return tr('chat.chatgptNodeOld', { version: runtime.node_version });
+    if (chat.account?.installed === false && !runtime.packages) return tr('chat.chatgptNpmMissing');
+    return '';
+});
+async function openNode(): Promise<void> {
+    try {
+        await openUrl('https://nodejs.org/');
+    } catch {
+        chat.accountError = tr('chat.chatgptNodeSiteFailed');
+    }
+}
+async function openLicense(): Promise<void> {
+    try {
+        await openUrl('https://github.com/openai/sign-in-with-chatgpt-devkit/blob/HEAD/LICENSE');
+    } catch {
+        chat.accountError = tr('chat.chatgptLicenseFailed');
+    }
+}
 async function send(): Promise<void> {
     if (blocked.value) return;
     await chat.send();
@@ -309,13 +338,51 @@ onMounted(async () => {
             </div>
 
             <div v-if="isChatGPT" class="chat-account">
-                <div class="chat-account-actions">
+                <div
+                    v-if="chat.account?.installed === false"
+                    class="tw:grid tw:justify-items-start tw:gap-1.5 tw:text-xs tw:leading-relaxed"
+                >
+                    <p class="tw:m-0">{{ tr('chat.chatgptInstallNotice') }}</p>
+                    <p class="tw:m-0">
+                        {{ tr('chat.chatgptInstallTerms') }}
+                        <button
+                            type="button"
+                            class="tw:min-h-0 tw:border-0 tw:bg-transparent tw:p-0 tw:text-accent tw:underline-offset-2 tw:hover:underline"
+                            @click="openLicense"
+                        >
+                            {{ tr('chat.chatgptInstallLicense') }}
+                        </button>
+                    </p>
+                    <label class="tw:flex tw:items-start tw:gap-2 tw:font-semibold">
+                        <input
+                            v-model="installAccepted"
+                            type="checkbox"
+                            class="tw:mt-0.5 tw:h-3.5 tw:min-h-0 tw:w-3.5 tw:flex-none tw:accent-accent"
+                        />
+                        <span>{{ tr('chat.chatgptInstallAccept') }}</span>
+                    </label>
+                    <button
+                        type="button"
+                        class="primary"
+                        :disabled="!installAccepted || accountDisabled || !!runtimeNotice"
+                        @click="chat.updateAccount('install')"
+                    >
+                        {{
+                            tr(
+                                chat.accountAction === 'install'
+                                    ? 'chat.chatgptInstalling'
+                                    : 'chat.chatgptInstall',
+                            )
+                        }}
+                    </button>
+                </div>
+                <div v-else class="chat-account-actions">
                     <button
                         v-if="chat.account?.status !== 'connected'"
                         type="button"
                         class="chatgpt-sign-in"
                         :class="{ dark: isDark }"
-                        :disabled="accountDisabled || !chat.runtime?.node"
+                        :disabled="accountDisabled || !chat.runtime?.js"
                         @click="chat.updateAccount('sign-in')"
                     >
                         <img
@@ -423,32 +490,15 @@ onMounted(async () => {
         </details>
 
         <div
-            v-if="
-                chat.storageError ||
-                (chat.runtime &&
-                    (!chat.runtime.node ||
-                        (!isChatGPT &&
-                            !chat.runtime.agents.find((agent) => agent.name === chat.provider)
-                                ?.installed))) ||
-                (dirty && !isChatGPT)
-            "
+            v-if="chat.storageError || runtimeNotice || (dirty && !isChatGPT)"
             class="chat-banners"
         >
             <div v-if="chat.storageError" class="banner error" role="alert">
                 {{ chat.storageError }}
             </div>
-            <div
-                v-if="
-                    chat.runtime &&
-                    (!chat.runtime.node ||
-                        (!isChatGPT &&
-                            !chat.runtime.agents.find((agent) => agent.name === chat.provider)
-                                ?.installed))
-                "
-                class="banner warn"
-                role="status"
-            >
-                <span>{{ tr(isChatGPT ? 'chat.chatgptRuntime' : 'chat.runtime') }}</span>
+            <div v-if="runtimeNotice" class="banner warn" role="status">
+                <span>{{ runtimeNotice }}</span>
+                <button v-if="isChatGPT" type="button" @click="openNode">nodejs.org</button>
                 <button type="button" @click="chat.detect()">{{ tr('chat.detect') }}</button>
             </div>
             <div v-if="dirty && !isChatGPT" class="banner warn" role="status">

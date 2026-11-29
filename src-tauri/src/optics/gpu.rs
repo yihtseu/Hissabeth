@@ -998,7 +998,12 @@ fn dispatch_propagate(
         .map_err(|e| format!("GPU energy view failed: {e}"))?;
     let energy_f32: &[f32] = bytemuck::cast_slice(&energy_view);
     let (mut kept, mut dropped) = (0.0_f64, 0.0_f64);
-    for pair in energy_f32.as_chunks::<2>().0.iter().take(energy_groups as usize) {
+    for pair in energy_f32
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .take(energy_groups as usize)
+    {
         if !pair[0].is_finite() || !pair[1].is_finite() {
             drop(energy_view);
             energy_staging.unmap();
