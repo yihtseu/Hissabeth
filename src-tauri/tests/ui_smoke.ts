@@ -178,6 +178,15 @@ try {
     };
   });
   await page.goto(`http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`);
+  // Import / Export opens only as a modal dialog from the File menu; closing it unmounts the panel.
+  const exchangeDialog=()=>page.getByRole('dialog',{name:'Import / Export',exact:true});
+  async function openExchange(){
+    await page.getByRole('menuitem',{name:'File',exact:true}).click();
+    await page.getByRole('menuitem',{name:'Import / Export…',exact:true}).click();
+    await expect(exchangeDialog()).toBeVisible();
+  }
+  async function closeExchange(){await page.keyboard.press('Escape');await expect(exchangeDialog()).toHaveCount(0);}
+  async function tab(name: string){if(await exchangeDialog().count())await closeExchange();await page.getByRole('tab',{name,exact:true}).click();}
   if(process.argv.includes('--workspace-recovery')) {
     await expect(page.locator('.header-actions').getByRole('status')).toContainText(/Workspace recovery/);
     await expect(page.locator('.header-actions .status-dot.offline')).toHaveCount(0);
@@ -192,7 +201,7 @@ try {
     console.log('PASS: latest App recovery status string, connected recovery entry and hidden ready-project actions');
   } else
   if (process.argv.includes('--project-current-entry')) {
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     const create=page.getByRole('button',{name:'New system',exact:true});
     await create.click();await expect(page.getByRole('group',{name:'Create a blank system?',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Cancel new system',exact:true}).click();
@@ -206,7 +215,7 @@ try {
     console.log('PASS: latest formatted App project props/confirmation/cancel/export entry with current saved revision');
   } else
   if (process.argv.includes('--blank-paraxial')) {
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     await page.getByRole('button',{name:'New system',exact:true}).click();
     await page.getByRole('button',{name:'Create blank system',exact:true}).click();
     await expect(page.locator('#ie-status')).toContainText('Created a blank system');
@@ -214,7 +223,7 @@ try {
     const blank=await optical('system_get');
     await expect.poll(()=>lastUiResult('paraxial')?.revision).toBe(blank.revision);
     assert.equal(lastUiResult('paraxial').image_distance,null);
-    await page.getByRole('tab',{name:'Layout',exact:true}).click();
+    await tab('Layout');
     const metrics=page.locator('.metrics');
     const opticalErrors=page.locator('main').getByRole('alert').filter({hasText:/\S/});
     await expect(metrics).toBeVisible();
@@ -249,7 +258,7 @@ try {
   } else
   if (process.argv.includes('--project-lifecycle')) {
     let current=await optical('system_get');
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     const newButton=page.getByRole('button',{name:'New system',exact:true});
     const confirm=page.getByRole('group',{name:'Create a blank system?',exact:true});
     const create=page.getByRole('button',{name:'Create blank system',exact:true});
@@ -258,11 +267,11 @@ try {
     await page.getByRole('button',{name:'Cancel new system',exact:true}).click();
     await expect(confirm).toHaveCount(0);await expect(newButton).toBeFocused();assert.equal(calls(),0);
     assert.deepEqual(await optical('system_get'),current);
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
+    await tab('Prescription JSON');
     const editor=page.getByRole('textbox',{name:'Full prescription',exact:true});
     const draft=JSON.parse(await editor.inputValue());draft.name='Unapplied project';
     await editor.fill(JSON.stringify(draft));
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     await expect(newButton).toBeDisabled();
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const text=page.getByRole('textbox',{name:'Project text',exact:true});
@@ -270,7 +279,7 @@ try {
     const download=page.waitForEvent('download');await page.getByRole('button',{name:'Download file',exact:true}).click();
     let artifact=await download;assert.equal(await readFile(await artifact.path(),'utf8'),await text.inputValue());
     assert.equal(artifact.suggestedFilename(),'BK7_singlet.hissabeth.json');
-    await page.getByRole('button',{name:'Revert',exact:true}).click();await expect(newButton).toBeEnabled();
+    await closeExchange();await page.getByRole('button',{name:'Revert',exact:true}).click();await openExchange();await expect(newButton).toBeEnabled();
     await newButton.click();
     const changed=structuredClone(current.system);changed.name='Externally changed project';
     const updated=await optical('system_set',{system:changed,revision:current.revision});
@@ -296,11 +305,11 @@ try {
     assert.equal(blank.revision,current.revision+1);assert.deepEqual(blank.system.custom_glasses,[]);
     assert.equal(blank.system.surfaces[0].thickness,0);assert.equal(blank.system.object_distance,null);
     resumeUiReads();await expect(pending).toHaveCount(0);
-    await expect(page.getByRole('heading',{name:'Untitled system',exact:true})).toBeVisible();assert.equal(calls(),2);
+    await expect(page.getByRole('heading',{name:'Untitled system',exact:true,includeHidden:true})).toBeVisible();assert.equal(calls(),2);
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     await expect.poll(async()=>{try{return JSON.parse(await text.inputValue()).name;}catch{return null;}}).toBe('Untitled system');
     // The new project remains editable through the normal prescription and row editor.
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await tab('Prescription');
     await page.getByRole('textbox',{name:'Name',exact:true}).fill('Fresh lens design');
     await page.getByRole('spinbutton',{name:'Surface 1 radius',exact:true}).fill('50');
     await page.getByRole('spinbutton',{name:'Surface 1 thickness',exact:true}).fill('5');
@@ -318,7 +327,7 @@ try {
     await page.screenshot({path:resolve(target,'project-new-design.png'),fullPage:true});
     engine.kill('SIGTERM');await new Promise(r=>engine.once('exit',r));
     await expect(page.getByText('Engine offline',{exact:true})).toBeVisible();
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();await expect(newButton).toBeDisabled();
+    await openExchange();await expect(newButton).toBeDisabled();
     await unlink(resolve(workspace,'endpoint.json')).catch(()=>{});await startEngine();
     await expect(page.getByText('Engine connected',{exact:true})).toBeVisible();
     assert.deepEqual((await optical('system_get')).system,design.system);assert.equal(calls(),2);
@@ -326,7 +335,7 @@ try {
     console.log('PASS: explicit New confirmation/cancel, dirty-draft saved export, changed-revision cancellation, failed-write atomicity, confirmed creation without refresh/retry, editable blank-to-lens design and restart');
   } else
   if (process.argv.includes('--project-exchange')) {
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     const text=page.getByRole('textbox',{name:'Project text',exact:true});
     const format=page.getByRole('combobox',{name:'Format',exact:true});
     const exportButton=page.getByRole('button',{name:'Export saved system',exact:true});
@@ -350,7 +359,7 @@ try {
     let saved=await optical('system_get');saved.system.name='Current saved export';
     await optical('system_set',{system:saved.system,revision:saved.revision});resumeAnalysis();
     await expect(status).toContainText('export was discarded');await expect(text).toHaveValue('Newer typed text');
-    resumeUiReads();await expect(page.getByRole('heading',{name:'Current saved export',exact:true})).toBeVisible();
+    resumeUiReads();await expect(page.getByRole('heading',{name:'Current saved export',exact:true,includeHidden:true})).toBeVisible();
     await exportButton.click();await expect.poll(async()=>{try{return JSON.parse(await text.inputValue()).name;}catch{return null;}}).toBe('Current saved export');
     let pendingDownload=page.waitForEvent('download');await downloadButton.click();let artifact=await pendingDownload;
     assert.equal(artifact.suggestedFilename(),'Current_saved_export.hissabeth.json');
@@ -382,14 +391,14 @@ try {
     const importText=JSON.stringify(imported);await text.fill(importText);
     analysisGate={stage:'after',name:'project_export'};await exportButton.click();await expect.poll(()=>!!gatedAnalysis).toBe(true);
     await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
-    await expect(page.getByRole('heading',{name:imported.name,exact:true})).toBeVisible();resumeAnalysis();await expect(text).toHaveValue(importText);
+    await expect(page.getByRole('heading',{name:imported.name,exact:true,includeHidden:true})).toBeVisible();resumeAnalysis();await expect(text).toHaveValue(importText);
     await page.screenshot({path:resolve(target,'project-exchange.png'),fullPage:true});
     analysisGate={stage:'after',name:'project_export'};await exportButton.click();await expect.poll(()=>!!gatedAnalysis).toBe(true);
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();resumeAnalysis();
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();await expect(text).toHaveValue('');await expect(downloadButton).toBeDisabled();
+    await closeExchange();resumeAnalysis();
+    await openExchange();await expect(text).toHaveValue('');await expect(downloadButton).toBeDisabled();
     await holdFile('unmounted.json');await pick('unmounted.json','unmounted source');await held('unmounted.json');
-    await page.getByRole('tab',{name:'Prescription JSON',exact:true}).click();
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();await releaseFile('unmounted.json');await expect(text).toHaveValue('');
+    await closeExchange();
+    await openExchange();await releaseFile('unmounted.json');await expect(text).toHaveValue('');
     assert.deepEqual(errors,[]);
     console.log('PASS: export typing/format/engine-ahead/unmount guards, file-read overlap/typing/format/export/import cancellation, exact UTF-8/BOM download, invalid UTF-8 retention and artifact-based file naming');
   } else
@@ -975,7 +984,7 @@ try {
     await expect(page.locator('.metrics div').filter({has:page.getByText('Effective focal length',{exact:true})}).locator('dd')).toContainText('—');
     await page.getByRole('button',{name:'Paraxial focus',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.surfaces[0].thickness).toBeCloseTo(300,8);
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
     await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeDisabled();
     await expect(page.getByText(/Geopter supports refracting surfaces only:/)).toBeVisible();
@@ -986,7 +995,7 @@ try {
     assert.equal(JSON.parse(await native.inputValue()).surfaces[0].interaction,'reflect');
     await page.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
     await expect(page.getByRole('status').filter({hasText:'Imported hissabeth project'})).toBeVisible();
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await tab('Prescription');
     await page.getByRole('combobox',{name:'Solve',exact:true}).selectOption('edge_thickness');
     await page.getByRole('spinbutton',{name:'Edge semi-height',exact:true}).fill('3');
     await page.getByRole('spinbutton',{name:'Solve target',exact:true}).fill('-30');
@@ -1060,7 +1069,7 @@ try {
     assert.ok(Math.max(...xs)-Math.min(...xs)>1e-4);
     await expect(layout).toContainText('curved image surface');
     await page.screenshot({path:resolve(target,'endpoint-layout.png'),fullPage:true});
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const projectText=page.getByRole('textbox',{name:'Project text',exact:true});
@@ -1090,7 +1099,7 @@ try {
     }
     current=await optical('system_get');await optical('system_set',{system:exchangeState,revision:current.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
-    await page.getByRole('tab',{name:'Prescription',exact:true}).click();
+    await tab('Prescription');
     await openEndpoint('Object');await openEndpoint('Image');
     await page.getByRole('checkbox',{name:'Object at infinity',exact:true}).check();
     await expect(endpoint('Object').getByRole('alert')).toContainText('planar object surface');
@@ -1191,7 +1200,7 @@ try {
     saved.system.object_material='FUSED_SILICA';
     await optical('system_set',{system:saved.system,revision:saved.revision});
     await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(saved.revision);
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     const format=page.getByRole('combobox',{name:'Format',exact:true});
     const button=page.getByRole('button',{name:'Export saved system',exact:true});
     await format.selectOption('geopter');
@@ -1325,7 +1334,7 @@ try {
     saved=await optical('system_get');
     assert.equal(saved.system.object_label,'Submerged emitter');
     assert.deepEqual(saved.system.wavelengths.map((w: any)=>w.color),rgba);
-    await page.getByRole('tab',{name:'Import / Export',exact:true}).click();
+    await openExchange();
     await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const text=page.getByRole('textbox',{name:'Project text',exact:true});
@@ -1788,7 +1797,7 @@ try {
     await expect.poll(async () => (await optical('system_get')).system.surfaces[1].thickness).toBe(22);
     await page.getByRole('button', { name: 'Recalculate all', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Recalculated 1 active solve.' })).toBeVisible();
-    await page.getByRole('tab', { name: 'Import / Export', exact: true }).click();
+    await openExchange();
     await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('hissabeth');
     await page.getByRole('button', { name: 'Export saved system', exact: true }).click();
     await expect(page.getByLabel('Project text', { exact: true })).toHaveValue(/"gap_solve"/);
@@ -1803,9 +1812,9 @@ try {
     exported.name = 'Persistent solve restored';
     await page.getByLabel('Project text', { exact: true }).fill(JSON.stringify(exported));
     await page.getByRole('button', { name: 'Import (replaces saved system)', exact: true }).click();
-    await expect(page.getByRole('heading', { name: exported.name, exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: exported.name, exact: true, includeHidden: true })).toBeVisible();
     await expect.poll(async () => (await optical('system_get')).system.surfaces[2].thickness).toBe(22);
-    await page.getByRole('tab', { name: 'Prescription', exact: true }).click();
+    await tab('Prescription');
     await page.getByRole('button', { name: 'Remove surface 1', exact: true }).click();
     await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
     await expect.poll(async () => (await optical('system_get')).system.surfaces.length).toBe(2);

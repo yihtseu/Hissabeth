@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { Download, Expand, LocateFixed, Maximize2, X, ZoomIn, ZoomOut } from 'lucide-vue-next';
+import {
+    ChevronDown,
+    ChevronRight,
+    Download,
+    Expand,
+    LocateFixed,
+    Maximize2,
+    X,
+    ZoomIn,
+    ZoomOut,
+} from 'lucide-vue-next';
 import { tr } from '../i18n';
 import { useFreshness, useStaleLabel } from '../composables/useFreshness';
 import type { ChatFigure } from '../stores/chat';
@@ -58,6 +68,8 @@ const size = computed(() => {
 const zoom = ref(1);
 const pan = ref<[number, number]>([0, 0]);
 const full = ref(false);
+/** A collapsed drawing keeps only its toolbar in the conversation. */
+const collapsed = ref(false);
 const dialog = ref<HTMLElement>();
 let drag: { x: number; y: number; pan: [number, number] } | null = null;
 
@@ -114,7 +126,18 @@ const transform = computed(
 
 <template>
     <figure class="chat-figure" :data-tool="tool" :data-file="figure.file">
-        <div v-if="source" class="chat-figure-toolbar">
+        <div v-if="source" class="chat-figure-toolbar" :class="{ 'tw:border-b-0!': collapsed }">
+            <button
+                type="button"
+                class="small"
+                :aria-expanded="!collapsed"
+                :aria-label="tr(collapsed ? 'chat.figureExpand' : 'chat.figureCollapse')"
+                :title="tr(collapsed ? 'chat.figureExpand' : 'chat.figureCollapse')"
+                @click="collapsed = !collapsed"
+            >
+                <ChevronRight v-if="collapsed" :size="12" />
+                <ChevronDown v-else :size="12" />
+            </button>
             <span class="chat-figure-name" :title="figure.filename">{{ figure.filename }}</span>
             <span v-if="origin" class="chat-figure-origin">{{ origin }}</span>
             <span
@@ -171,7 +194,7 @@ const transform = computed(
             </button>
         </div>
         <div
-            v-if="source && !full"
+            v-if="source && !full && !collapsed"
             class="chat-figure-view"
             @wheel.prevent="wheel"
             @pointerdown="down"

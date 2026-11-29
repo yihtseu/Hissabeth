@@ -175,6 +175,14 @@ try {
     const apply = () => settings.locator('.settings-footer button.primary').click();
     const section = (name: string) => settings.getByRole('tab', {name, exact:true}).click();
     const view = (name: string) => main.locator('.command-toolbar select').selectOption(name);
+    // Import / Export is a modal dialog from the File menu, never a workbench view.
+    const exchange = main.getByRole('dialog', {name:'Import / Export', exact:true});
+    const openExchange = async () => {
+        await main.getByRole('menuitem',{name:'File',exact:true}).click();
+        await main.getByRole('menuitem',{name:'Import / Export…',exact:true}).click();
+        await expect(exchange).toBeVisible();
+    };
+    const closeExchange = async () => { await main.keyboard.press('Escape'); await expect(exchange).toHaveCount(0); };
     await settings.getByLabel('语言', {exact:true}).selectOption('en-US');
     await apply();
     await expect(settings.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();
@@ -208,7 +216,7 @@ try {
         assert.equal((await optical('system_get')).system.surfaces.length,originalRows);
         await main.getByRole('button',{name:'Revert',exact:true}).click();
         await expect(main.getByLabel(`Surface ${originalRows+1} label`,{exact:true})).toHaveCount(0);
-        await view('Import / Export');
+        await openExchange();
         await main.getByRole('button',{name:'Export saved system',exact:true}).click();
         await expect(main.locator('#ie-text')).toHaveValue(/Draft survives language/);
         const exported=await main.locator('#ie-text').inputValue();
@@ -224,6 +232,7 @@ try {
         await main.getByRole('button',{name:'Import (replaces saved system)',exact:true}).click();
         await expect.poll(async()=> (await optical('system_get')).system.surfaces.length).toBe(originalRows);
         await expect(main.locator('.document-strip')).toContainText('Draft survives language');
+        await closeExchange();
         // A stopped/restarted real broker enters connected recovery from an invalid saved file.
         engine.kill();await new Promise(resolveExit=>engine.once('exit',resolveExit));
         await writeFile(resolve(workspace,'system.json'),'invalid native project');
@@ -360,9 +369,13 @@ try {
     await section('Display');await settings.getByLabel('Show plot grid lines',{exact:true}).uncheck();await apply();
     await view('MTF');await expect(main.locator('.plot-grid')).toHaveCount(0);
     // All implemented views remain reachable through the compact view selector.
-    for(const name of ['Analysis','Ray inspection','Materials','Import / Export','Prescription','Prescription JSON','Layout']){
+    for(const name of ['Analysis','Ray inspection','Materials','Prescription','Prescription JSON','Layout']){
         await view(name);await expect(main.locator('.view-heading h1')).toHaveText(name);
     }
+    await expect(main.getByRole('tab',{name:'Import / Export',exact:true})).toHaveCount(0);
+    await openExchange();
+    await expect(exchange.getByRole('button',{name:'Export saved system',exact:true})).toBeVisible();
+    await closeExchange();
     // Draft editing still uses the real Rust workspace and explicit Apply.
     await view('Prescription JSON');const json=main.locator('.json-panel textarea');
     const draft=JSON.parse(await json.inputValue());draft.name='Industrial verified';await json.fill(JSON.stringify(draft,null,2));

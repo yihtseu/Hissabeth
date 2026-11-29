@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
     Box,
     Crosshair,
     Download,
     Grid3x3,
     List,
+    PanelRightClose,
+    SlidersHorizontal,
     Minus,
     Maximize2,
     Plus,
@@ -14,6 +16,7 @@ import {
     Save,
     Sparkles,
     Trash2,
+    X,
     ZoomIn,
     ZoomOut,
 } from 'lucide-vue-next';
@@ -41,9 +44,12 @@ import {
     pendingValue,
     supplyPending,
 } from '../bench';
+import { elementSolid, sourceSolid, tableEdges, towardViewer } from '../bench3d';
 import { profileCurve } from '../profile';
+import { useStageHeight } from '../composables/useStageHeight';
 import { canonicalJson, clone } from '../validation';
 import HeatMap from './HeatMap.vue';
+import StageResize from './StageResize.vue';
 import BenchLabPanel from './BenchLabPanel.vue';
 import BenchElementForms from './BenchElementForms.vue';
 import BenchCollections from './BenchCollections.vue';
@@ -240,6 +246,18 @@ const branch = ref('');
 const snapHoles = ref(true);
 const showGaussian = ref(true);
 const showTree = ref(true);
+/** The component parameters panel can fold away to give the stage its width. */
+const showInspector = ref(true);
+/** Grid tracks for the open panes; the stage takes the pane's whole width on narrow containers. */
+const gridColumns = computed(() => {
+    if (showTree.value && showInspector.value)
+        return 'tw:grid-cols-[160px_minmax(300px,1fr)_232px] tw:@max-[900px]/bench:grid-cols-[145px_minmax(0,1fr)] tw:@max-[560px]/bench:grid-cols-[minmax(0,1fr)]';
+    if (showTree.value)
+        return 'tw:grid-cols-[160px_minmax(300px,1fr)] tw:@max-[560px]/bench:grid-cols-[minmax(0,1fr)]';
+    if (showInspector.value)
+        return 'tw:grid-cols-[minmax(300px,1fr)_232px] tw:@max-[900px]/bench:grid-cols-[minmax(0,1fr)]';
+    return 'tw:grid-cols-[minmax(0,1fr)]';
+});
 const hoverCoord = ref<{ x: number; y: number; col: number; row: number } | null>(null);
 const connPort = ref('reflected');
 const connTo = ref('');
@@ -258,6 +276,12 @@ const exportFormat = ref<
 const exportPxPerMm = ref(4);
 
 const svg = ref<SVGSVGElement>();
+const {
+    height: stageHeight,
+    startResize,
+    keyResize,
+    resetHeight,
+} = useStageHeight(svg, 'bench', { min: 280, max: 1600, fallback: 520 });
 const yaw = ref(-25);
 const pitch = ref(35);
 const zoom = ref(1);
@@ -484,6 +508,7 @@ onBeforeUnmount(() => {
     renderToken++;
     clearTimeout(renderTimer);
     URL.revokeObjectURL(renderUrl.value);
+    stageObserver?.disconnect();
     clearTimeout(debounceTimer);
     clearTimeout(stagePreviewTimer);
     clearTimeout(planZoomTimer);
@@ -787,8 +812,7 @@ function removeConnection(from: string, port: string): void {
 
 const holeDots = computed(() => {
     const b = scene.value;
-    if (!b || props.mode !== '2d') return [];
-    if (plan.value) return [];
+    if (!b || plan.value) return [];
     const [w, h] = b.table_size;
     const cols = Math.floor(w / b.hole_pitch) + 1;
     const rows = Math.floor(h / b.hole_pitch) + 1;
@@ -810,6 +834,12 @@ const visibleRays = computed(() => trace.value?.segments.filter((s) => onBranch(
 const failures = computed(
     () => trace.value?.terminations.filter((t) => t.reason !== 'detected') ?? [],
 );
+/** Solid part edges: highlighted when chosen, red when the part has a problem. */
+function solidStroke(id: string): string[] {
+    const chosen = selected.value === id;
+    const color = problemIds.value.has(id) ? 'tw:stroke-danger' : chosen ? 'tw:stroke-accent' : '';
+    return [chosen ? 'tw:stroke-[1.4]' : 'tw:stroke-[0.6]', color];
+}
 const problemIds = computed(
     () =>
         new Set(
@@ -835,16 +865,71 @@ const basis = (point: Vec3): [number, number] => {
         Math.sin(a) * Math.sin(p) * x + Math.cos(a) * Math.sin(p) * y + Math.cos(p) * z,
     ];
 };
+/**
+ * Height of the view box: 1000 units wide, and as tall as the viewport's
+ * aspect so the bench fills the stage instead of letterboxing.
+ */
+const viewHeight = ref(600);
+/** Vertical centre of the table in the view box. */
+const viewCentre = computed(() => viewHeight.value * 0.567);
+let stageObserver: ResizeObserver | undefined;
+onMounted(() => {
+    stageObserver = new ResizeObserver(([entry]) => {
+        const { width, height } = entry!.contentRect;
+        if (width > 0 && height > 0) {
+            viewHeight.value = Math.round(Math.min(1600, Math.max(300, (1000 * height) / width)));
+        }
+    });
+    watch(
+        svg,
+        (el, old) => {
+            if (old) stageObserver?.unobserve(old);
+            if (el) stageObserver?.observe(el);
+        },
+        { immediate: true },
+    );
+});
 const factor = computed(() => {
     if (!scene.value) return 1;
     const [w, h] = scene.value.table_size;
-    return Math.min(840 / (w + h * 0.5), 450 / (h + w * 0.3)) * zoom.value;
+    const tall = (450 * viewHeight.value) / 600;
+    return Math.min(840 / (w + h * 0.5), tall / (h + w * 0.3)) * zoom.value;
 });
 const project = (p: Vec3): [number, number] => {
     const [x, y] = basis(p);
-    return [500 + x * factor.value + pan.value[0], 340 - y * factor.value + pan.value[1]];
+    return [
+        500 + x * factor.value + pan.value[0],
+        viewCentre.value - y * factor.value + pan.value[1],
+    ];
 };
 const path = (points: Vec3[]) => points.map((p) => project(p).join(',')).join(' ');
+const solidView = computed(() => ({
+    toViewer: towardViewer(yaw.value, pitch.value),
+    project,
+}));
+/** Shaded hardware per part in the 3D view, keyed by ID. */
+const solids = computed(() => {
+    const b = scene.value;
+    const out = new Map<string, ReturnType<typeof elementSolid>>();
+    if (!b || props.mode !== '3d') return out;
+    const z = b.origin[2];
+    for (const e of b.elements) out.set(e.id, elementSolid(e, z, solidView.value));
+    for (const s of b.sources) out.set(s.id, sourceSolid(s, z, solidView.value));
+    return out;
+});
+const slabEdges = computed(() =>
+    scene.value && props.mode === '3d'
+        ? tableEdges(scene.value.origin, scene.value.table_size, solidView.value)
+        : [],
+);
+/** Parts far to near in the 3D view, so nearer hardware covers farther. */
+const drawnElements = computed(() => {
+    const list = scene.value?.elements ?? [];
+    if (props.mode !== '3d') return list;
+    const w = solidView.value.toViewer;
+    const depth = (p: Vec3) => p[0] * w[0] + p[1] * w[1] + p[2] * w[2];
+    return list.toSorted((a, b) => depth(a.position) - depth(b.position));
+});
 /** The plan drawing in 2D mode, without parts that have since been removed. */
 const plan = computed(() => {
     const snapshot = planSnapshot.value;
@@ -1199,9 +1284,12 @@ function move(event: PointerEvent): void {
         const b = scene.value;
         const rect = svg.value.getBoundingClientRect();
         const sx = ((event.clientX - rect.left) / Math.max(1, rect.width)) * 1000;
-        const sy = ((event.clientY - rect.top) / Math.max(1, rect.height)) * 600;
+        const sy = ((event.clientY - rect.top) / Math.max(1, rect.height)) * viewHeight.value;
         const wx = (sx - 500 - pan.value[0]) / factor.value + b.origin[0] + b.table_size[0] / 2;
-        const wy = (340 + pan.value[1] - sy) / factor.value + b.origin[1] + b.table_size[1] / 2;
+        const wy =
+            (viewCentre.value + pan.value[1] - sy) / factor.value +
+            b.origin[1] +
+            b.table_size[1] / 2;
         hoverCoord.value = {
             x: wx,
             y: wy,
@@ -1365,7 +1453,7 @@ defineExpose({ saveBench, discardBench, locate });
 </script>
 
 <template>
-    <section class="bench">
+    <section class="bench tw:@container/bench">
         <div v-if="!scene" class="empty-bench">
             <p class="empty">{{ tr('optical.emptyBench') }}</p>
             <div class="controls" style="justify-content: center; margin-bottom: 12px">
@@ -1398,6 +1486,14 @@ defineExpose({ saveBench, discardBench, locate });
                     <List :size="13" /> {{ tr('benchLab.toggleTree') }} ({{
                         scene.elements.length
                     }})
+                </button>
+                <button
+                    type="button"
+                    :aria-pressed="showInspector"
+                    :title="tr('bench.selection')"
+                    @click="showInspector = !showInspector"
+                >
+                    <SlidersHorizontal :size="13" /> {{ tr('bench.selection') }}
                 </button>
                 <span v-if="benchDirty" class="badge badge-warn">
                     ● {{ tr('statusbar.draft') }}
@@ -1472,10 +1568,16 @@ defineExpose({ saveBench, discardBench, locate });
                 </button>
             </div>
 
-            <div class="bench-grid" :class="{ 'no-tree': !showTree }">
-                <div v-if="showTree" class="bench-tree">
+            <div class="bench-grid" :class="gridColumns">
+                <div
+                    v-if="showTree"
+                    class="bench-tree tw:@max-[560px]/bench:border-r-0! tw:@max-[560px]/bench:border-b tw:@max-[560px]/bench:border-b-border"
+                >
                     <strong>{{ scene.name }}</strong>
-                    <div class="bench-element-list" role="list">
+                    <div
+                        class="bench-element-list tw:@max-[560px]/bench:max-h-[150px]!"
+                        role="list"
+                    >
                         <button
                             v-for="e in allEntities"
                             :key="e.id"
@@ -1539,25 +1641,15 @@ defineExpose({ saveBench, discardBench, locate });
                             <Box :size="12" />
                         </button>
                     </div>
-                    <figure
-                        v-if="mode === '3d' && showRender && renderUrl"
-                        class="render3d"
-                        :class="{ stale: renderStale }"
-                        :title="tr('benchLab.render3dHint')"
-                    >
-                        <img :src="renderUrl" :alt="tr('benchLab.render3d')" />
-                        <figcaption>
-                            {{ tr(renderStale ? 'benchLab.render3dStale' : 'benchLab.render3d') }}
-                        </figcaption>
-                    </figure>
                     <div v-if="hoverCoord && mode === '2d'" class="stage-hud-coord">
                         X {{ hoverCoord.x.toFixed(1) }} · Y {{ hoverCoord.y.toFixed(1) }} mm ·
                         <b>C{{ hoverCoord.col }}, R{{ hoverCoord.row }}</b>
                     </div>
                     <svg
                         ref="svg"
-                        class="bench-viewport"
-                        viewBox="0 0 1000 600"
+                        class="bench-viewport tw:max-h-none!"
+                        :style="{ height: `${stageHeight}px` }"
+                        :viewBox="`0 0 1000 ${viewHeight}`"
                         tabindex="0"
                         :aria-label="tr('bench.viewport')"
                         @contextmenu.prevent
@@ -1574,6 +1666,13 @@ defineExpose({ saveBench, discardBench, locate });
                             )
                         "
                     >
+                        <polygon
+                            v-for="(face, i) in slabEdges"
+                            :key="'slab' + i"
+                            :points="face.points"
+                            :fill="face.fill"
+                            class="tw:pointer-events-none tw:stroke-none"
+                        />
                         <polygon :points="floor" class="bench-table" />
                         <path
                             v-if="plan?.holes.length"
@@ -1587,10 +1686,11 @@ defineExpose({ saveBench, discardBench, locate });
                                 :key="hi"
                                 :cx="pt[0]"
                                 :cy="pt[1]"
-                                r="1.4"
+                                :r="mode === '3d' ? 1.1 : 1.4"
+                                :class="{ 'tw:fill-border! tw:opacity-80': mode === '3d' }"
                             />
                         </g>
-                        <g class="bench-mounts">
+                        <g v-if="mode !== '3d'" class="bench-mounts">
                             <template v-for="e in scene.elements" :key="e.id">
                                 <polyline
                                     v-for="(line, i) in mountLines(e)"
@@ -1673,6 +1773,19 @@ defineExpose({ saveBench, discardBench, locate });
                                 <polyline :points="flatPath(stage.travel)" class="travel" />
                             </g>
                         </g>
+                        <g v-if="mode === '3d'" class="tw:pointer-events-none" aria-hidden="true">
+                            <polyline
+                                v-for="(ray, i) in raysShown"
+                                :key="'glow' + i"
+                                :points="path([ray.from, ray.to])"
+                                class="tw:fill-none tw:stroke-6 tw:opacity-18 tw:[stroke-linecap:round]"
+                                :class="
+                                    ray.branch.includes('reflected')
+                                        ? 'tw:stroke-[#e0a53a]'
+                                        : 'tw:stroke-[#39b6d8]'
+                                "
+                            />
+                        </g>
                         <polyline
                             v-for="(ray, i) in raysShown"
                             :key="'ray' + i"
@@ -1683,6 +1796,7 @@ defineExpose({ saveBench, discardBench, locate });
                                 reflected: ray.branch.includes('reflected'),
                                 scattered: ray.branch.includes(':scatter'),
                                 ghost: ray.branch.includes(':ghost'),
+                                'tw:stroke-[1.8]!': mode === '3d',
                             }"
                         >
                             <title>
@@ -1711,7 +1825,7 @@ defineExpose({ saveBench, discardBench, locate });
                             </text>
                         </g>
                         <g
-                            v-for="e in scene.elements"
+                            v-for="e in drawnElements"
                             :key="e.id"
                             class="bench-object"
                             :class="{
@@ -1742,6 +1856,29 @@ defineExpose({ saveBench, discardBench, locate });
                                     :class="stroke.role"
                                 />
                             </g>
+                            <template v-else-if="solids.has(e.id)">
+                                <polygon
+                                    v-for="(face, i) in solids.get(e.id)"
+                                    :key="i"
+                                    :points="face.points"
+                                    :fill="face.fill"
+                                    :stroke="face.opacity < 1 ? 'none' : face.fill"
+                                    :fill-opacity="face.opacity"
+                                    class="tw:[stroke-linejoin:round]"
+                                    :class="solidStroke(e.id)"
+                                />
+                                <polyline
+                                    v-for="(curve, i) in groupCurves(e)"
+                                    :key="'c' + i"
+                                    :points="path(curve)"
+                                    class="bench-body lens"
+                                />
+                                <polyline
+                                    v-if="problemIds.has(e.id)"
+                                    :points="shape(e, e.aperture)"
+                                    class="bench-aperture"
+                                />
+                            </template>
                             <template v-else>
                                 <polyline
                                     v-if="e.kind !== 'lens_group'"
@@ -1776,10 +1913,15 @@ defineExpose({ saveBench, discardBench, locate });
                                 :cy="project(e.position)[1]"
                                 r="7"
                                 class="bench-center"
-                                :class="{ 'plan-hit': planSymbols.has(e.id) }"
+                                :class="[
+                                    { 'plan-hit': planSymbols.has(e.id) },
+                                    mode === '3d' &&
+                                        (selected === e.id ? 'tw:stroke-2!' : 'tw:opacity-0'),
+                                ]"
                             />
                             <text
                                 v-if="!plan"
+                                :class="{ 'tw:text-[12px]! tw:font-semibold': mode === '3d' }"
                                 :x="project(e.position)[0] + 10"
                                 :y="project(e.position)[1] - 10"
                             >
@@ -1789,7 +1931,7 @@ defineExpose({ saveBench, discardBench, locate });
                         <g
                             v-for="s in scene.sources"
                             :key="s.id"
-                            class="bench-source"
+                            class="bench-source tw:group"
                             role="button"
                             tabindex="0"
                             :aria-label="tr('bench.selectElement', { id: s.id })"
@@ -1811,14 +1953,26 @@ defineExpose({ saveBench, discardBench, locate });
                                     :class="stroke.role"
                                 />
                             </g>
+                            <polygon
+                                v-for="(face, i) in solids.get(s.id) ?? []"
+                                :key="i"
+                                :points="face.points"
+                                :fill="face.fill"
+                                :stroke="face.fill"
+                                class="tw:stroke-[0.6] tw:[stroke-linejoin:round] tw:group-focus:stroke-accent tw:group-focus:stroke-[1.4]"
+                            />
                             <circle
                                 :cx="project(s.position)[0]"
                                 :cy="project(s.position)[1]"
                                 r="8"
-                                :class="{ 'plan-hit': planSymbols.has(s.id) }"
+                                :class="{
+                                    'plan-hit': planSymbols.has(s.id),
+                                    'tw:opacity-0': mode === '3d',
+                                }"
                             />
                             <text
                                 v-if="!plan"
+                                :class="{ 'tw:text-[12px]! tw:font-semibold': mode === '3d' }"
                                 :x="project(s.position)[0] + 12"
                                 :y="project(s.position)[1] - 10"
                             >
@@ -1867,6 +2021,12 @@ defineExpose({ saveBench, discardBench, locate });
                             </g>
                         </g>
                     </svg>
+                    <StageResize
+                        :height="stageHeight"
+                        @pointerdown="startResize"
+                        @keydown="keyResize"
+                        @dblclick="resetHeight"
+                    />
                     <ul v-if="plan?.legend.length" class="plan-legend">
                         <li
                             v-for="entry in plan.legend"
@@ -1934,7 +2094,39 @@ defineExpose({ saveBench, discardBench, locate });
                 </div>
 
                 <!-- EDITABLE LAB INSPECTOR -->
-                <section class="bench-inspector" :aria-label="tr('bench.selection')">
+                <section
+                    v-show="showInspector"
+                    class="bench-inspector tw:@max-[900px]/bench:col-span-full tw:@max-[900px]/bench:border-l-0! tw:@max-[900px]/bench:border-t tw:@max-[900px]/bench:border-t-border"
+                    :aria-label="tr('bench.selection')"
+                >
+                    <figure
+                        v-if="mode === '3d' && showRender && renderUrl"
+                        class="render3d tw:mx-0 tw:mt-0 tw:mb-2.5 tw:overflow-hidden tw:rounded-(--radius-sm) tw:border tw:border-border tw:bg-panel tw:@max-[900px]/bench:max-w-[420px]"
+                        :class="{ stale: renderStale }"
+                    >
+                        <figcaption
+                            class="tw:flex tw:items-center tw:justify-between tw:gap-1 tw:border-b tw:border-border tw:py-0.5 tw:pr-0.5 tw:pl-1.5 tw:text-[11px] tw:text-muted"
+                        >
+                            <span :title="tr('benchLab.render3dHint')">{{
+                                tr(renderStale ? 'benchLab.render3dStale' : 'benchLab.render3d')
+                            }}</span>
+                            <button
+                                type="button"
+                                class="small tw:min-h-5! tw:border-0! tw:px-1! tw:py-0.5!"
+                                :aria-label="tr('benchLab.render3dHide')"
+                                :title="tr('benchLab.render3dHide')"
+                                @click="showRender = false"
+                            >
+                                <X :size="12" />
+                            </button>
+                        </figcaption>
+                        <img
+                            :src="renderUrl"
+                            :alt="tr('benchLab.render3d')"
+                            class="tw:block tw:w-full"
+                            :class="{ 'tw:opacity-45': renderStale }"
+                        />
+                    </figure>
                     <section
                         v-if="pendingInputs.length"
                         class="bench-pending"
@@ -1984,6 +2176,15 @@ defineExpose({ saveBench, discardBench, locate });
                     </section>
                     <div class="panel-head flush">
                         <strong>{{ entity ? selected : tr('bench.selection') }}</strong>
+                        <button
+                            type="button"
+                            class="small tw:ml-auto"
+                            :aria-label="tr('benchLab.foldInspector')"
+                            :title="tr('benchLab.foldInspector')"
+                            @click="showInspector = false"
+                        >
+                            <PanelRightClose :size="12" />
+                        </button>
                         <button
                             v-if="entity && 'kind' in entity && !selectedStage"
                             type="button"
@@ -2503,14 +2704,10 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench-grid {
     display: grid;
-    grid-template-columns: 160px minmax(300px, 1fr) 232px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
     overflow: hidden;
     background: var(--panel);
-}
-.bench-grid.no-tree {
-    grid-template-columns: minmax(300px, 1fr) 232px;
 }
 .bench-stage {
     position: relative;
@@ -2534,31 +2731,6 @@ defineExpose({ saveBench, discardBench, locate });
     border: 0;
     padding: 4px 6px;
     min-height: 24px;
-}
-.render3d {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
-    z-index: 5;
-    width: min(42%, 360px);
-    margin: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--panel);
-    overflow: hidden;
-    pointer-events: none;
-}
-.render3d img {
-    display: block;
-    width: 100%;
-}
-.render3d.stale img {
-    opacity: 0.45;
-}
-.render3d figcaption {
-    padding: 2px 6px;
-    font-size: 11px;
-    color: var(--muted);
 }
 .stage-hud-coord {
     position: absolute;
@@ -2650,8 +2822,6 @@ defineExpose({ saveBench, discardBench, locate });
 .bench-viewport {
     display: block;
     width: 100%;
-    min-height: 350px;
-    max-height: 650px;
     touch-action: none;
     user-select: none;
 }
@@ -3064,15 +3234,5 @@ defineExpose({ saveBench, discardBench, locate });
     font-size: 11px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
-}
-@media (max-width: 1100px) {
-    .bench-grid {
-        grid-template-columns: 145px minmax(240px, 1fr);
-    }
-    .bench-inspector {
-        grid-column: 1/-1;
-        border-left: 0;
-        border-top: 1px solid var(--border);
-    }
 }
 </style>

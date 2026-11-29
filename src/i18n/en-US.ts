@@ -1,6 +1,7 @@
 export default {
     optical: {
         views: 'Optical views',
+        stageResize: 'Drag to resize the drawing; double-click to fit the pane',
         section: 'Lens group section',
         groupScope: 'Current prescription · imaging analysis',
         benchScope: 'Table branches · power and obstruction',
@@ -95,6 +96,8 @@ export default {
         figureZoomIn: 'Zoom in',
         figureZoomOut: 'Zoom out',
         figureFit: 'Fit',
+        figureCollapse: 'Collapse drawing',
+        figureExpand: 'Expand drawing',
         figureFullscreen: 'Full screen',
         figureDownload: 'Download drawing',
         figureClose: 'Close full screen',
@@ -2311,6 +2314,8 @@ export default {
         exported: 'Exported lab deliverable: {file}',
         render3d: 'Engine render',
         render3dHint: 'Shaded 3-D layout drawn by the engine at the current view',
+        render3dHide: 'Hide engine render',
+        foldInspector: 'Fold the parameters panel',
         render3dStale: 'Engine render (updating…)',
         toggleTree: 'Elements',
         addConn: 'Add connection',

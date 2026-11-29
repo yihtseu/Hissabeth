@@ -1,6 +1,7 @@
 export default {
     optical: {
         views: '光路视图',
+        stageResize: '拖动调整图区高度；双击恢复为适应窗格',
         section: '镜组剖面',
         groupScope: '当前镜组 · 成像分析',
         benchScope: '台面分支 · 功率与遮挡',
@@ -91,6 +92,8 @@ export default {
         figureZoomIn: '放大图纸',
         figureZoomOut: '缩小图纸',
         figureFit: '适应窗口',
+        figureCollapse: '收起图纸',
+        figureExpand: '展开图纸',
         figureFullscreen: '全屏查看',
         figureDownload: '下载图纸',
         figureClose: '关闭全屏',
@@ -2225,6 +2228,8 @@ export default {
         exported: '已导出实验室交付物：{file}',
         render3d: '引擎渲染',
         render3dHint: '引擎按当前视角绘制的着色三维布局图',
+        render3dHide: '隐藏引擎渲染图',
+        foldInspector: '收起参数面板',
         render3dStale: '引擎渲染（更新中…）',
         toggleTree: '元件列表',
         addConn: '添加连接',

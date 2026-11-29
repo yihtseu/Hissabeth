@@ -7,6 +7,7 @@ import { select } from 'd3-selection';
 import { zoom, zoomIdentity, type D3ZoomEvent, type ZoomBehavior } from 'd3-zoom';
 import { FALLBACK_COLOR, rgbCss } from '../color';
 import { fmt } from '../chart';
+import { useStageHeight } from '../composables/useStageHeight';
 import { drawRadius, profileCurve, sag, type Profile } from '../profile';
 import type { Layout, OpticalSystem, Point3, Ray } from '../types';
 import { fieldLabel } from '../validation';
@@ -17,6 +18,7 @@ import {
     selectSurface,
     selectedSurfaceIndex,
 } from '../composables/useSurfaceSelection';
+import StageResize from './StageResize.vue';
 
 const props = defineProps<{
     system: OpticalSystem;
@@ -30,10 +32,13 @@ const fieldColor = (i: number | undefined): string =>
     rgbCss((i === undefined ? undefined : props.system.fields[i]?.color) ?? FALLBACK_COLOR);
 
 const W = 900,
-    H = 460,
-    MX = 45,
-    CY = H / 2,
-    HALF = 190;
+    MX = 45;
+/** View box height follows the stage's aspect, so a taller stage shows a taller drawing. */
+const H = computed(() =>
+    Math.round(Math.min(2400, Math.max(300, (W * stageSize.value.h) / stageSize.value.w))),
+);
+const CY = computed(() => H.value / 2);
+const HALF = computed(() => H.value / 2 - 40);
 
 /** The compact view fits the optics and image; the source joins the fit only when asked for. */
 const includeObject = ref(false);
@@ -108,10 +113,10 @@ const bounds = computed(() => {
     return { zmin, zmax: Math.max(zmax, zmin + 1e-6), ymax: ymax * 1.05 };
 });
 const sx = computed(() => (W - 2 * MX) / (bounds.value.zmax - bounds.value.zmin));
-const sy = computed(() => Math.min(HALF / bounds.value.ymax, 4 * sx.value));
+const sy = computed(() => Math.min(HALF.value / bounds.value.ymax, 4 * sx.value));
 const exaggeration = computed(() => sy.value / sx.value);
 const px = (z: number): number => MX + (z - bounds.value.zmin) * sx.value;
-const py = (y: number): number => CY - y * sy.value;
+const py = (y: number): number => CY.value - y * sy.value;
 
 const rayPath = (ray: Ray): string =>
     drawnPoints(ray)
@@ -230,7 +235,13 @@ const viewK = ref(1);
 const viewX = ref(0);
 const viewY = ref(0);
 /** Client size of the SVG stage, tracked for the HUD overlay mapping. */
-const stageSize = ref({ w: W, h: H });
+const stageSize = ref({ w: W, h: 460 });
+const {
+    height: stageHeight,
+    startResize,
+    keyResize,
+    resetHeight,
+} = useStageHeight(svgEl, 'section', { min: 260, max: 1800, fallback: 460 });
 let zoomBehavior: ZoomBehavior<SVGSVGElement, unknown> | undefined;
 let stageObserver: ResizeObserver | undefined;
 
@@ -386,8 +397,8 @@ const hud = computed(() => {
 /** viewBox → stage mapping for `preserveAspectRatio="xMidYMid meet"`. */
 const stageFit = computed(() => {
     const { w, h } = stageSize.value;
-    const k = Math.min(w / W, h / H);
-    return { k, ox: (w - W * k) / 2, oy: (h - H * k) / 2 };
+    const k = Math.min(w / W, h / H.value);
+    return { k, ox: (w - W * k) / 2, oy: (h - H.value * k) / 2 };
 });
 
 const HUD_W = 210;
@@ -425,8 +436,9 @@ const hudStyle = computed(() => {
         <div class="layout-stage">
             <svg
                 ref="svgEl"
-                class="zoomable"
+                class="zoomable tw:max-h-none!"
                 :viewBox="`0 0 ${W} ${H}`"
+                :style="{ height: `${stageHeight}px` }"
                 role="img"
                 aria-labelledby="layout-svg-title"
                 @click.self="clearSurfaceSelection()"
@@ -635,6 +647,12 @@ const hudStyle = computed(() => {
                     </template>
                 </dl>
             </div>
+            <StageResize
+                :height="stageHeight"
+                @pointerdown="startResize"
+                @keydown="keyResize"
+                @dblclick="resetHeight"
+            />
         </div>
         <ul class="legend" :aria-label="tr('layout.legend')">
             <li v-for="(_f, i) in system.fields" :key="i" :style="{ color: fieldColor(i) }">

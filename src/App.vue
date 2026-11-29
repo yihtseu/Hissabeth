@@ -37,7 +37,6 @@ import {
 } from 'reka-ui';
 import {
     Activity,
-    ArrowLeftRight,
     Boxes,
     CircleDot,
     Crosshair,
@@ -101,8 +100,10 @@ const initialView =
     p.value.workspace.restoreLastView && TABS.includes(savedView.value as Tab)
         ? (savedView.value as Tab)
         : p.value.workspace.defaultView;
-const tab = ref<Tab>(initialView === 'Agent connections' ? 'Layout' : initialView);
-const views = TABS.filter((view) => view !== 'Agent connections');
+/** Views that never fill the main area: Agent connections lives in Settings, Import / Export in its dialog. */
+const offStage = (view: Tab) => view === 'Agent connections' || view === 'Import / Export';
+const tab = ref<Tab>(offStage(initialView) ? 'Layout' : initialView);
+const views = TABS.filter((view) => !offStage(view));
 type WorkbenchView = (typeof views)[number];
 /** Prescription stays reachable through the dock and the narrow-screen view select; the grouped navigator drops the redundant entry. */
 const navGroups: { key: string; items: WorkbenchView[] }[] = [
@@ -110,7 +111,7 @@ const navGroups: { key: string; items: WorkbenchView[] }[] = [
     { key: 'design', items: ['Edit', 'Optimize', 'Tolerance', 'Configurations'] },
     {
         key: 'project',
-        items: ['Prescription report', 'Materials', 'History', 'Import / Export'],
+        items: ['Prescription report', 'Materials', 'History'],
     },
 ];
 const NAV_ICONS: Partial<Record<WorkbenchView, unknown>> = {
@@ -126,7 +127,6 @@ const NAV_ICONS: Partial<Record<WorkbenchView, unknown>> = {
     'Prescription report': FileText,
     Materials: Boxes,
     History: History,
-    'Import / Export': ArrowLeftRight,
 };
 const wantMtf = computed(() => tab.value === 'MTF');
 const wb = useWorkbench(wantMtf);
@@ -387,9 +387,15 @@ function activate(view: Tab): void {
     navDrawer.value = false;
 }
 const exchange = ref<InstanceType<typeof ImportExportPanel>>();
+/** Import / Export opens only as a dialog over the workbench, never as a main-area view. */
+const exchangeOpen = ref(false);
+function openExchange(): void {
+    navDrawer.value = false;
+    exchangeOpen.value = true;
+}
 /** New workspace reuses the existing guarded project_new flow (two-step confirmation in Import / Export). */
 async function newSystem(): Promise<void> {
-    tab.value = 'Import / Export';
+    openExchange();
     await nextTick();
     exchange.value?.openNew();
 }
@@ -507,7 +513,7 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                 ><MenubarItem @select="newSystem">{{
                                     tr('menu.newSystem')
                                 }}</MenubarItem
-                                ><MenubarItem @select="activate('Import / Export')">{{
+                                ><MenubarItem @select="openExchange">{{
                                     tr('menu.importExport')
                                 }}</MenubarItem
                                 ><MenubarSeparator /><MenubarItem
@@ -1177,18 +1183,6 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                             v-model="wb.draft.value"
                                             :online="wb.online.value"
                                         />
-                                        <ImportExportPanel
-                                            ref="exchange"
-                                            v-if="tab === 'Import / Export'"
-                                            :system="wb.system.value"
-                                            :revision="wb.revision.value"
-                                            :stale="wb.stale.value"
-                                            :refresh-pending="wb.refreshPending.value"
-                                            :online="wb.online.value"
-                                            :dirty="wb.dirty.value"
-                                            :busy="wb.busy.value"
-                                            :mutate="wb.mutate"
-                                        />
                                         <template v-if="tab === 'Edit'">
                                             <SystemEditor v-model="wb.draft.value" />
                                             <SurfaceTable
@@ -1340,6 +1334,33 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                 }}</span
                 ><span>mm / nm</span>
             </footer>
+            <DialogRoot v-model:open="exchangeOpen"
+                ><DialogPortal
+                    ><DialogOverlay class="drawer-overlay" /><DialogContent
+                        class="tw:fixed tw:top-1/2 tw:left-1/2 tw:z-91 tw:max-h-[calc(100vh-48px)] tw:w-[min(880px,calc(100vw-32px))] tw:-translate-x-1/2 tw:-translate-y-1/2 tw:overflow-auto tw:rounded-app tw:border tw:border-border tw:bg-panel tw:shadow-2xl tw:[&>.panel]:m-0 tw:[&>.panel]:border-0 tw:[&>.panel]:shadow-none tw:[&_.panel-head]:pr-11"
+                        :aria-describedby="undefined"
+                        ><DialogTitle class="sr-only">{{ tr('tabs.Import / Export') }}</DialogTitle
+                        ><DialogClose class="drawer-close" :aria-label="tr('common.close')"
+                            ><X :size="18"
+                        /></DialogClose>
+                        <ImportExportPanel
+                            v-if="wb.system.value"
+                            ref="exchange"
+                            :system="wb.system.value"
+                            :revision="wb.revision.value"
+                            :stale="wb.stale.value"
+                            :refresh-pending="wb.refreshPending.value"
+                            :online="wb.online.value"
+                            :dirty="wb.dirty.value"
+                            :busy="wb.busy.value"
+                            :mutate="wb.mutate"
+                        />
+                        <p v-else class="tw:m-0 tw:py-6 tw:pr-11 tw:pl-5 tw:text-muted">
+                            {{ tr('app.noSystemLoaded') }}
+                        </p></DialogContent
+                    ></DialogPortal
+                ></DialogRoot
+            >
             <DialogRoot v-model:open="navDrawer"
                 ><DialogPortal
                     ><DialogOverlay class="drawer-overlay" /><DialogContent class="navigator-drawer"
