@@ -3,15 +3,18 @@ import json
 import math
 import os
 from pathlib import Path
+import queue
 import socket
-import select
 import subprocess
 import sys
+import sysconfig
 from tempfile import TemporaryDirectory
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/debug/hissabeth"
+# Cargo names executables with the host suffix: `.exe` on Windows, none elsewhere.
+BINARY = ROOT / "target/debug" / ("hissabeth" + (sysconfig.get_config_var("EXE") or ""))
 WORKSPACE = TemporaryDirectory(dir=ROOT / "target", prefix="transport-workspace-")
 DATA = Path(WORKSPACE.name)
 if "--workspace-recovery" in sys.argv:
@@ -39,6 +42,9 @@ def start_engine():
 
 engine = start_engine()
 relay = subprocess.Popen([str(BINARY), "--mcp"], env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+# Pipes cannot be polled portably, so a reader thread hands relay lines to a queue.
+relay_lines: "queue.Queue[str]" = queue.Queue()
+threading.Thread(target=lambda: [relay_lines.put(line) for line in relay.stdout], daemon=True).start()
 identifier = 0
 last_response_bytes = 0
 
@@ -47,9 +53,10 @@ def exchange(line: str) -> dict:
     global last_response_bytes
     relay.stdin.write(line + "\n")
     relay.stdin.flush()
-    if not select.select([relay.stdout], [], [], 20)[0]:
-        raise TimeoutError("No MCP response")
-    line = relay.stdout.readline()
+    try:
+        line = relay_lines.get(timeout=20)
+    except queue.Empty:
+        raise TimeoutError("No MCP response") from None
     last_response_bytes = len(line.encode())
     return json.loads(line)
 
@@ -1093,7 +1100,7 @@ try:
     fake_program = r"""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-name = Path(sys.argv[0]).name
+name = Path(sys.argv[0]).stem
 base = Path(os.environ["HISSABETH_AGENT_TEST_ROOT"])
 state = base / (".claude.json" if name == "claude" else "codex.json")
 entries = json.loads(state.read_text())["mcpServers"] if state.exists() else {}
@@ -1117,9 +1124,16 @@ else:
     sys.exit(2)
 """
     for name in ("codex", "claude"):
-        file = fake_dir / name
-        file.write_text(fake_program)
-        file.chmod(0o755)
+        program = fake_dir / f"{name}.py"
+        program.write_text(fake_program)
+        # Hissabeth looks the CLI up on PATH as `name` (`name.cmd` on Windows), so each
+        # double is a launcher that runs this Python on the program beside it.
+        if os.name == "nt":
+            (fake_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\n')
+        else:
+            launcher = fake_dir / name
+            launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/{name}.py" "$@"\n')
+            launcher.chmod(0o755)
         (fake_dir / (".claude.json" if name == "claude" else "codex.json")).unlink(missing_ok=True)
     (fake_dir / "commands.jsonl").unlink(missing_ok=True)
     registration_env = dict(ENV, PATH=str(fake_dir) + os.pathsep + os.environ["PATH"], HISSABETH_AGENT_TEST_ROOT=str(fake_dir), CLAUDE_CONFIG_DIR=str(fake_dir))
@@ -1141,7 +1155,10 @@ else:
     host, port = endpoint["address"].rsplit(":", 1)
     with socket.create_connection((host, int(port)), timeout=5) as connection:
         connection.sendall((json.dumps(dict(token="wrong", request=dict(jsonrpc="2.0", id=1, method="ping"))) + "\n").encode())
-        assert not connection.recv(1024)
+        try:
+            assert not connection.recv(1024)
+        except ConnectionResetError:
+            pass  # Windows reports the refused connection as a reset rather than EOF.
     engine.terminate()
     engine.wait(timeout=5)
     (DATA / "endpoint.json").unlink()

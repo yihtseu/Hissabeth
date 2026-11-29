@@ -173,6 +173,9 @@ impl ProjectFiles {
 
     pub fn list(&self, workspace_file: &Path) -> ProjectList {
         let projects_dir = workspace_dir(workspace_file).join("projects");
+        // Saved paths are canonical, so list them in the same form as the
+        // active and recent projects.
+        let projects_dir = projects_dir.canonicalize().unwrap_or(projects_dir);
         let mut saved_projects: Vec<_> = std::fs::read_dir(&projects_dir)
             .into_iter()
             .flatten()
@@ -636,7 +639,11 @@ impl Workspace {
                 // The moved file is inspected after the rename; later path creation cannot be overwritten.
                 let check = std::fs::read(&path).and_then(|b| {
                     if &b == original {
-                        std::fs::File::open(&path)?.sync_all()
+                        // Flushing needs a writable handle on Windows (FlushFileBuffers).
+                        std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(&path)?
+                            .sync_all()
                     } else {
                         Err(std::io::Error::other("Saved file changed during recovery"))
                     }

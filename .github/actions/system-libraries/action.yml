@@ -1,0 +1,12 @@
+name: Install Tauri system libraries
+description: Install the operating-system libraries the Tauri desktop build links against. Windows (WebView2) and macOS (WebKit) ship them with the runner image; Linux installs WebKitGTK and its companions.
+
+runs:
+    using: composite
+    steps:
+        - name: Install WebKitGTK and companions
+          if: runner.os == 'Linux'
+          shell: bash
+          run: |
+              sudo apt-get update
+              sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev

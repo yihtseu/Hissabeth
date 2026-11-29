@@ -227,7 +227,15 @@ pub fn chief_foci(s: &System, field: &Field, w: f64) -> FocalPair {
         let h = FieldFrame::project(axis, height);
         let u = FieldFrame::project(axis, derivative);
         let z = last.point[2] - h / u;
+        // A focus beyond 1e10 system lengths is at infinity; this also absorbs
+        // the rounding residue left when the derivative cancels exactly.
+        let length = h
+            .abs()
+            .max(last.point[2].abs())
+            .max(image_vertex.abs())
+            .max(1.0);
         if u.abs() <= 1e-14 * norm(variation.direction).max(1e-30)
+            || u.abs() * 1e10 * length <= h.abs()
             || !z.is_finite()
             || !(z - image_vertex).is_finite()
         {

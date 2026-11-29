@@ -46,7 +46,15 @@ impl ComputeBackend {
     }
 }
 
-static CONFIGURED_BACKEND: AtomicU8 = AtomicU8::new(ComputeBackend::Auto as u8);
+// Unit tests check f64 results, so they take the CPU path on every platform
+// whatever adapter the machine has; the f32 kernels are compared against the
+// CPU reference by the `*_when_available` tests, which call them directly.
+#[cfg(not(test))]
+const DEFAULT_BACKEND: ComputeBackend = ComputeBackend::Auto;
+#[cfg(test)]
+const DEFAULT_BACKEND: ComputeBackend = ComputeBackend::Cpu;
+
+static CONFIGURED_BACKEND: AtomicU8 = AtomicU8::new(DEFAULT_BACKEND as u8);
 
 /// Updates the configured backend policy (called on startup and whenever preferences change).
 pub fn set_configured_backend(backend: ComputeBackend) {

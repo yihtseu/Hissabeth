@@ -8,13 +8,26 @@ on:
 permissions:
     contents: read
 
+env:
+    CARGO_TERM_COLOR: always
+
 concurrency:
     group: ci-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job runs the same steps on Linux, Windows and macOS, in the same shell.
+defaults:
+    run:
+        shell: bash
+
 jobs:
     rust:
-        runs-on: ubuntu-latest
+        name: rust (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, windows-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -27,19 +40,19 @@ jobs:
                   path: reference/upstream
                   sparse-checkout: example
                   persist-credentials: false
+            - uses: ./.github/actions/system-libraries
             - uses: dtolnay/rust-toolchain@stable
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
             - name: Test Rust library
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib
             - name: Test headless bench script
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test batch_script
-            - uses: oven-sh/setup-bun@v2
+            - uses: ./.github/actions/bun-install
             - name: Build desktop assets
-              run: |
-                  bun install --frozen-lockfile
-                  bun run build
+              run: bun run build
             - uses: taiki-e/install-action@v2
               with:
                   tool: cargo-about
@@ -47,36 +60,46 @@ jobs:
               run: |
                   cargo fetch --locked --manifest-path src-tauri/Cargo.toml
                   bun run licenses:check
-            - name: Install Tauri Linux system libraries
-              run: |
-                  sudo apt-get update
-                  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev libgtk-3-dev
             - name: Check desktop application
               run: cargo check --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
 
     mcp:
-        runs-on: ubuntu-latest
+        name: mcp (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, windows-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v7
               with:
                   persist-credentials: false
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: '3.x'
             - uses: dtolnay/rust-toolchain@stable
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
             - name: Build the headless broker and relay
               run: cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin hissabeth --target-dir src-tauri/target
             - name: Test MCP transport and workspace recovery
               run: |
-                  python3 src-tauri/tests/mcp_transport.py
-                  python3 src-tauri/tests/mcp_transport.py --workspace-recovery
+                  python src-tauri/tests/mcp_transport.py
+                  python src-tauri/tests/mcp_transport.py --workspace-recovery
             - name: Test malformed tool arguments and batch rollback
               run: |
                   cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test mcp_fuzz --target-dir src-tauri/target
-                  python3 src-tauri/tests/mcp_transport.py --malformed-parameters
+                  python src-tauri/tests/mcp_transport.py --malformed-parameters
 
     oracle:
-        runs-on: ubuntu-latest
+        name: oracle (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, windows-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -95,17 +118,22 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+                  save-if: ${{ github.ref == 'refs/heads/main' }}
             - name: Run reference cases in-process and through the headless CLI
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test oracle oracle_ -- --include-ignored --nocapture
 
     frontend:
-        runs-on: ubuntu-latest
+        name: frontend (${{ matrix.os }})
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-latest, windows-latest, macos-latest]
+        runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v7
               with:
                   persist-credentials: false
-            - uses: oven-sh/setup-bun@v2
-            - run: bun install --frozen-lockfile
+            - uses: ./.github/actions/bun-install
             - run: bun run typecheck
             - run: bun run test
             - run: bun run lint

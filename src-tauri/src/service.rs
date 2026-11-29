@@ -821,7 +821,14 @@ mod tests {
             "project_save_as",
             json!({"path":"singlet","revision":initial["revision"]}),
         );
-        let first_path = dir.path().join("projects/singlet.hissabeth.json");
+        // Saved project paths are canonical: /var is /private/var on macOS, and
+        // Windows paths take the verbatim \\?\ form.
+        let first_path = dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("projects")
+            .join("singlet.hissabeth.json");
         assert_eq!(first["path"], json!(first_path));
         let mut system = initial["system"].clone();
         system["name"] = json!("Modified singlet");
