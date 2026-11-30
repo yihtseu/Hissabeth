@@ -1,7 +1,8 @@
 name: Pages
 
-# Builds the landing page in site/ and publishes it to GitHub Pages. Installers stay on
-# GitHub Releases; the page reads the latest release from the GitHub API in the browser.
+# Builds the VitePress site in site/ (English at /en/, Chinese at /zh/) and publishes
+# it to GitHub Pages. Installers stay on GitHub Releases; the page reads the latest
+# release from the GitHub API in the browser.
 on:
     push:
         branches: [main]
@@ -28,7 +29,7 @@ jobs:
             - uses: oven-sh/setup-bun@v2
             - name: Install dependencies
               run: bun install --frozen-lockfile
-            - name: Build the landing page
+            - name: Build the documentation site
               run: bun run site:build
             - uses: actions/upload-pages-artifact@v5
               with:

@@ -92,27 +92,24 @@ jobs:
         needs: prepare
         runs-on: ${{ matrix.runner }}
         timeout-minutes: 60
+        # Builds run third-party install and build scripts, so they get no write
+        # access; the publish job attaches what they produce.
         permissions:
-            contents: write
+            contents: read
         strategy:
             fail-fast: false
             matrix:
                 include:
                     - name: Windows x64
                       runner: windows-latest
-                      target: x86_64-pc-windows-msvc
                       bundle: msi
                     - name: macOS Apple Silicon
                       runner: macos-latest
-                      target: aarch64-apple-darwin
                       bundle: dmg
-                    - name: macOS Intel
-                      runner: macos-latest
-                      target: x86_64-apple-darwin
-                      bundle: dmg
+                    # The oldest supported Ubuntu, so the AppImage and deb run on
+                    # every distribution with at least its glibc.
                     - name: Linux x64
-                      runner: ubuntu-latest
-                      target: x86_64-unknown-linux-gnu
+                      runner: ubuntu-22.04
                       bundle: appimage,deb
         env:
             CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
@@ -126,8 +123,6 @@ jobs:
 
             - name: Install Rust
               uses: dtolnay/rust-toolchain@stable
-              with:
-                  targets: ${{ matrix.target }}
 
             - uses: ./.github/actions/system-libraries
 
@@ -136,37 +131,36 @@ jobs:
 
             - name: Build installer
               env:
-                  BUILD_TARGET: ${{ matrix.target }}
                   BUNDLE: ${{ matrix.bundle }}
-                  TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
-              run: bun run tauri build --target "$BUILD_TARGET" --bundles "$BUNDLE" -- --locked
+              run: bun run tauri build --bundles "$BUNDLE" -- --locked
               shell: bash
 
-            - name: Upload installer to draft release
+            - name: Collect installers
               shell: bash
               env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  GH_REPO: ${{ github.repository }}
-                  RELEASE_TAG: ${{ github.ref_name }}
-                  BUILD_TARGET: ${{ matrix.target }}
                   BUNDLE: ${{ matrix.bundle }}
               run: |
                   shopt -s nullglob
                   IFS=, read -r -a bundles <<< "$BUNDLE"
-                  installers=()
+                  mkdir installers
                   for bundle in "${bundles[@]}"; do
                     extension="$bundle"
                     if [[ "$bundle" == appimage ]]; then
                       extension=AppImage
                     fi
-                    matches=("$CARGO_TARGET_DIR/$BUILD_TARGET/release/bundle/$bundle/"*."$extension")
+                    matches=("$CARGO_TARGET_DIR/release/bundle/$bundle/"*."$extension")
                     if (( ${#matches[@]} == 0 )); then
-                      echo "No $bundle installer found for $BUILD_TARGET" >&2
+                      echo "No $bundle installer found" >&2
                       exit 1
                     fi
-                    installers+=("${matches[@]}")
+                    cp "${matches[@]}" installers/
                   done
-                  gh release upload "$RELEASE_TAG" "${installers[@]}" --clobber
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: installers-${{ runner.os }}
+                  path: installers/
+                  if-no-files-found: error
 
     publish:
         name: Publish completed release
@@ -176,6 +170,19 @@ jobs:
         permissions:
             contents: write
         steps:
+            - uses: actions/download-artifact@v8
+              with:
+                  pattern: installers-*
+                  path: installers
+                  merge-multiple: true
+
+            - name: Upload installers to draft release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GH_REPO: ${{ github.repository }}
+                  RELEASE_TAG: ${{ github.ref_name }}
+              run: gh release upload "$RELEASE_TAG" installers/* --clobber
+
             - name: Publish release
               uses: actions/github-script@v9
               env:

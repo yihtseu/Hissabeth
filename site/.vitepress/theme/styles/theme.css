@@ -1,0 +1,145 @@
+/* VitePress documentation theme. The landing and download pages are custom VitePress
+ * layouts, but their colours, typography and dark mode come from the same `--vp-*`
+ * variables as every documentation page. */
+:root {
+    --vp-font-family-base:
+        'Instrument Sans Variable', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC',
+        'Microsoft YaHei', system-ui, sans-serif;
+    --vp-font-family-mono:
+        'SFMono-Regular', 'Cascadia Code', 'Roboto Mono', 'PingFang SC', 'Microsoft YaHei',
+        monospace;
+
+    --vp-c-brand-1: #2456b8;
+    --vp-c-brand-2: #2e66d6;
+    --vp-c-brand-3: #3b74e0;
+    --vp-c-brand-soft: rgb(46 102 214 / 0.14);
+
+    --vp-button-brand-bg: #13203a;
+    --vp-button-brand-hover-bg: #1d2f52;
+    --vp-button-brand-active-bg: #0d172b;
+    --vp-button-brand-border: transparent;
+    --vp-button-brand-hover-border: transparent;
+    --vp-button-brand-active-border: transparent;
+    --vp-button-brand-text: #f2f4f5;
+    --vp-button-brand-hover-text: #ffffff;
+    --vp-button-brand-active-text: #ffffff;
+
+    --vp-home-hero-name-color: #13203a;
+    --vp-c-text-1: #13203a;
+    --vp-c-text-2: #556070;
+    --vp-c-divider: #d3d9e0;
+    --vp-c-gutter: #e4e8ec;
+    --vp-code-line-highlight-color: rgb(46 102 214 / 0.1);
+    --vp-code-block-bg: #f6f8fa;
+}
+
+.dark {
+    --vp-c-brand-1: #8fb3ff;
+    --vp-c-brand-2: #6f9bff;
+    --vp-c-brand-3: #4f83f5;
+    --vp-c-brand-soft: rgb(111 155 255 / 0.16);
+
+    --vp-c-text-1: #eef2f7;
+    --vp-c-text-2: #aeb8c6;
+    --vp-c-divider: #2b3648;
+    --vp-c-gutter: #1e2839;
+    --vp-code-block-bg: #101a2c;
+}
+
+.vp-doc img {
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 10px;
+}
+
+/* Live trace on the landing page. Colours follow the docs theme so the figure switches
+ * with light/dark mode. */
+.trace-frame {
+    overflow: hidden;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 10px;
+    background: var(--vp-c-bg-alt);
+}
+
+.trace-rays {
+    mix-blend-mode: multiply;
+}
+
+.dark .trace-rays {
+    mix-blend-mode: screen;
+}
+
+.trace-axis {
+    stroke: var(--vp-c-divider);
+}
+
+.trace-glass {
+    fill: var(--vp-c-bg-soft);
+    stroke: var(--vp-c-text-2);
+}
+
+.trace-marks {
+    stroke: var(--vp-c-text-1);
+}
+
+.trace-disc {
+    fill: var(--vp-c-bg);
+    stroke: var(--vp-c-text-2);
+}
+
+.trace-plane {
+    stroke: var(--vp-c-text-1);
+    stroke-opacity: 0.5;
+}
+
+.trace-label {
+    fill: var(--vp-c-text-2);
+}
+
+.trace-leader {
+    stroke: var(--vp-c-text-2);
+}
+
+.trace-caption output {
+    color: var(--vp-c-text-1);
+    font-variant-numeric: tabular-nums;
+}
+
+.trace-field[type='range'] {
+    accent-color: var(--vp-c-brand-1);
+}
+
+/* Release links on the download page. */
+.release-file {
+    color: var(--vp-c-text-2);
+    font-size: 14px;
+}
+
+.release-meta {
+    margin-top: 1rem;
+    color: var(--vp-c-text-2);
+    font-size: 14px;
+}
+
+.vp-doc .release-list {
+    margin-top: 0.75rem;
+    border-top: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc .release-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.7rem 0;
+    border-bottom: 1px solid var(--vp-c-divider);
+    color: var(--vp-c-text-1);
+    text-decoration: none;
+}
+
+.vp-doc .release-row:hover {
+    color: var(--vp-c-brand-1);
+}
+
+.release-row .size {
+    color: var(--vp-c-text-2);
+    font-variant-numeric: tabular-nums;
+}

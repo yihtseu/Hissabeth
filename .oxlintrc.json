@@ -9,7 +9,14 @@
     "env": {
         "browser": true
     },
-    "ignorePatterns": ["dist/**", "site/dist/**", "src-tauri/**", "reference/**", "**/*.d.ts"],
+    "ignorePatterns": [
+        "dist/**",
+        "site/dist/**",
+        "site/.vitepress/cache/**",
+        "src-tauri/**",
+        "reference/**",
+        "**/*.d.ts"
+    ],
     "rules": {
         "no-unused-vars": [
             "error",

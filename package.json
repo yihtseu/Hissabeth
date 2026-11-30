@@ -7,11 +7,12 @@
         "dev": "bun run build:agent && vite",
         "build": "vue-tsc --noEmit && vite build && bun run build:agent",
         "preview": "vite preview",
-        "site:dev": "vite --config site/vite.config.ts",
-        "site:build": "vite build --config site/vite.config.ts",
+        "site:dev": "vitepress dev site",
+        "site:build": "vitepress build site",
+        "site:preview": "vitepress preview site",
         "site:screenshots": "bun scripts/site-screenshots.ts",
         "tauri": "tauri",
-        "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p src-tauri/tests/tsconfig.json --noEmit && tsc -p scripts/tsconfig.screenshots.json && tsc -p site/tsconfig.json",
+        "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p src-tauri/tests/tsconfig.json --noEmit && tsc -p scripts/tsconfig.screenshots.json && vue-tsc --noEmit -p site/tsconfig.json",
         "test": "vitest run",
         "lint": "oxlint",
         "lint:fix": "oxlint --fix",
@@ -64,6 +65,7 @@
         "tailwindcss": "^4.3.5",
         "typescript": "^6.0.3",
         "vite": "^8.3.5",
+        "vitepress": "^1.6.4",
         "vitest": "^5.0.5",
         "vue-tsc": "^3.3.13"
     }

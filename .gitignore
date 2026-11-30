@@ -4,3 +4,4 @@
 /reference/
 *.tsbuildinfo
 /site/dist/
+/site/.vitepress/cache/

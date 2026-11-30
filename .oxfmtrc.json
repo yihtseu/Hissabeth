@@ -10,6 +10,7 @@
     "ignorePatterns": [
         "dist/**",
         "site/dist/**",
+        "site/.vitepress/cache/**",
         "src-tauri/**",
         "reference/**",
         "src/styles.css",

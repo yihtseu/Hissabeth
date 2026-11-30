@@ -1,19 +1,10 @@
+import { computed } from 'vue';
+import { useData } from 'vitepress';
+
 export type Locale = 'en-US' | 'zh-CN';
 
 const en = {
-    title: 'Hissabeth — optical design workbench',
-    description:
-        'Desktop optical design for lenses and laser benches, with a Rust ray tracer, DLS optimization, tolerancing and MCP agents. Free and open source.',
-    navFeatures: 'Features',
-    navAgents: 'Agents',
-    navDownload: 'Download',
-    switchLocale: '中文',
-    switchLocaleLabel: '切换到中文',
     heroTitle: 'Design lenses and laser benches on your desktop.',
-    heroBody:
-        'Hissabeth traces, analyzes, optimizes and tolerances optical systems with a native Rust engine. You and your coding agent edit the same project.',
-    heroDownload: 'Download',
-    heroSource: 'Source on GitHub',
     traceCaption:
         'A double Gauss, 100 mm f/2, traced in your browser at F, d and C. Drag across the drawing or use the slider to change the field.',
     traceField: 'Field angle',
@@ -37,14 +28,26 @@ const en = {
     agentsItem2: 'Let an agent run an optimization and review the diff before you keep it.',
     agentsItem3: 'Script benches and analyses headless from the command line.',
     downloadTitle: 'Download Hissabeth',
-    downloadBody: 'Free, open source under GPL-3.0. Windows, macOS and Linux.',
     downloadLoading: 'Checking the latest release…',
+    downloadFallback: 'Browse releases on GitHub',
+    downloadPlatformsTitle: 'Platform builds',
+    downloadPlatformsBody: 'The release workflow publishes:',
+    downloadPlatformCol: 'Platform',
+    downloadArchitectureCol: 'Architecture',
+    downloadAssetsCol: 'Assets',
+    downloadPlatformWindows: 'Windows',
+    downloadArchArm: 'Apple silicon (arm64)',
+    downloadPlatformLinux: 'Linux',
+    downloadBoxTitle: 'What is in the box',
+    downloadBoxApp: 'The desktop application, with the Rust optical engine compiled in.',
+    downloadBoxEngine: 'The headless engine executable used for MCP and batch scripts.',
+    downloadBoxAgent:
+        'The desktop assistant for Codex and Claude Code, once an agent CLI is installed.',
+    downloadBoxAgents:
+        'Agents need Node.js 22 or later (or Bun) and an authenticated Codex or Claude Code CLI. They are optional; the optical workbench runs without them.',
     downloadFor: 'Download for {os}',
     downloadVersion: 'Version {version}, released {date}',
     downloadOther: 'All downloads',
-    downloadNoneLink: 'Build from source',
-    downloadError: 'Could not reach GitHub. Open the releases page to download.',
-    downloadReleases: 'Releases on GitHub',
     osWindows: 'Windows',
     osMac: 'macOS',
     osLinux: 'Linux',
@@ -63,25 +66,10 @@ const en = {
     unsignedMac:
         'macOS: open the app once, then go to System Settings › Privacy & Security and choose Open Anyway.',
     unsignedLinux: 'Linux: make the AppImage executable with chmod +x, then run it.',
-    footerLicense: 'Hissabeth is free software under the GNU GPL v3.0.',
-    footerSource: 'Source code',
-    footerIssues: 'Report an issue',
 };
 
 const zh: typeof en = {
-    title: 'Hissabeth — 光学设计工作台',
-    description:
-        '面向镜头与激光实验台的桌面光学设计软件：Rust 光线追迹、DLS 优化、公差分析与 MCP 智能体。免费开源。',
-    navFeatures: '功能',
-    navAgents: '智能体',
-    navDownload: '下载',
-    switchLocale: 'English',
-    switchLocaleLabel: 'Switch to English',
     heroTitle: '在桌面上设计\n镜头与激光实验台。',
-    heroBody:
-        'Hissabeth 用原生 Rust 引擎完成光学系统的追迹、分析、优化和公差分析。你和编程智能体编辑的是同一个项目。',
-    heroDownload: '下载',
-    heroSource: 'GitHub 源码',
     traceCaption:
         '100 mm f/2 双高斯镜头，在浏览器中以 F、d、C 三条谱线实时追迹。在图上拖动或拖动滑块以改变视场。',
     traceField: '视场角',
@@ -105,14 +93,25 @@ const zh: typeof en = {
     agentsItem2: '让智能体跑一轮优化，先看差异再决定是否保留。',
     agentsItem3: '在命令行中无界面地批量运行实验台和分析脚本。',
     downloadTitle: '下载 Hissabeth',
-    downloadBody: '免费，基于 GPL-3.0 开源。支持 Windows、macOS 和 Linux。',
     downloadLoading: '正在查询最新版本…',
+    downloadFallback: '在 GitHub 上查看发布版本',
+    downloadPlatformsTitle: '平台构建',
+    downloadPlatformsBody: '发布工作流提供：',
+    downloadPlatformCol: '平台',
+    downloadArchitectureCol: '架构',
+    downloadAssetsCol: '资源',
+    downloadPlatformWindows: 'Windows',
+    downloadArchArm: 'Apple 芯片（arm64）',
+    downloadPlatformLinux: 'Linux',
+    downloadBoxTitle: '包含内容',
+    downloadBoxApp: '桌面应用，内置 Rust 光学引擎。',
+    downloadBoxEngine: '用于 MCP 和批处理脚本的无界面引擎可执行文件。',
+    downloadBoxAgent: '安装 Codex 或 Claude Code CLI 后，可在桌面中使用智能体助手。',
+    downloadBoxAgents:
+        '智能体需要 Node.js 22 或更高版本（或 Bun）以及已登录的 Codex 或 Claude Code CLI。它们是可选的；没有智能体，光学工作台也可以正常使用。',
     downloadFor: '下载 {os} 版',
     downloadVersion: '版本 {version}，发布于 {date}',
     downloadOther: '全部下载',
-    downloadNoneLink: '从源码构建',
-    downloadError: '无法连接 GitHub。请打开发布页下载。',
-    downloadReleases: 'GitHub 发布页',
     osWindows: 'Windows',
     osMac: 'macOS',
     osLinux: 'Linux',
@@ -129,29 +128,16 @@ const zh: typeof en = {
         'Windows：SmartScreen 提示“已保护你的电脑”时，点击“更多信息”，再点击“仍要运行”。',
     unsignedMac: 'macOS：先尝试打开一次，然后在“系统设置 › 隐私与安全性”中点击“仍要打开”。',
     unsignedLinux: 'Linux：用 chmod +x 赋予 AppImage 可执行权限后运行。',
-    footerLicense: 'Hissabeth 是基于 GNU GPL v3.0 的自由软件。',
-    footerSource: '源代码',
-    footerIssues: '反馈问题',
 };
 
 export type Key = keyof typeof en;
 export const MESSAGES: Record<Locale, typeof en> = { 'en-US': en, 'zh-CN': zh };
 
-const STORAGE_KEY = 'hissabeth.site.locale';
-
-/** The saved choice, else the first browser language we have, else English. */
-export function initialLocale(): Locale {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'en-US' || saved === 'zh-CN') return saved;
-    for (const language of navigator.languages ?? [navigator.language]) {
-        if (language.toLowerCase().startsWith('zh')) return 'zh-CN';
-        if (language.toLowerCase().startsWith('en')) return 'en-US';
-    }
-    return 'en-US';
-}
-
-export function saveLocale(locale: Locale): void {
-    localStorage.setItem(STORAGE_KEY, locale);
+export function useSiteI18n() {
+    const { lang } = useData();
+    const locale = computed<Locale>(() => (lang.value === 'zh-CN' ? 'zh-CN' : 'en-US'));
+    const t = (key: Key) => MESSAGES[locale.value][key];
+    return { locale, t };
 }
 
 export function format(text: string, values: Record<string, string>): string {

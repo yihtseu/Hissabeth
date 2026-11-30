@@ -1,0 +1,15 @@
+/* Layout utilities for the custom landing and download pages. Colours, typography and
+ * dark mode come from VitePress's `--vp-*` variables so those pages match the docs. */
+@import 'tailwindcss' prefix(tw) important;
+@import '@fontsource-variable/instrument-sans/wdth.css';
+
+@source '../components';
+@source '../trace.ts';
+@source '../optics.ts';
+
+/* The three Fraunhofer lines the app traces. */
+@theme {
+    --color-line-f: #2e66d6;
+    --color-line-d: #c08a00;
+    --color-line-c: #cf3b34;
+}
