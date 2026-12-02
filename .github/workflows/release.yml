@@ -239,8 +239,11 @@ jobs:
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git add Casks/hissabeth.rb
-                  git commit -m "hissabeth ${version}"
-                  git push
+                  # Keep reruns of a published release idempotent.
+                  if ! git diff --cached --quiet; then
+                      git commit -m "hissabeth ${version}"
+                      git push
+                  fi
 
             # Launchpad accepts signed source uploads only, so the .deb payload
             # is repacked as a source package per series and Launchpad rebuilds.
@@ -253,7 +256,7 @@ jobs:
                   set -euo pipefail
                   sudo apt-get update
                   sudo apt-get install -y --no-install-recommends \
-                      dpkg-dev debhelper devscripts dput fakeroot
+                      build-essential dpkg-dev debhelper devscripts dput fakeroot
                   version="${GITHUB_REF_NAME#v}"
                   deb=$(echo installers/*_amd64.deb)
 
