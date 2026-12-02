@@ -220,14 +220,14 @@ jobs:
                     version "${version}"
                     sha256 "${sha}"
 
-                    url "https://github.com/yihtseu/Hissabeth/releases/download/v#{version}/hissabeth_#{version}_aarch64.dmg"
+                    url "https://github.com/yihtseu/Hissabeth/releases/download/v#{version}/Hissabeth_#{version}_aarch64.dmg"
                     name "Hissabeth"
                     desc "Desktop optical workbench for lens design and laser benches"
                     homepage "https://www.hissabeth.org"
 
                     depends_on arch: :arm64
 
-                    app "hissabeth.app"
+                    app "Hissabeth.app"
 
                     caveats <<~EOS
                       hissabeth is not notarized. After installing, open it once, then go to
@@ -272,7 +272,7 @@ jobs:
                           --passphrase "$PPA_GPG_PASSPHRASE" --preset "$keygrip"
                   fi
 
-                  for series in noble jammy; do
+                  for series in resolute noble jammy; do
                       scripts/ppa/build-source.sh "$deb" "$version" "$series" ppa-out
                   done
                   debsign -k"$key_id" ppa-out/*_source.changes

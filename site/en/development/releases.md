@@ -46,7 +46,7 @@ Stable releases also reach two package manager channels:
 - **Ubuntu PPA**: Launchpad accepts signed source uploads only, so the publish job
   repacks the release-built `.deb` as a Debian source package with
   `scripts/ppa/build-source.sh`, signs it and uploads it with `dput` to
-  `ppa:yihtseu/hissabeth` for the `noble` and `jammy` series. It needs the
+  `ppa:yihtseu/hissabeth` for the `resolute`, `noble` and `jammy` series. It needs the
   `PPA_GPG_PRIVATE_KEY` secret (ASCII-armored) and, if the key has one,
   `PPA_GPG_PASSPHRASE`. The key's public part must be registered on the Launchpad
   account that owns the PPA.

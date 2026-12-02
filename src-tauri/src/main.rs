@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use hissabeth_lib::service::{OptionError, Scope, Workspace, data_dir};
 
 fn open_workspace() -> Result<Workspace, String> {
