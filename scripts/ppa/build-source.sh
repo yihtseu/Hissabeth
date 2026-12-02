@@ -34,7 +34,14 @@ hissabeth (${version}-1~${series}1) ${series}; urgency=medium
 EOF
 
 mkdir -p "$outdir"
-tar -czf "$work/hissabeth_${version}.orig.tar.gz" -C "$work" --exclude="$pkg/debian" "$pkg"
+# Every series of one release must share one orig tarball byte for byte; reuse
+# the one already built when looping over series.
+orig="hissabeth_${version}.orig.tar.gz"
+if [ -f "$outdir/$orig" ]; then
+    cp "$outdir/$orig" "$work/$orig"
+else
+    tar -czf "$work/$orig" -C "$work" --exclude="$pkg/debian" "$pkg"
+fi
 (
     cd "$work/$pkg"
     debuild -S -sa -us -uc
