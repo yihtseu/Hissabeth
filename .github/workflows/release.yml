@@ -242,15 +242,6 @@ jobs:
                   git commit -m "hissabeth ${version}"
                   git push
 
-            - name: Submit to WinGet
-              if: needs.prepare.outputs.prerelease == 'false'
-              uses: vedantmgoyal9/winget-releaser@v2
-              with:
-                  identifier: yihtseu.Hissabeth
-                  installers-regex: '_x64_en-US\.msi$'
-                  max-versions-to-keep: 3
-                  token: ${{ secrets.WINGET_TOKEN }}
-
             # Launchpad accepts signed source uploads only, so the .deb payload
             # is repacked as a source package per series and Launchpad rebuilds.
             - name: Publish to the Launchpad PPA
@@ -283,3 +274,14 @@ jobs:
                   done
                   debsign -k"$key_id" ppa-out/*_source.changes
                   dput ppa:yihtseu/hissabeth ppa-out/*_source.changes
+
+            # Runs last: the first submission must be manual, so this step fails
+            # until yihtseu.Hissabeth exists in microsoft/winget-pkgs.
+            - name: Submit to WinGet
+              if: needs.prepare.outputs.prerelease == 'false'
+              uses: vedantmgoyal9/winget-releaser@v2
+              with:
+                  identifier: yihtseu.Hissabeth
+                  installers-regex: '_x64_en-US\.msi$'
+                  max-versions-to-keep: 3
+                  token: ${{ secrets.WINGET_TOKEN }}
