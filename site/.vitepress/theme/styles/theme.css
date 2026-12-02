@@ -120,26 +120,126 @@
     font-size: 14px;
 }
 
-.vp-doc .release-list {
-    margin-top: 0.75rem;
-    border-top: 1px solid var(--vp-c-divider);
+/* Package manager commands. */
+.pm-grid {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 1rem;
 }
 
-.vp-doc .release-row {
+.command-line {
     display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.7rem 0;
-    border-bottom: 1px solid var(--vp-c-divider);
-    color: var(--vp-c-text-1);
-    text-decoration: none;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 10px;
+    background: var(--vp-c-bg-soft);
 }
 
-.vp-doc .release-row:hover {
+.command-platform {
+    min-width: 4.2rem;
+    color: var(--vp-c-text-2);
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.vp-doc .command-text {
+    flex: 1;
+    overflow-x: auto;
+    background: transparent;
+    font-family: var(--vp-font-family-mono);
+    font-size: 14px;
+    white-space: pre-line;
+}
+
+.command-copy {
+    flex-shrink: 0;
+    padding: 2px 12px;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 999px;
+    color: var(--vp-c-text-2);
+    font-size: 12.5px;
+    line-height: 1.6;
+    cursor: pointer;
+}
+
+.command-copy:hover {
+    border-color: var(--vp-c-brand-1);
     color: var(--vp-c-brand-1);
 }
 
-.release-row .size {
+/* Release cards grouped by platform. */
+.release-groups {
+    display: grid;
+    gap: 1.75rem;
+    margin-top: 1.75rem;
+}
+
+.vp-doc h3.release-group-title {
+    margin: 0;
+    padding-top: 0;
+    border-top: 0;
+    font-size: 1.05rem;
+}
+
+.release-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 1rem;
+    margin-top: 0.9rem;
+}
+
+.release-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 12px;
+    background: var(--vp-c-bg);
+}
+
+.release-card.recommended {
+    border-color: var(--vp-c-brand-1);
+}
+
+.release-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-weight: 600;
+}
+
+.release-badge {
+    flex-shrink: 0;
+    padding: 1px 9px;
+    border-radius: 999px;
+    background: var(--vp-c-brand-soft);
+    color: var(--vp-c-brand-1);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.release-card-file {
+    overflow-wrap: break-word;
     color: var(--vp-c-text-2);
+    font-family: var(--vp-font-family-mono);
+    font-size: 12.5px;
+}
+
+.release-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: auto;
+    padding-top: 0.5rem;
+}
+
+.release-card-foot .size {
+    color: var(--vp-c-text-2);
+    font-size: 13.5px;
     font-variant-numeric: tabular-nums;
 }

@@ -170,6 +170,10 @@ jobs:
         permissions:
             contents: write
         steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+
             - uses: actions/download-artifact@v8
               with:
                   pattern: installers-*
@@ -197,3 +201,85 @@ jobs:
                         prerelease: process.env.PRERELEASE === 'true',
                         make_latest: process.env.PRERELEASE === 'true' ? 'false' : 'true',
                       });
+
+            # Package-manager channels only track stable releases. Both steps run
+            # after the release is public, since they read the published assets.
+            - name: Update the Homebrew cask
+              if: needs.prepare.outputs.prerelease == 'false'
+              env:
+                  TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+              run: |
+                  set -euo pipefail
+                  version="${GITHUB_REF_NAME#v}"
+                  dmg=$(echo installers/*_aarch64.dmg)
+                  sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
+                  git clone "https://x-access-token:${TAP_TOKEN}@github.com/yihtseu/homebrew-tap.git" tap
+                  mkdir -p tap/Casks
+                  cat > tap/Casks/hissabeth.rb <<EOF
+                  cask "hissabeth" do
+                    version "${version}"
+                    sha256 "${sha}"
+
+                    url "https://github.com/yihtseu/Hissabeth/releases/download/v#{version}/hissabeth_#{version}_aarch64.dmg"
+                    name "Hissabeth"
+                    desc "Desktop optical workbench for lens design and laser benches"
+                    homepage "https://www.hissabeth.org"
+
+                    depends_on arch: :arm64
+
+                    app "hissabeth.app"
+
+                    caveats <<~EOS
+                      hissabeth is not notarized. After installing, open it once, then go to
+                      System Settings > Privacy & Security and choose "Open Anyway".
+                    EOS
+                  end
+                  EOF
+                  cd tap
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git add Casks/hissabeth.rb
+                  git commit -m "hissabeth ${version}"
+                  git push
+
+            - name: Submit to WinGet
+              if: needs.prepare.outputs.prerelease == 'false'
+              uses: vedantmgoyal9/winget-releaser@v2
+              with:
+                  identifier: yihtseu.Hissabeth
+                  installers-regex: '_x64_en-US\.msi$'
+                  max-versions-to-keep: 3
+                  token: ${{ secrets.WINGET_TOKEN }}
+
+            # Launchpad accepts signed source uploads only, so the .deb payload
+            # is repacked as a source package per series and Launchpad rebuilds.
+            - name: Publish to the Launchpad PPA
+              if: needs.prepare.outputs.prerelease == 'false'
+              env:
+                  PPA_GPG_PRIVATE_KEY: ${{ secrets.PPA_GPG_PRIVATE_KEY }}
+                  PPA_GPG_PASSPHRASE: ${{ secrets.PPA_GPG_PASSPHRASE }}
+              run: |
+                  set -euo pipefail
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends \
+                      dpkg-dev debhelper devscripts dput fakeroot
+                  version="${GITHUB_REF_NAME#v}"
+                  deb=$(echo installers/*_amd64.deb)
+
+                  key_id=$(gpg --batch --import-options show-only --with-colons \
+                      --import <<<"$PPA_GPG_PRIVATE_KEY" | awk -F: '/^fpr/{print $10; exit}')
+                  gpg --batch --import <<<"$PPA_GPG_PRIVATE_KEY"
+                  if [ -n "${PPA_GPG_PASSPHRASE:-}" ]; then
+                      echo allow-preset-passphrase >> ~/.gnupg/gpg-agent.conf
+                      gpg-connect-agent reloadagent /bye
+                      keygrip=$(gpg --batch --with-colons --list-secret-keys "$key_id" \
+                          | awk -F: '/^grp/{print $10; exit}')
+                      /usr/lib/gnupg/gpg-preset-passphrase \
+                          --passphrase "$PPA_GPG_PASSPHRASE" --preset "$keygrip"
+                  fi
+
+                  for series in noble jammy; do
+                      scripts/ppa/build-source.sh "$deb" "$version" "$series" ppa-out
+                  done
+                  debsign -k"$key_id" ppa-out/*_source.changes
+                  dput ppa:yihtseu/hissabeth ppa-out/*_source.changes

@@ -1,0 +1,7 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: hissabeth
+Source: https://github.com/yihtseu/Hissabeth
+
+Files: *
+Copyright: 2026 yihtseu
+License: GPL-3.0-or-later

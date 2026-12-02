@@ -1,5 +1,22 @@
 # Installation
 
+## Package managers
+
+On Windows, macOS and Ubuntu you can install and update Hissabeth with the system
+package manager:
+
+```sh
+# Windows
+winget install yihtseu.Hissabeth
+
+# macOS
+brew install --cask yihtseu/tap/hissabeth
+
+# Ubuntu
+sudo add-apt-repository ppa:yihtseu/hissabeth
+sudo apt install hissabeth
+```
+
 ## Installers
 
 Download the build for your platform from the [download page](/en/download). The release

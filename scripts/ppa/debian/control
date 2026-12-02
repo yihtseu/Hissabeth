@@ -1,0 +1,14 @@
+Source: hissabeth
+Section: science
+Priority: optional
+Maintainer: yihtseu <yihtseu@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://www.hissabeth.org
+
+Package: hissabeth
+Architecture: amd64
+Depends: @DEPENDS@
+Description: Desktop optical workbench
+ Design lenses and laser benches on your desktop, with the Rust optical
+ engine compiled in.

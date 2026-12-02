@@ -29,6 +29,32 @@ git push origin v0.1.0
 
 `v0.1.0-rc.1` 之类的标签发布预发布版。
 
+## 包管理器
+
+稳定版还会同步到两个包管理器渠道：
+
+- **Homebrew**：publish job 会用新版本号和 DMG 的 SHA-256 重写
+  [yihtseu/homebrew-tap](https://github.com/yihtseu/homebrew-tap) 中的
+  `Casks/hissabeth.rb`。它使用 `HOMEBREW_TAP_TOKEN` secret 认证，即一个对 tap
+  仓库有写权限的 PAT。
+- **WinGet**：publish job 运行
+  [winget-releaser](https://github.com/vedantmgoyal9/winget-releaser)，为
+  `yihtseu.Hissabeth` 向 `microsoft/winget-pkgs` 提交拉取请求。它需要
+  `WINGET_TOKEN` secret，即一个带 `public_repo` 和 `workflow` 作用域的经典 PAT，
+  并且该 token 所属账号下要有 `microsoft/winget-pkgs` 的 fork。
+- **Ubuntu PPA**：Launchpad 只接受带签名的源码包上传，因此 publish job 用
+  `scripts/ppa/build-source.sh` 把构建出的 `.deb` 重打包成 Debian 源码包，签名后用
+  `dput` 上传到 `ppa:yihtseu/hissabeth`，覆盖 `noble` 和 `jammy` 两个系列。它需要
+  `PPA_GPG_PRIVATE_KEY` secret（ASCII-armored 格式），如果密钥有口令则还需要
+  `PPA_GPG_PASSPHRASE`。公钥必须登记在拥有该 PPA 的 Launchpad 账号上。
+
+预发布版会跳过这两个渠道。
+
+首次 WinGet 提交需要手动完成，因为 `microsoft/winget-pkgs` 中还没有这个包：发布第一个
+稳定版后，用 [Komac](https://github.com/russellbanks/Komac) 或 `wingetcreate` 根据
+`.msi` 资源地址生成清单，提交拉取请求，并在机器人提示时签署 Microsoft CLA。之后的
+每个版本都由工作流自动提交。
+
 ## 签名
 
 Windows 签名以及 macOS 签名和公证目前尚未配置。发布说明和[下载页](/zh/download)

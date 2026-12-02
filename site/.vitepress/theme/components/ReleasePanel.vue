@@ -8,11 +8,19 @@ const RELEASES_URL = `https://github.com/${REPO}/releases`;
 
 type Os = 'windows' | 'mac' | 'linux';
 type Kind = 'exe' | 'msi' | 'dmgArm' | 'dmgIntel' | 'appImage' | 'deb' | 'rpm';
+type Arch = 'x64' | 'arm64' | 'intel';
 
 interface Asset {
     kind: Kind;
+    name: string;
     url: string;
     size: number;
+}
+
+interface Group {
+    os: Os;
+    arch: Arch;
+    assets: Asset[];
 }
 
 type ReleaseState =
@@ -21,15 +29,59 @@ type ReleaseState =
     | { state: 'error' }
     | { state: 'ready'; version: string; date: string; assets: Asset[] };
 
-const KINDS: [Kind, RegExp, Key, Os][] = [
-    ['exe', /setup\.exe$/i, 'assetExe', 'windows'],
-    ['msi', /\.msi$/i, 'assetMsi', 'windows'],
-    ['dmgArm', /(aarch64|arm64)\.dmg$/i, 'assetDmgArm', 'mac'],
-    ['dmgIntel', /(x64|x86_64)\.dmg$/i, 'assetDmgIntel', 'mac'],
-    ['appImage', /\.AppImage$/, 'assetAppImage', 'linux'],
-    ['deb', /\.deb$/i, 'assetDeb', 'linux'],
-    ['rpm', /\.rpm$/i, 'assetRpm', 'linux'],
-];
+const KIND_ORDER: Kind[] = ['exe', 'msi', 'dmgArm', 'dmgIntel', 'appImage', 'deb', 'rpm'];
+
+const KIND_META: Record<Kind, { pattern: RegExp; os: Os; arch: Arch; label: Key; short: Key }> = {
+    exe: {
+        pattern: /setup\.exe$/i,
+        os: 'windows',
+        arch: 'x64',
+        label: 'assetExe',
+        short: 'assetExeShort',
+    },
+    msi: {
+        pattern: /\.msi$/i,
+        os: 'windows',
+        arch: 'x64',
+        label: 'assetMsi',
+        short: 'assetMsiShort',
+    },
+    dmgArm: {
+        pattern: /(aarch64|arm64)\.dmg$/i,
+        os: 'mac',
+        arch: 'arm64',
+        label: 'assetDmgArm',
+        short: 'assetDmgShort',
+    },
+    dmgIntel: {
+        pattern: /(x64|x86_64)\.dmg$/i,
+        os: 'mac',
+        arch: 'intel',
+        label: 'assetDmgIntel',
+        short: 'assetDmgIntelShort',
+    },
+    appImage: {
+        pattern: /\.AppImage$/,
+        os: 'linux',
+        arch: 'x64',
+        label: 'assetAppImage',
+        short: 'assetAppImageShort',
+    },
+    deb: {
+        pattern: /\.deb$/i,
+        os: 'linux',
+        arch: 'x64',
+        label: 'assetDeb',
+        short: 'assetDebShort',
+    },
+    rpm: {
+        pattern: /\.rpm$/i,
+        os: 'linux',
+        arch: 'x64',
+        label: 'assetRpm',
+        short: 'assetRpmShort',
+    },
+};
 
 const { locale, t } = useSiteI18n();
 
@@ -62,10 +114,14 @@ const primary = computed(() => {
     };
     for (const kind of preferred[os.value]) {
         const asset = ready.value.assets.find((candidate) => candidate.kind === kind);
-        if (asset) return { asset, label: KINDS.find(([name]) => name === kind)![2] };
+        if (asset) return { asset, label: KIND_META[kind].label };
     }
     return null;
 });
+
+function isRecommended(asset: Asset): boolean {
+    return primary.value?.asset.url === asset.url;
+}
 
 const osLabel = computed(() => {
     if (os.value === 'windows') return t('osWindows');
@@ -73,6 +129,18 @@ const osLabel = computed(() => {
     if (os.value === 'linux') return t('osLinux');
     return '';
 });
+
+function groupOsLabel(groupOs: Os): string {
+    if (groupOs === 'windows') return t('osWindows');
+    if (groupOs === 'mac') return t('osMac');
+    return t('osLinux');
+}
+
+function archLabel(arch: Arch): string {
+    if (arch === 'arm64') return t('downloadArchArm');
+    if (arch === 'intel') return t('downloadArchIntel');
+    return 'x64';
+}
 
 const released = computed(() =>
     ready.value
@@ -82,9 +150,25 @@ const released = computed(() =>
         : '',
 );
 
-function assetsOf(kind: Kind): Asset[] {
-    return ready.value?.assets.filter((asset) => asset.kind === kind) ?? [];
-}
+const groups = computed<Group[]>(() => {
+    if (!ready.value) return [];
+    const byKey = new Map<string, Group>();
+    for (const kind of KIND_ORDER) {
+        const meta = KIND_META[kind];
+        for (const asset of ready.value.assets) {
+            if (asset.kind !== kind) continue;
+            const key = `${meta.os}-${meta.arch}`;
+            let group = byKey.get(key);
+            if (!group) {
+                group = { os: meta.os, arch: meta.arch, assets: [] };
+                byKey.set(key, group);
+            }
+            group.assets.push(asset);
+        }
+    }
+    const osOrder: Os[] = ['windows', 'mac', 'linux'];
+    return [...byKey.values()].toSorted((a, b) => osOrder.indexOf(a.os) - osOrder.indexOf(b.os));
+});
 
 const primaryText = computed(() => format(t('downloadFor'), { os: osLabel.value }));
 
@@ -121,15 +205,15 @@ async function loadRelease(): Promise<void> {
             const data: {
                 tag_name: string;
                 published_at: string;
-                html_url: string;
                 assets: { name: string; browser_download_url: string; size: number }[];
             } = await response.json();
             const assets: Asset[] = [];
             for (const asset of data.assets) {
-                const match = KINDS.find(([, pattern]) => pattern.test(asset.name));
-                if (match)
+                const kind = KIND_ORDER.find((name) => KIND_META[name].pattern.test(asset.name));
+                if (kind)
                     assets.push({
-                        kind: match[0],
+                        kind,
+                        name: asset.name,
                         url: asset.browser_download_url,
                         size: asset.size,
                     });
@@ -172,30 +256,43 @@ async function loadRelease(): Promise<void> {
                     })
                 }}
             </p>
-            <h3>{{ t('downloadOther') }}</h3>
-            <div class="release-list">
-                <template v-for="[kind, , label] in KINDS" :key="kind">
-                    <a
-                        v-for="asset in assetsOf(kind)"
-                        :key="asset.url"
-                        :href="asset.url"
-                        class="release-row"
-                    >
-                        <span>{{ t(label) }}</span>
-                        <span class="size">{{ megabytes(asset.size) }}</span>
-                    </a>
-                </template>
+            <div class="release-groups">
+                <section v-for="group in groups" :key="`${group.os}-${group.arch}`">
+                    <h3 class="release-group-title">
+                        {{ groupOsLabel(group.os) }} · {{ archLabel(group.arch) }}
+                    </h3>
+                    <div class="release-cards">
+                        <div
+                            v-for="asset in group.assets"
+                            :key="asset.url"
+                            class="release-card"
+                            :class="{ recommended: isRecommended(asset) }"
+                        >
+                            <div class="release-card-head">
+                                <span>{{ t(KIND_META[asset.kind].short) }}</span>
+                                <span v-if="isRecommended(asset)" class="release-badge">
+                                    {{ t('downloadRecommended') }}
+                                </span>
+                            </div>
+                            <span class="release-card-file">{{ asset.name }}</span>
+                            <div class="release-card-foot">
+                                <span class="size">{{ megabytes(asset.size) }}</span>
+                                <VPButton
+                                    theme="alt"
+                                    size="medium"
+                                    tag="a"
+                                    :href="asset.url"
+                                    :text="t('downloadGet')"
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </section>
             </div>
         </template>
 
-        <div v-else>
-            <VPButton
-                theme="brand"
-                size="big"
-                tag="a"
-                :href="RELEASES_URL"
-                :text="t('downloadFallback')"
-            />
-        </div>
+        <p v-else class="release-meta">
+            <a :href="RELEASES_URL">{{ t('downloadFallback') }}</a>
+        </p>
     </div>
 </template>

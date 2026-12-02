@@ -30,6 +30,35 @@ builds succeed. A failed build leaves the draft available for a rerun.
 
 Tags such as `v0.1.0-rc.1` publish prereleases.
 
+## Package managers
+
+Stable releases also reach two package manager channels:
+
+- **Homebrew**: the publish job rewrites `Casks/hissabeth.rb` in
+  [yihtseu/homebrew-tap](https://github.com/yihtseu/homebrew-tap) with the new version and
+  the DMG's SHA-256. It authenticates with the `HOMEBREW_TAP_TOKEN` secret, a PAT with
+  write access to the tap repository.
+- **WinGet**: the publish job runs
+  [winget-releaser](https://github.com/vedantmgoyal9/winget-releaser) to open a pull
+  request at `microsoft/winget-pkgs` for `yihtseu.Hissabeth`. It needs the `WINGET_TOKEN`
+  secret, a classic PAT with `public_repo` and `workflow` scopes, and a fork of
+  `microsoft/winget-pkgs` under the token owner's account.
+- **Ubuntu PPA**: Launchpad accepts signed source uploads only, so the publish job
+  repacks the release-built `.deb` as a Debian source package with
+  `scripts/ppa/build-source.sh`, signs it and uploads it with `dput` to
+  `ppa:yihtseu/hissabeth` for the `noble` and `jammy` series. It needs the
+  `PPA_GPG_PRIVATE_KEY` secret (ASCII-armored) and, if the key has one,
+  `PPA_GPG_PASSPHRASE`. The key's public part must be registered on the Launchpad
+  account that owns the PPA.
+
+Prereleases skip both channels.
+
+The first WinGet submission is manual, because the package does not exist in
+`microsoft/winget-pkgs` yet: after publishing the first stable release, generate the
+manifests with [Komac](https://github.com/russellbanks/Komac) or `wingetcreate` from the
+`.msi` asset URL, open the pull request, and sign the Microsoft CLA when the bot asks.
+Every later version is submitted by the workflow.
+
 ## Signing
 
 Windows signing and macOS signing and notarization are currently unconfigured. Release

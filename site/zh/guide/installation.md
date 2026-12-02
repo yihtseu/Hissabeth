@@ -1,5 +1,21 @@
 # 安装
 
+## 包管理器
+
+在 Windows、macOS 和 Ubuntu 上，可以用系统包管理器安装和更新 Hissabeth：
+
+```sh
+# Windows
+winget install yihtseu.Hissabeth
+
+# macOS
+brew install --cask yihtseu/tap/hissabeth
+
+# Ubuntu
+sudo add-apt-repository ppa:yihtseu/hissabeth
+sudo apt install hissabeth
+```
+
 ## 安装包
 
 从[下载页](/zh/download)获取对应平台的构建。发布资源包括：

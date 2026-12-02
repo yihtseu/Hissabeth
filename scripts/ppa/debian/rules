@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# The payload directory holds the files extracted from the release-built .deb.
+override_dh_auto_install:
+	cp -r payload/. debian/hissabeth/
+
+# Dependencies are copied from the release-built .deb into debian/control by
+# build-source.sh; scanning the prebuilt binary again would find nothing new.
+override_dh_shlibdeps:
