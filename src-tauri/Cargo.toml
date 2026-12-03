@@ -30,15 +30,15 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # Blueprint PNG and vector PDF from the millimetre SVG; svg2pdf 0.13 and resvg
 # 0.45 share usvg 0.45. Text is converted with the system fonts.
 svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
-resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 tauri-plugin-store = { version = "2.5", optional = true }
 tauri-plugin-dialog = { version = "2.8", optional = true }
 tauri-plugin-fs = { version = "2.7", optional = true }
 # Chat image attachments: decoded and stored under their content hash.
-sha2 = "0.10"
+sha2 = "0.11"
 # Tool argument validation: the `pattern` of string arguments.
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 # Glass catalog downloads: fetched by the desktop app straight from each
 # manufacturer's site; several vendors ship the AGF inside a zip.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
