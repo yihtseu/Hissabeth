@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Substrate, phase plate and sub-aperture regions of the selected element.
 import { computed } from 'vue';
-import { Minus, Plus } from 'lucide-vue-next';
+import { Minus, Plus } from './icons';
 import NumberField from './NumberField.vue';
 import { tr } from '../i18n';
 import type { Bench, BenchElement, BenchRegion, Vec3 } from '../bench';

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { GitCompare, RotateCcw, Undo2, Redo2 } from 'lucide-vue-next';
+import { GitCompare, RotateCcw, Undo2, Redo2 } from './icons';
 import { callTool, errorMessage } from '../api';
 import { tr } from '../i18n';
 import type { HistoryCompareResult, HistoryList } from '../types';

@@ -58,9 +58,9 @@ const buttons = useTemplateRef<HTMLButtonElement[]>('buttons');
 <style scoped>
 .analysis-nav {
     display: inline-flex;
-    gap: 3px;
-    padding: 3px;
-    margin-bottom: 10px;
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 12px;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -74,7 +74,7 @@ const buttons = useTemplateRef<HTMLButtonElement[]>('buttons');
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 500;
     padding: 4px 12px;
     min-height: 26px;
@@ -96,7 +96,7 @@ const buttons = useTemplateRef<HTMLButtonElement[]>('buttons');
     }
     .subnav-pill {
         flex: 1 0 auto;
-        padding: 4px 10px;
+        padding: 4px 12px;
     }
 }
 </style>

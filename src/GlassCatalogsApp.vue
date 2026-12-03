@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Library } from 'lucide-vue-next';
+import { Library } from './components/icons';
 import { useAppearance } from './composables/useAppearance';
 import { i18n, tr } from './i18n';
 import { errorMessage } from './api';
@@ -346,26 +346,26 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--panel);
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.6;
 }
 .glass-notice h2 {
     font-size: 14px;
-    margin: 0 0 6px;
+    margin: 0 0 8px;
 }
 .glass-notice p {
-    margin: 0 0 6px;
+    margin: 0 0 8px;
 }
 .glass-ack {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    margin-top: 10px;
+    margin-top: 12px;
     font-weight: 600;
 }
 .glass-ack input {
     min-height: 0;
-    margin: 3px 0 0;
+    margin: 4px 0 0;
     width: 14px;
     height: 14px;
     flex: none;
@@ -375,9 +375,9 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 12px;
     max-width: 720px;
-    font-size: 12px;
+    font-size: 14px;
 }
 .glass-all .glass-hint,
 .glass-all .glass-note,
@@ -389,14 +389,14 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 10px;
+    gap: 12px;
     max-width: 720px;
 }
 .glass-vendor {
-    padding: 10px 14px;
+    padding: 12px 16px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    font-size: 12px;
+    font-size: 14px;
 }
 .glass-vendor-head {
     display: flex;
@@ -405,11 +405,11 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
     flex-wrap: wrap;
 }
 .glass-vendor-head h3 {
-    font-size: 13px;
+    font-size: 14px;
     margin: 0;
 }
 .glass-vendor-head code {
-    font-size: 11px;
+    font-size: 14px;
     color: var(--muted);
 }
 .glass-state {
@@ -438,23 +438,23 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
 .glass-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
 }
 .glass-note,
 .glass-error {
-    margin: 6px 0 0;
+    margin: 8px 0 0;
     overflow-wrap: anywhere;
 }
 .glass-warnings {
-    margin-top: 6px;
+    margin-top: 8px;
     color: var(--muted);
 }
 .glass-warnings ul {
     margin: 4px 0 0;
-    padding-left: 18px;
+    padding-left: 20px;
     max-height: 140px;
     overflow: auto;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 14px;
 }
 </style>

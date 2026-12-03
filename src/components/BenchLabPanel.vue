@@ -8,7 +8,7 @@ import {
     PackagePlus,
     RefreshCw,
     ShieldAlert,
-} from 'lucide-vue-next';
+} from './icons';
 import { callTool, errorMessage } from '../api';
 import { tr } from '../i18n';
 import type {
@@ -1172,8 +1172,8 @@ const statusBadge = {
 
 <style scoped>
 .stage-controls {
-    margin: 6px 10px 10px;
-    padding: 6px 10px;
+    margin: 8px 12px 12px;
+    padding: 8px 12px;
     border: 1px solid var(--border);
     min-width: 0;
 }
@@ -1192,13 +1192,13 @@ const statusBadge = {
     margin: 0;
 }
 .lab-panel {
-    margin-top: 10px;
+    margin-top: 12px;
 }
 .lab-tabs {
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 6px 10px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
     flex-wrap: wrap;
@@ -1206,8 +1206,8 @@ const statusBadge = {
 .lab-tabs button[role='tab'] {
     border: 1px solid transparent;
     background: transparent;
-    padding: 5px 10px;
-    font-size: 12px;
+    padding: 4px 12px;
+    font-size: 14px;
 }
 .lab-tabs button[role='tab'][aria-selected='true'] {
     background: var(--panel);
@@ -1216,7 +1216,7 @@ const statusBadge = {
     font-weight: 600;
 }
 .lab-body {
-    padding: 10px 12px;
+    padding: 12px 12px;
 }
 .lab-section {
     margin-top: 12px;
@@ -1224,31 +1224,31 @@ const statusBadge = {
 .lab-section h4 {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
+    gap: 8px;
+    margin-bottom: 8px;
 }
 .lab-revision {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 14px;
 }
 .modal-heatmap {
     border-collapse: collapse;
     font-variant-numeric: tabular-nums;
-    font-size: 12px;
+    font-size: 14px;
 }
 .modal-heatmap th,
 .modal-heatmap td {
     border: 1px solid var(--border, #d0d7de);
-    padding: 3px 8px;
+    padding: 4px 8px;
     text-align: right;
 }
 .lab-readings {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     list-style: none;
     margin: 0;
     padding: 0;
@@ -1256,9 +1256,9 @@ const statusBadge = {
 .lab-readings li {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: 4px 12px;
     align-items: baseline;
-    padding: 6px 8px;
+    padding: 8px 8px;
     border: 1px solid var(--border);
     background: var(--surface);
     font-variant-numeric: tabular-nums;
@@ -1284,27 +1284,27 @@ const statusBadge = {
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 6px;
+    gap: 8px;
 }
 .issue-row {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 6px 8px;
+    padding: 8px 8px;
     border: 1px solid var(--border);
-    border-radius: 2px;
+    border-radius: 8px;
     background: var(--surface);
-    font-size: 12px;
+    font-size: 14px;
 }
 .issue-text {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 .ok-inline {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     color: var(--positive);
 }
 </style>

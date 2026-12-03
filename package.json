@@ -26,6 +26,7 @@
     },
     "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.312",
+        "@fontsource-variable/geist": "^5.3.0",
         "@openai/codex-sdk": "^0.165.0",
         "@tauri-apps/api": "^2.12.4",
         "@tauri-apps/plugin-dialog": "^2.8.4",
@@ -39,6 +40,7 @@
         "lucide-vue-next": "^1.0.0",
         "markstream-vue": "^2.0.21",
         "pinia": "^4.1.0",
+        "reicon-vue": "^1.1.104",
         "reka-ui": "^2.11.0",
         "splitpanes": "^4.1.2",
         "uplot": "^1.6.32",

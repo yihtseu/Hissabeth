@@ -1163,20 +1163,20 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 .var-badge {
     flex: none;
     width: 22px;
     min-height: 22px;
     padding: 0;
-    font-size: 10px;
+    font-size: 14px;
     font-weight: 700;
     line-height: 1;
     color: var(--muted);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 3px;
+    border-radius: 8px;
 }
 .var-badge:hover {
     color: var(--accent);
@@ -1190,10 +1190,10 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
 .cfg-tag {
     flex: none;
     align-self: center;
-    font-size: 9px;
+    font-size: 14px;
     line-height: 1;
-    padding: 2px 4px;
-    border-radius: 3px;
+    padding: 4px 4px;
+    border-radius: 8px;
     border: 1px solid var(--border);
     color: var(--muted);
     background: var(--surface);
@@ -1209,7 +1209,7 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
 .row-idline {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     white-space: nowrap;
 }
 .row-idline input[type='radio'] {
@@ -1219,8 +1219,8 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
 }
 .row-toggle {
     min-height: 0;
-    padding: 0 3px;
-    font-size: 10px;
+    padding: 0 4px;
+    font-size: 14px;
     line-height: 1.4;
     color: var(--muted);
     background: transparent;
@@ -1233,15 +1233,15 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
 .profile-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 3px;
+    gap: 4px;
     margin-top: 4px;
 }
 .profile-chip {
     min-height: 0;
-    padding: 1px 6px;
-    font-size: 9px;
+    padding: 4px 8px;
+    font-size: 14px;
     line-height: 1.6;
-    border-radius: 999px;
+    border-radius: 24px;
     color: var(--accent);
     background: var(--accent-soft);
     border: 1px solid var(--accent);
@@ -1268,25 +1268,25 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
     background: var(--surface);
 }
 .detail-panel {
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
+    padding: 16px 12px;
+    border: 0;
+    border-radius: 12px;
 }
 .detail-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    gap: 10px;
+    gap: 16px;
 }
 .param-card {
     min-width: 0;
-    padding: 8px;
+    padding: 12px;
     background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 4px;
+    border: 0;
+    border-radius: 12px;
 }
 .param-title {
-    margin: 0 0 6px;
-    font-size: 10px;
+    margin: 0 0 8px;
+    font-size: 14px;
     font-weight: 600;
     letter-spacing: 0.02em;
     text-transform: uppercase;
@@ -1299,8 +1299,8 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    margin-top: 6px;
+    gap: 8px;
+    margin-top: 8px;
 }
 .transform-grid {
     display: grid;
@@ -1310,11 +1310,11 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
 .solve-mark {
     display: inline-block;
     align-self: flex-start;
-    padding: 1px 5px;
+    padding: 4px 4px;
     color: var(--accent);
     background: var(--accent-soft);
     border: 1px solid var(--accent);
-    border-radius: 3px;
+    border-radius: 8px;
     white-space: nowrap;
 }
 @media (max-width: 900px) {

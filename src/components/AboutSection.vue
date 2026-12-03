@@ -8,7 +8,7 @@ import {
     AccordionRoot,
     AccordionTrigger,
 } from 'reka-ui';
-import { ChevronRight } from 'lucide-vue-next';
+import { ChevronRight } from './icons';
 import { tr } from '../i18n';
 import { errorMessage } from '../api';
 
@@ -93,7 +93,7 @@ const chevron =
                 <code
                     v-if="commit"
                     :title="tr('settings.aboutCommit')"
-                    class="tw:text-xs tw:text-muted"
+                    class="tw:text-sm tw:text-muted"
                     >{{ commit.slice(0, 12) }}</code
                 >
             </p>
@@ -122,7 +122,7 @@ const chevron =
                 <a :href="GEOPTER" :class="link" @click.prevent="open(GEOPTER)"
                     >heterophyllus/Geopter</a
                 >
-                <code class="tw:ml-2 tw:break-all tw:text-xs tw:text-muted">{{
+                <code class="tw:ml-2 tw:break-all tw:text-sm tw:text-muted">{{
                     GEOPTER_COMMIT
                 }}</code>
             </p>
@@ -176,7 +176,7 @@ const chevron =
                                     :value="String(index)"
                                     class="tw:rounded-app tw:bg-surface"
                                 >
-                                    <AccordionHeader as="h5" class="tw:m-0 tw:text-xs">
+                                    <AccordionHeader as="h5" class="tw:m-0 tw:text-sm">
                                         <AccordionTrigger :class="trigger">
                                             <ChevronRight :class="chevron" aria-hidden="true" />
                                             <span class="tw:shrink-0">{{ group.license }}</span>
@@ -199,7 +199,7 @@ const chevron =
                                     <AccordionContent class="tw:px-3 tw:pb-3">
                                         <div class="tw:grid tw:grid-cols-1 tw:gap-2">
                                             <ul
-                                                class="tw:m-0 tw:flex tw:list-none tw:flex-wrap tw:gap-x-3 tw:gap-y-1 tw:p-0 tw:text-xs"
+                                                class="tw:m-0 tw:flex tw:list-none tw:flex-wrap tw:gap-x-3 tw:gap-y-1 tw:p-0 tw:text-sm"
                                             >
                                                 <li
                                                     v-for="item in group.packages"
@@ -218,9 +218,9 @@ const chevron =
                                             </ul>
                                             <pre
                                                 v-if="group.text"
-                                                class="tw:m-0 tw:max-h-72 tw:overflow-auto tw:whitespace-pre-wrap tw:rounded-app tw:border tw:border-border tw:bg-panel tw:p-3 tw:text-[11px] tw:leading-snug"
+                                                class="tw:m-0 tw:max-h-72 tw:overflow-auto tw:whitespace-pre-wrap tw:rounded-app tw:border tw:border-border tw:bg-panel tw:p-3 tw:text-sm tw:leading-snug"
                                                 >{{ group.text }}</pre>
-                                            <p v-else class="tw:m-0 tw:text-xs tw:text-muted">
+                                            <p v-else class="tw:m-0 tw:text-sm tw:text-muted">
                                                 {{ tr('settings.aboutNoLicenseText') }}
                                             </p>
                                         </div>

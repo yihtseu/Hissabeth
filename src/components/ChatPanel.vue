@@ -11,7 +11,7 @@ import {
     RefreshCw,
     Square,
     X,
-} from 'lucide-vue-next';
+} from './icons';
 import ChatFigure from './ChatFigure.vue';
 import ChatChecks from './ChatChecks.vue';
 import MarkdownRender from 'markstream-vue';
@@ -340,7 +340,7 @@ onMounted(async () => {
             <div v-if="isChatGPT" class="chat-account">
                 <div
                     v-if="chat.account?.installed === false"
-                    class="tw:grid tw:justify-items-start tw:gap-1.5 tw:text-xs tw:leading-relaxed"
+                    class="tw:grid tw:justify-items-start tw:gap-2 tw:text-sm tw:leading-relaxed"
                 >
                     <p class="tw:m-0">{{ tr('chat.chatgptInstallNotice') }}</p>
                     <p class="tw:m-0">
@@ -357,7 +357,7 @@ onMounted(async () => {
                         <input
                             v-model="installAccepted"
                             type="checkbox"
-                            class="tw:mt-0.5 tw:h-3.5 tw:min-h-0 tw:w-3.5 tw:flex-none tw:accent-accent"
+                            class="tw:mt-1 tw:h-4 tw:min-h-0 tw:w-4 tw:flex-none tw:accent-accent"
                         />
                         <span>{{ tr('chat.chatgptInstallAccept') }}</span>
                     </label>
@@ -517,12 +517,6 @@ onMounted(async () => {
             @scroll="scrolled"
         >
             <div v-if="!entries.length" class="chat-empty-state">
-                <p class="empty">
-                    {{ tr(isChatGPT ? 'chat.chatgptEmpty' : 'chat.empty') }}
-                </p>
-                <p class="chat-context">
-                    {{ tr(isChatGPT ? 'chat.chatgptContext' : 'chat.context') }}
-                </p>
                 <div v-if="!isChatGPT" class="starter-chips">
                     <button
                         v-for="(prompt, idx) in starterPrompts"
@@ -672,7 +666,7 @@ onMounted(async () => {
                         >
                             <ImagePlus :size="14" aria-hidden="true" />
                         </button>
-                        <small class="chat-keys">{{ tr('chat.keys') }}</small>
+                        <span class="spacer" aria-hidden="true" />
                         <button
                             v-if="chat.busy"
                             type="button"
@@ -725,27 +719,25 @@ onMounted(async () => {
 .chat-dock-title {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
-    color: var(--text);
+    color: var(--title);
+    font-size: 18px;
     font-weight: 600;
 }
-.chat-dock-title svg {
-    width: 13px;
-    height: 13px;
-    color: var(--muted);
-    flex: none;
+.chat-dock-title .reicon-frame {
+    color: var(--title);
 }
 .chat-dock-actions {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     flex: none;
 }
 .chat-dock-btn {
-    width: 24px;
-    height: 24px;
-    min-height: 24px;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);
@@ -755,10 +747,6 @@ onMounted(async () => {
 .chat-dock-btn:hover:not(:disabled) {
     background: var(--hover);
     color: var(--text);
-}
-.chat-dock-btn svg {
-    width: 14px;
-    height: 14px;
 }
 
 /* ---- agent & model config strip ----------------------------------------- */
@@ -780,11 +768,11 @@ onMounted(async () => {
 .chat-field {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
 }
 .chat-field label {
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
     color: var(--muted);
     line-height: 1.2;
@@ -793,10 +781,11 @@ onMounted(async () => {
 .chat-field input {
     width: 100%;
     min-width: 0;
-    height: 26px;
-    min-height: 26px;
-    padding: 2px 7px;
-    font-size: 12px;
+    height: 36px;
+    min-height: 36px;
+    padding: 4px 12px;
+    line-height: 1.4;
+    font-size: 14px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--panel);
@@ -806,9 +795,9 @@ onMounted(async () => {
     font-family: var(--font-mono);
 }
 .chat-refresh-btn {
-    width: 26px;
-    height: 26px;
-    min-height: 26px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
@@ -819,10 +808,6 @@ onMounted(async () => {
 .chat-refresh-btn:hover:not(:disabled) {
     color: var(--text);
     background: var(--hover);
-}
-.chat-refresh-btn svg {
-    width: 13px;
-    height: 13px;
 }
 .is-spinning {
     animation: chat-spin 0.9s linear infinite;
@@ -835,7 +820,7 @@ onMounted(async () => {
 
 /* ---- chatgpt account & model status ------------------------------------- */
 .chat-account {
-    padding-top: 6px;
+    padding-top: 8px;
     border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;
@@ -851,30 +836,30 @@ onMounted(async () => {
 .chat-account-identity {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 500;
     overflow-wrap: anywhere;
 }
 .chat-account-buttons {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 .chat-account-buttons button {
     min-height: 24px;
-    padding: 2px 8px;
-    font-size: 11px;
+    padding: 4px 8px;
+    font-size: 14px;
 }
 .chatgpt-sign-in {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-height: 26px;
-    padding: 3px 10px;
-    font-size: 12px;
+    padding: 4px 12px;
+    font-size: 14px;
     background: #fff;
     color: #0d0d0d;
     border-color: #0d0d0d;
@@ -887,7 +872,7 @@ onMounted(async () => {
 .chat-inline-note,
 .chat-model-status {
     margin: 0;
-    font-size: 11px;
+    font-size: 14px;
     line-height: 1.45;
     color: var(--muted);
     overflow-wrap: anywhere;
@@ -906,13 +891,13 @@ onMounted(async () => {
 .chat-history-summary {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 7px var(--chat-pad);
+    gap: 8px;
+    padding: 8px var(--chat-pad);
     cursor: pointer;
     user-select: none;
     list-style: none;
-    font-size: 12px;
-    font-weight: 550;
+    font-size: 14px;
+    font-weight: 600;
     color: var(--muted);
 }
 .chat-history-summary::-webkit-details-marker {
@@ -937,11 +922,11 @@ details[open] > summary .chat-chevron {
     min-width: 0;
 }
 .chat-history-count {
-    font-size: 11px;
+    font-size: 14px;
     font-variant-numeric: tabular-nums;
-    padding: 0 6px;
+    padding: 0 8px;
     line-height: 17px;
-    border-radius: 99px;
+    border-radius: 24px;
     background: var(--surface);
     border: 1px solid var(--border);
     color: var(--muted);
@@ -949,12 +934,12 @@ details[open] > summary .chat-chevron {
 .chat-history-body {
     border-top: 1px solid var(--border);
     background: var(--surface);
-    padding: 6px;
+    padding: 8px;
 }
 .chat-history-empty {
     margin: 0;
-    padding: 6px 6px;
-    font-size: 11px;
+    padding: 8px 8px;
+    font-size: 14px;
     color: var(--muted);
 }
 .chat-history ul {
@@ -965,7 +950,7 @@ details[open] > summary .chat-chevron {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 .chat-history li button {
     display: flex;
@@ -973,9 +958,9 @@ details[open] > summary .chat-chevron {
     min-height: 0;
     align-items: flex-start;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     text-align: left;
-    padding: 6px 8px;
+    padding: 8px 8px;
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -992,7 +977,7 @@ details[open] > summary .chat-chevron {
 }
 .chat-history-title {
     width: 100%;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 500;
     color: var(--text);
     white-space: nowrap;
@@ -1002,8 +987,8 @@ details[open] > summary .chat-chevron {
 .chat-history-meta {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 11px;
+    gap: 4px;
+    font-size: 14px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
 }
@@ -1013,21 +998,21 @@ details[open] > summary .chat-chevron {
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     padding: 8px var(--chat-pad) 0;
 }
 .chat-panel .banner {
     margin: 0;
-    padding: 7px 10px;
-    font-size: 12px;
+    padding: 8px 12px;
+    font-size: 14px;
     line-height: 1.45;
     gap: 8px;
     justify-content: space-between;
 }
 .chat-panel .banner button {
     min-height: 24px;
-    padding: 2px 8px;
-    font-size: 11px;
+    padding: 4px 8px;
+    font-size: 14px;
 }
 
 /* ---- transcript feed ---------------------------------------------------- */
@@ -1049,21 +1034,21 @@ details[open] > summary .chat-chevron {
 .chat-empty-state .empty {
     padding: 0;
     margin: 0 0 4px;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     line-height: 1.45;
     color: var(--text);
 }
 .chat-empty-state .chat-context {
-    margin: 0 0 14px;
-    font-size: 12px;
+    margin: 0 0 16px;
+    font-size: 14px;
     line-height: 1.5;
     color: var(--muted);
 }
 .starter-chips {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 .starter-chip {
     width: 100%;
@@ -1073,10 +1058,10 @@ details[open] > summary .chat-chevron {
     justify-content: space-between;
     gap: 8px;
     text-align: left;
-    padding: 9px 11px;
-    font-size: 12px;
+    padding: 8px 12px;
+    font-size: 14px;
     line-height: 1.45;
-    font-weight: 450;
+    font-weight: 500;
     border-radius: var(--radius);
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1090,7 +1075,7 @@ details[open] > summary .chat-chevron {
     width: 13px;
     height: 13px;
     flex: none;
-    margin-top: 2px;
+    margin-top: 4px;
     color: var(--muted);
     opacity: 0.6;
     transition:
@@ -1116,7 +1101,7 @@ details[open] > summary .chat-chevron {
 .chat-entry-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin-bottom: 4px;
 }
 .chat-role-dot {
@@ -1127,7 +1112,7 @@ details[open] > summary .chat-chevron {
     flex: none;
 }
 .chat-entry-role {
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 600;
     color: var(--muted);
     line-height: 1.2;
@@ -1137,16 +1122,17 @@ details[open] > summary .chat-chevron {
     border: 1px solid var(--border);
     border-left: 2px solid var(--accent);
     border-radius: var(--radius);
-    padding: 9px 12px;
+    padding: 8px 12px;
 }
 .chat-entry.text {
-    padding: 2px 0;
+    padding: 4px 0;
 }
 .chat-text {
     overflow-wrap: anywhere;
     font-size: var(--ui-font-size);
     line-height: 1.6;
     color: var(--text);
+    -webkit-user-select: text;
     user-select: text;
 }
 div.chat-text {
@@ -1172,22 +1158,22 @@ div.chat-text {
     line-height: 1.6;
 }
 .chat-text.markstream-vue :deep(h1) {
-    font-size: 15px;
-    font-weight: 650;
+    font-size: 16px;
+    font-weight: 600;
     line-height: 1.35;
-    margin: 12px 0 6px;
+    margin: 12px 0 8px;
     padding-bottom: 4px;
     border-bottom: 1px solid var(--border);
 }
 .chat-text.markstream-vue :deep(h2) {
     font-size: 14px;
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.35;
-    margin: 10px 0 5px;
+    margin: 12px 0 4px;
 }
 .chat-text.markstream-vue :deep(h3),
 .chat-text.markstream-vue :deep(h4) {
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     line-height: 1.4;
     margin: 8px 0 4px;
@@ -1195,27 +1181,27 @@ div.chat-text {
 .chat-text.markstream-vue :deep(ul),
 .chat-text.markstream-vue :deep(ol) {
     margin: 4px 0 8px;
-    padding-left: 18px;
+    padding-left: 20px;
 }
 .chat-text.markstream-vue :deep(li) {
-    margin: 2px 0;
+    margin: 4px 0;
     line-height: 1.55;
 }
 .chat-text.markstream-vue :deep(code) {
     font-family: var(--font-mono);
-    font-size: 12px;
-    padding: 1px 4px;
-    border-radius: 3px;
+    font-size: 14px;
+    padding: 4px 4px;
+    border-radius: 8px;
     background: var(--surface);
     border: 1px solid var(--border);
 }
 .chat-text.markstream-vue :deep(pre) {
     margin: 8px 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border-radius: var(--radius-sm);
     background: var(--surface);
     border: 1px solid var(--border);
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.45;
     overflow-x: auto;
 }
@@ -1226,18 +1212,18 @@ div.chat-text {
 }
 .chat-text.markstream-vue :deep(blockquote) {
     margin: 8px 0;
-    padding: 2px 0 2px 10px;
+    padding: 4px 0 4px 12px;
     border-left: 2px solid var(--border-strong);
     color: var(--muted);
 }
 .chat-text.markstream-vue :deep(hr) {
     border: 0;
     border-top: 1px solid var(--border);
-    margin: 10px 0;
+    margin: 12px 0;
 }
 .chat-text.markstream-vue :deep(table) {
     width: 100%;
-    font-size: 12px;
+    font-size: 14px;
     margin: 8px 0;
     border-collapse: collapse;
 }
@@ -1257,12 +1243,12 @@ div.chat-text {
 .chat-tool-summary {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
+    gap: 8px;
+    padding: 8px 12px;
     cursor: pointer;
     user-select: none;
     list-style: none;
-    font-size: 12px;
+    font-size: 14px;
 }
 .chat-tool-summary::-webkit-details-marker {
     display: none;
@@ -1274,16 +1260,16 @@ div.chat-text {
     flex: 1;
     min-width: 0;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 14px;
     color: var(--text);
     overflow-wrap: anywhere;
 }
 .chat-tool-status {
     flex: none;
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 500;
-    padding: 1px 6px;
-    border-radius: 99px;
+    padding: 4px 8px;
+    border-radius: 24px;
     background: var(--panel);
     border: 1px solid var(--border);
     color: var(--muted);
@@ -1299,14 +1285,14 @@ div.chat-text {
 }
 .chat-tool-detail {
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border-top: 1px solid var(--border);
     background: var(--panel);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 200px;
     overflow: auto;
-    font-size: 11.5px;
+    font-size: 14px;
     line-height: 1.45;
     color: var(--muted);
 }
@@ -1319,14 +1305,14 @@ div.chat-text {
     padding: 8px var(--chat-pad) 12px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 .chat-outcome {
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 11px;
+    gap: 8px;
+    font-size: 14px;
     line-height: 1.3;
     color: var(--muted);
 }
@@ -1349,7 +1335,7 @@ div.chat-text {
 .composer-box {
     display: flex;
     flex-direction: column;
-    background: var(--surface);
+    background: var(--panel);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     transition:
@@ -1358,7 +1344,7 @@ div.chat-text {
         background-color 0.12s ease;
 }
 .composer-box:focus-within {
-    border-color: var(--accent);
+    border-color: var(--ornament);
     box-shadow: 0 0 0 2px var(--accent-soft);
     background: var(--panel);
 }
@@ -1372,7 +1358,7 @@ div.chat-text {
     color: var(--text);
     border: 0;
     border-radius: var(--radius) var(--radius) 0 0;
-    padding: 9px 11px 4px;
+    padding: 8px 12px 4px;
     line-height: 1.5;
     outline: none;
 }
@@ -1393,7 +1379,7 @@ div.chat-text {
     padding: 8px 8px 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
 }
 .chat-attachments li {
     position: relative;
@@ -1428,9 +1414,9 @@ div.chat-text {
     flex: none;
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
-    min-height: 0;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
     padding: 0;
     background: transparent;
     border: 0;
@@ -1444,11 +1430,11 @@ div.chat-text {
     gap: 8px;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 8px 7px 11px;
+    padding: 4px 8px 8px 12px;
 }
 .chat-keys {
     margin-right: auto;
-    font-size: 11px;
+    font-size: 14px;
     color: var(--muted);
     line-height: 1.3;
     min-width: 0;
@@ -1456,15 +1442,10 @@ div.chat-text {
 .chat-send-btn,
 .chat-stop-btn {
     flex: none;
-    min-height: 26px;
-    padding: 3px 10px;
-    font-size: 12px;
+    min-height: 32px;
+    padding: 4px 12px;
+    font-size: 14px;
     border-radius: var(--radius-sm);
-}
-.chat-send-btn svg,
-.chat-stop-btn svg {
-    width: 12px;
-    height: 12px;
 }
 .chat-stop-btn {
     color: var(--danger);

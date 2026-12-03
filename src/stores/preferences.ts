@@ -6,6 +6,7 @@ import { errorMessage, inDesktop } from '../api';
 import {
     asPreferencesRejection,
     defaultPreferences,
+    type AppearancePreferences,
     type Preferences,
     type PreferencesSnapshot,
     type WorkspacePreferences,
@@ -122,6 +123,19 @@ export const usePreferencesStore = defineStore('preferences', () => {
             ),
         );
     }
+    function patchAppearance(fields: Partial<AppearancePreferences>): Promise<boolean> {
+        const captured = clone(fields);
+        // Applied only once the backend accepts it, so a failed or unloaded save never shows on screen.
+        return enqueue(() =>
+            write(
+                {
+                    ...clone(preferences.value),
+                    appearance: { ...preferences.value.appearance, ...captured },
+                },
+                revision.value,
+            ),
+        );
+    }
     function dispose(): void {
         unlisten?.();
         unlisten = undefined;
@@ -141,6 +155,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
         retry,
         save,
         patchWorkspace,
+        patchAppearance,
         dispose,
     };
 });
