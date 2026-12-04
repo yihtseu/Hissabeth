@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { watchDebounced } from '@vueuse/core';
 import {
+    Activity,
     AlertTriangle,
     CheckCircle2,
     Compass,
@@ -11,6 +12,12 @@ import {
 } from 'lucide-vue-next';
 import { callTool, errorMessage } from '../api';
 import { tr } from '../i18n';
+import { formatSpectral, nmToSpectral, spectralToNm, spectralUnitLabel } from '../spectral';
+import { usePreferencesStore } from '../stores/preferences';
+import BandSweepPanel from './BandSweepPanel.vue';
+import ConeMatchDiagram, { type ConeRow } from './ConeMatchDiagram.vue';
+import VerdictBanner, { type VerdictTone } from './VerdictBanner.vue';
+import SpotOverlayDiagram, { type SpotEllipse } from './SpotOverlayDiagram.vue';
 import type {
     Bench,
     BenchAlignmentGuide,
@@ -20,6 +27,7 @@ import type {
     BenchReadoutReading,
     BenchStage,
     BenchValueBasis,
+    BenchWavelengthSweep,
     Vec3,
 } from '../bench';
 
@@ -45,6 +53,7 @@ const emit = defineEmits<{
     addBeamDump: [position: Vec3, direction: Vec3, branch: string];
     refreshLab: [];
     setStage: [id: string, dof: StageControl['dof'], value: number];
+    scrubSegments: [payload: { active: [Vec3, Vec3][]; reference: [Vec3, Vec3][] } | null];
 }>();
 
 const stageError = ref<{ id: string; dof: StageControl['dof']; message: string }>();
@@ -86,7 +95,198 @@ function editStage(stage: BenchStage, control: StageControl, event: Event): void
     emit('setStage', stage.id, control.dof, value);
 }
 
-const subtab = ref<'audit' | 'alignment' | 'catalog'>('audit');
+const preferences = usePreferencesStore();
+const spectralUnit = computed(() => preferences.preferences.display.spectralUnit);
+const labVerdict = computed<{ tone: VerdictTone; summary: string } | null>(() => {
+    const lc = props.labCheck;
+    if (!lc) return null;
+    const minC = lc.gaussian.hits.length
+        ? Math.min(...lc.gaussian.hits.map((h) => h.clearance_ratio)).toFixed(2)
+        : '—';
+    if (!lc.passed || lc.counts.errors > 0) {
+        return {
+            tone: 'bad',
+            summary: tr('benchLab.verdictFail', {
+                score: lc.readiness_score,
+                errors: lc.counts.errors,
+                warnings: lc.counts.warnings,
+                minClearance: minC,
+            }),
+        };
+    }
+    if (lc.counts.warnings > 0) {
+        return {
+            tone: 'warn',
+            summary: tr('benchLab.verdictWarn', {
+                score: lc.readiness_score,
+                warnings: lc.counts.warnings,
+                minClearance: minC,
+            }),
+        };
+    }
+    return {
+        tone: 'ok',
+        summary: tr('benchLab.verdictPass', {
+            score: lc.readiness_score,
+            minClearance: minC,
+        }),
+    };
+});
+
+const inspectedElement = ref<string>('');
+const SPOT_COLORS = ['var(--accent)', 'var(--warning)', 'var(--positive)', 'var(--danger)'];
+const inspectedSurfaceSpots = computed<{ elementId: string; spots: SpotEllipse[] } | null>(() => {
+    const lc = props.labCheck;
+    if (!lc || !lc.gaussian.hits.length) return null;
+    const defaultId =
+        lc.gaussian.overlaps?.[0]?.element_id ??
+        lc.gaussian.hits[lc.gaussian.hits.length - 1]!.element_id;
+    const elementId =
+        inspectedElement.value &&
+        lc.gaussian.hits.some((h) => h.element_id === inspectedElement.value)
+            ? inspectedElement.value
+            : defaultId;
+    const matching = lc.gaussian.hits.filter((h) => h.element_id === elementId);
+    if (!matching.length) return null;
+    const spots: SpotEllipse[] = matching.map((h, i) => {
+        const [rx, ry] = h.footprint_radii_mm ?? [h.beam_radius_mm, h.beam_radius_mm];
+        const [cx, cy] = h.local_hit_mm ?? [0, 0];
+        return {
+            label: h.source ? `${h.source} · ${h.branch}` : h.branch,
+            color: SPOT_COLORS[i % SPOT_COLORS.length]!,
+            rx,
+            ry,
+            cx,
+            cy,
+            fillOpacity: 0.1,
+        };
+    });
+    return { elementId, spots };
+});
+function inspectHit(elementId: string): void {
+    inspectedElement.value = elementId;
+    emit('select', elementId);
+}
+const selectedCouplingIdx = ref(0);
+const activeCoupling = computed(() => {
+    const list = props.labCheck?.gaussian.couplings ?? [];
+    if (!list.length) return null;
+    return list[Math.min(selectedCouplingIdx.value, list.length - 1)] ?? null;
+});
+const activeCouplingSpots = computed<SpotEllipse[]>(() => {
+    const c = activeCoupling.value;
+    if (!c) return [];
+    return [
+        {
+            label: `${c.source} · ${c.branch}`,
+            color: 'var(--accent)',
+            rx: c.spot_diameters_mm[0] / 2,
+            ry: c.spot_diameters_mm[1] / 2,
+            cx: c.center_offset_mm[0],
+            cy: c.center_offset_mm[1],
+            fillOpacity: 0.14,
+        },
+    ];
+});
+const activeCouplingCones = computed<ConeRow[]>(() => {
+    const c = activeCoupling.value;
+    if (!c || c.acceptance_f_number == null || !c.cone_status) return [];
+    const af = c.acceptance_f_number;
+    const labels = [tr('benchLab.inPlaneAxis'), tr('benchLab.outPlaneAxis')];
+    const rows: ConeRow[] = [];
+    for (let i = 0; i < 2; i++) {
+        const bf = c.beam_f_numbers[i];
+        const st = c.cone_status[i];
+        if (bf != null && st) {
+            rows.push({
+                axisLabel: labels[i]!,
+                beamFNumber: bf,
+                acceptanceFNumber: af,
+                status: st,
+            });
+        }
+    }
+    return rows;
+});
+
+const subtab = ref<'audit' | 'sweep' | 'alignment' | 'catalog'>('audit');
+const sweepSourceId = ref('');
+const sweepTargetId = ref('');
+const sweepMinNm = ref(486.1327);
+const sweepMaxNm = ref(656.2725);
+const sweepSamples = ref(61);
+const sweepResult = ref<BenchWavelengthSweep | null>(null);
+const sweepPending = ref(false);
+const sweepError = ref('');
+
+function syncSweepDefaults(): void {
+    const src =
+        props.bench.sources.find((s) => s.id === sweepSourceId.value) ?? props.bench.sources[0];
+    if (!src) return;
+    if (sweepSourceId.value !== src.id) {
+        sweepSourceId.value = src.id;
+        if (src.sweep_band_nm) {
+            sweepMinNm.value = src.sweep_band_nm[0];
+            sweepMaxNm.value = src.sweep_band_nm[1];
+        } else {
+            sweepMinNm.value = Math.max(100, Number((src.wavelength * 0.9).toFixed(2)));
+            sweepMaxNm.value = Math.min(20000, Number((src.wavelength * 1.1).toFixed(2)));
+        }
+    }
+}
+watch(() => props.bench.sources, syncSweepDefaults, { immediate: true, deep: true });
+watch(sweepSourceId, () => {
+    const src = props.bench.sources.find((s) => s.id === sweepSourceId.value);
+    if (!src) return;
+    if (src.sweep_band_nm) {
+        sweepMinNm.value = src.sweep_band_nm[0];
+        sweepMaxNm.value = src.sweep_band_nm[1];
+    } else {
+        sweepMinNm.value = Math.max(100, Number((src.wavelength * 0.9).toFixed(2)));
+        sweepMaxNm.value = Math.min(20000, Number((src.wavelength * 1.1).toFixed(2)));
+    }
+});
+function sweepDisplay(nm: number): number {
+    const v = nmToSpectral(nm, spectralUnit.value);
+    return Number.isFinite(v) ? Number(v.toPrecision(7)) : nm;
+}
+function onSweepBound(which: 'min' | 'max', event: Event): void {
+    const raw = (event.target as HTMLInputElement).valueAsNumber;
+    const nm = spectralToNm(raw, spectralUnit.value);
+    if (!Number.isFinite(nm) || nm < 100 || nm > 20000) return;
+    if (which === 'min') sweepMinNm.value = Number(nm.toPrecision(10));
+    else sweepMaxNm.value = Number(nm.toPrecision(10));
+}
+async function runBenchSweep(): Promise<void> {
+    if (!props.online || !sweepSourceId.value) return;
+    const lo = Math.min(sweepMinNm.value, sweepMaxNm.value);
+    const hi = Math.max(sweepMinNm.value, sweepMaxNm.value);
+    if (!(hi > lo)) {
+        sweepError.value = tr('analysis.needsTwoWavelengths');
+        return;
+    }
+    sweepPending.value = true;
+    sweepError.value = '';
+    try {
+        sweepResult.value = await callTool('bench_wavelength_sweep', {
+            source_id: sweepSourceId.value,
+            wavelength_min_nm: lo,
+            wavelength_max_nm: hi,
+            samples: sweepSamples.value,
+            ...(sweepTargetId.value ? { target_element_id: sweepTargetId.value } : {}),
+            bench: props.bench,
+        });
+    } catch (e) {
+        sweepError.value = errorMessage(e);
+        sweepResult.value = null;
+    } finally {
+        sweepPending.value = false;
+    }
+}
+watch(subtab, (t) => {
+    if (t !== 'sweep') emit('scrubSegments', null);
+    else if (!sweepResult.value) void runBenchSweep();
+});
 const guide = ref<BenchAlignmentGuide | null>(null);
 const guidePending = ref(false);
 const guideError = ref('');
@@ -288,6 +488,14 @@ const statusBadge = {
             <button
                 type="button"
                 role="tab"
+                :aria-selected="subtab === 'sweep'"
+                @click="subtab = 'sweep'"
+            >
+                <Activity :size="14" /> {{ tr('sweep.tabSweep') }}
+            </button>
+            <button
+                type="button"
+                role="tab"
                 :aria-selected="subtab === 'alignment'"
                 @click="subtab = 'alignment'"
             >
@@ -338,6 +546,12 @@ const statusBadge = {
                         tr('benchLab.checking')
                     }}</span>
                 </p>
+
+                <VerdictBanner
+                    v-if="labVerdict && !labStale"
+                    :tone="labVerdict.tone"
+                    :summary="labVerdict.summary"
+                />
 
                 <p v-if="readoutError" class="json-error" role="alert">{{ readoutError }}</p>
                 <div
@@ -448,7 +662,8 @@ const statusBadge = {
                             </span>
                             <span v-for="(path, index) in arm.paths" :key="index">
                                 <span v-if="arm.paths.length > 1" class="note"
-                                    >{{ path.source }} · {{ path.wavelength_nm }} nm ·
+                                    >{{ path.source }} ·
+                                    {{ formatSpectral(path.wavelength_nm, spectralUnit) }} ·
                                 </span>
                                 {{
                                     tr(
@@ -495,7 +710,7 @@ const statusBadge = {
                             </span>
                             <span v-else-if="result.value && 'difference' in result.value">
                                 Δ {{ reading(result.value.difference) }} {{ result.unit }} @
-                                {{ reading(result.value.wavelength_nm) }} nm
+                                {{ formatSpectral(result.value.wavelength_nm, spectralUnit) }}
                             </span>
                             <span v-else-if="result.value && 'parity' in result.value">
                                 {{ result.value.reflections.join(' / ') }} ·
@@ -682,7 +897,8 @@ const statusBadge = {
                             </span>
                             <span v-for="(path, index) in fold.paths" :key="index">
                                 <span v-if="fold.paths.length > 1" class="note"
-                                    >{{ path.source }} · {{ path.wavelength_nm }} nm ·
+                                    >{{ path.source }} ·
+                                    {{ formatSpectral(path.wavelength_nm, spectralUnit) }} ·
                                 </span>
                                 {{
                                     tr('benchLab.readings.length', {
@@ -830,8 +1046,8 @@ const statusBadge = {
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>ω (mm)</th>
-                                        <th>2ω (mm)</th>
+                                        <th>{{ tr('benchLab.footprintCol') }}</th>
+                                        <th>{{ tr('benchLab.incidenceCol') }}</th>
                                         <th>R_ap / ω</th>
                                         <th>{{ tr('opt.status') }}</th>
                                     </tr>
@@ -840,13 +1056,27 @@ const statusBadge = {
                                     <tr
                                         v-for="(h, i) in labCheck.gaussian.hits"
                                         :key="i"
-                                        @click="emit('select', h.element_id)"
+                                        @click="inspectHit(h.element_id)"
                                     >
                                         <td>
                                             <b>{{ h.element_id }}</b>
                                         </td>
-                                        <td>{{ fmt(h.beam_radius_mm, 3) }}</td>
-                                        <td>{{ fmt(h.beam_diameter_mm, 3) }}</td>
+                                        <td>
+                                            <template v-if="h.footprint_radii_mm">
+                                                {{ fmt(h.footprint_radii_mm[0] * 2, 3) }} ×
+                                                {{ fmt(h.footprint_radii_mm[1] * 2, 3) }}
+                                            </template>
+                                            <template v-else>
+                                                {{ fmt(h.beam_diameter_mm, 3) }}
+                                            </template>
+                                        </td>
+                                        <td>
+                                            {{
+                                                h.incidence_deg != null
+                                                    ? `${fmt(h.incidence_deg, 1)}°`
+                                                    : '—'
+                                            }}
+                                        </td>
                                         <td>{{ fmt(h.clearance_ratio, 2) }}×</td>
                                         <td>
                                             <span
@@ -868,6 +1098,171 @@ const statusBadge = {
                         </div>
                     </div>
 
+                    <div v-if="inspectedSurfaceSpots" class="lab-section">
+                        <SpotOverlayDiagram
+                            :title="`${tr('benchLab.surfaceFootprintTitle')} · ${inspectedSurfaceSpots.elementId}`"
+                            :spots="inspectedSurfaceSpots.spots"
+                            :x-axis-label="tr('benchLab.inPlaneAxis')"
+                            :y-axis-label="tr('benchLab.outPlaneAxis')"
+                        />
+                    </div>
+                </div>
+
+                <div v-if="labCheck.gaussian.overlaps?.length" class="lab-section">
+                    <h4>{{ tr('benchLab.surfaceOverlapTitle') }}</h4>
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>{{ tr('benchLab.overlapBeams') }}</th>
+                                    <th>{{ tr('benchLab.overlapRatio') }}</th>
+                                    <th>{{ tr('benchLab.overlapSeparation') }}</th>
+                                    <th>{{ tr('benchLab.overlapCoverage') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="(ov, oi) in labCheck.gaussian.overlaps"
+                                    :key="oi"
+                                    @click="inspectHit(ov.element_id)"
+                                >
+                                    <td>
+                                        <b>{{ ov.element_id }}</b>
+                                    </td>
+                                    <td>
+                                        {{ ov.sources[0] }}:{{ ov.branches[0] }} /
+                                        {{ ov.sources[1] }}:{{ ov.branches[1] }}
+                                    </td>
+                                    <td>
+                                        {{ fmt(ov.diameter_ratio[0], 2) }} ×
+                                        {{ fmt(ov.diameter_ratio[1], 2) }}
+                                    </td>
+                                    <td>{{ fmt(ov.centroid_separation_mm, 3) }} mm</td>
+                                    <td>
+                                        <span v-if="ov.first_covers_second" class="badge badge-ok">
+                                            {{
+                                                tr('benchLab.overlapCovers', {
+                                                    outer: ov.sources[0],
+                                                    inner: ov.sources[1],
+                                                })
+                                            }}
+                                        </span>
+                                        <span
+                                            v-else-if="ov.second_covers_first"
+                                            class="badge badge-ok"
+                                        >
+                                            {{
+                                                tr('benchLab.overlapCovers', {
+                                                    outer: ov.sources[1],
+                                                    inner: ov.sources[0],
+                                                })
+                                            }}
+                                        </span>
+                                        <span v-else class="badge badge-warn">
+                                            {{ tr('benchLab.overlapPartial') }}
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div v-if="labCheck.gaussian.couplings?.length" class="lab-section">
+                    <h4>{{ tr('benchLab.couplingSection') }}</h4>
+                    <div class="table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>{{ tr('benchLab.couplingSpot') }}</th>
+                                    <th>{{ tr('benchLab.couplingOffset') }}</th>
+                                    <th>{{ tr('benchLab.couplingThroughput') }}</th>
+                                    <th>f/#</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="(cp, ci) in labCheck.gaussian.couplings"
+                                    :key="`${cp.element_id}:${cp.branch}:${cp.region_port ?? ci}`"
+                                    @click="
+                                        selectedCouplingIdx = ci;
+                                        inspectHit(cp.element_id);
+                                    "
+                                >
+                                    <td>
+                                        <b>{{ cp.element_id }}</b>
+                                        <small v-if="cp.region_port"> :{{ cp.region_port }}</small>
+                                    </td>
+                                    <td>
+                                        {{ fmt(cp.spot_diameters_mm[0], 3) }} ×
+                                        {{ fmt(cp.spot_diameters_mm[1], 3) }}
+                                    </td>
+                                    <td>
+                                        {{ fmt(cp.center_offset_mm[0], 3) }},
+                                        {{ fmt(cp.center_offset_mm[1], 3) }}
+                                    </td>
+                                    <td>
+                                        {{
+                                            cp.throughput != null
+                                                ? `${fmt(cp.throughput * 100, 1)}%`
+                                                : '—'
+                                        }}
+                                    </td>
+                                    <td>
+                                        <template v-if="cp.beam_f_numbers[0] != null">
+                                            f/{{ fmt(cp.beam_f_numbers[0], 1) }}
+                                            <template v-if="cp.beam_f_numbers[1] != null">
+                                                × f/{{ fmt(cp.beam_f_numbers[1], 1) }}
+                                            </template>
+                                        </template>
+                                        <template v-else>—</template>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div v-if="activeCoupling" class="eng-two-col">
+                        <SpotOverlayDiagram
+                            v-if="activeCoupling.slit_size_mm"
+                            :title="`${tr('benchLab.couplingSlitTitle')} · ${activeCoupling.element_id}`"
+                            :spots="activeCouplingSpots"
+                            :slit="{
+                                width: activeCoupling.slit_size_mm[0],
+                                height: activeCoupling.slit_size_mm[1],
+                                label: tr('benchLab.couplingSlitLabel', {
+                                    w: fmt(activeCoupling.slit_size_mm[0], 3),
+                                    h: fmt(activeCoupling.slit_size_mm[1], 3),
+                                }),
+                            }"
+                            :x-axis-label="tr('benchLab.inPlaneAxis')"
+                            :y-axis-label="tr('benchLab.outPlaneAxis')"
+                        />
+                        <ConeMatchDiagram
+                            v-if="activeCouplingCones.length"
+                            :title="`${tr('result.coneTitle')} · ${activeCoupling.element_id}`"
+                            :rows="activeCouplingCones"
+                            :beam-label="tr('result.coneBeam')"
+                            :acceptance-label="tr('result.coneAcceptance')"
+                            :vertex-label="tr('result.coneVertex')"
+                            :status-labels="{
+                                underfilled: tr('result.coneUnderfilled'),
+                                matched: tr('result.coneMatched'),
+                                overfilled: tr('result.coneOverfilled'),
+                            }"
+                            :col-axis="tr('result.coneAxis')"
+                            :col-beam="tr('result.coneColBeam')"
+                            :col-acceptance="tr('result.coneColAcceptance')"
+                            :col-match="tr('result.coneColMatch')"
+                        />
+                    </div>
+                    <small v-if="activeCoupling?.basis" class="assertion-detail" data-basis>{{
+                        tr('benchLab.readings.basis', { basis: basisText(activeCoupling.basis) })
+                    }}</small>
+                </div>
+
+                <div class="eng-two-col">
                     <div v-if="labCheck.clamping.length" class="lab-section">
                         <h4>{{ tr('benchLab.clampingTable') }}</h4>
                         <div class="table-scroll">
@@ -912,6 +1307,65 @@ const statusBadge = {
                     </div>
                 </div>
             </template>
+        </div>
+
+        <!-- TAB: BAND SWEEP -->
+        <div v-else-if="subtab === 'sweep'" class="lab-body">
+            <div class="sweep-controls">
+                <label>
+                    {{ tr('sweep.sourceLabel') }}
+                    <select v-model="sweepSourceId">
+                        <option v-for="s in bench.sources" :key="s.id" :value="s.id">
+                            {{ s.id }}
+                        </option>
+                    </select>
+                </label>
+                <label>
+                    {{ tr('sweep.bandMin') }} ({{ spectralUnitLabel(spectralUnit) }})
+                    <input
+                        type="number"
+                        step="any"
+                        :value="sweepDisplay(sweepMinNm)"
+                        @change="onSweepBound('min', $event)"
+                    />
+                </label>
+                <label>
+                    {{ tr('sweep.bandMax') }} ({{ spectralUnitLabel(spectralUnit) }})
+                    <input
+                        type="number"
+                        step="any"
+                        :value="sweepDisplay(sweepMaxNm)"
+                        @change="onSweepBound('max', $event)"
+                    />
+                </label>
+                <label>
+                    {{ tr('sweep.targetLabel') }}
+                    <select v-model="sweepTargetId">
+                        <option value="">Auto</option>
+                        <option v-for="el in bench.elements" :key="el.id" :value="el.id">
+                            {{ el.id }}
+                        </option>
+                    </select>
+                </label>
+                <label>
+                    {{ tr('sweep.samples') }}
+                    <input v-model.number="sweepSamples" type="number" min="2" max="241" step="1" />
+                </label>
+                <button
+                    type="button"
+                    class="small primary"
+                    :disabled="!online || sweepPending"
+                    @click="runBenchSweep"
+                >
+                    {{ tr('sweep.runSweep') }}
+                </button>
+            </div>
+            <p v-if="sweepError" class="json-error" role="alert">{{ sweepError }}</p>
+            <BandSweepPanel
+                v-if="sweepResult"
+                :bench-sweep="sweepResult"
+                @scrub-segments="emit('scrubSegments', $event)"
+            />
         </div>
 
         <!-- TAB 2: ALIGNMENT & BEAM-WALKING GUIDE -->
@@ -1306,5 +1760,18 @@ const statusBadge = {
     align-items: center;
     gap: 6px;
     color: var(--positive);
+}
+.sweep-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+}
+.sweep-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--muted);
 }
 </style>

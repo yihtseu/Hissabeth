@@ -5,10 +5,15 @@ import { fmt, niceTicks, type ChartSeries } from '../chart';
 import { rgbCss } from '../color';
 import { describeSampling, describeSpectrum, percent } from '../sampling';
 import type { AnalysisOutcome, RGBA } from '../types';
+import BandSweepPanel from './BandSweepPanel.vue';
+import ConeMatchDiagram, { type ConeRow } from './ConeMatchDiagram.vue';
 import FieldCurvaturePlot from './FieldCurvaturePlot.vue';
+import GaussianProfileChart, { type ProfileCurve } from './GaussianProfileChart.vue';
 import HeatMap from './HeatMap.vue';
 import LineChart from './LineChart.vue';
 import SpectralLedger, { type LedgerRow } from './SpectralLedger.vue';
+import SpotOverlayDiagram, { type SpotEllipse } from './SpotOverlayDiagram.vue';
+import VerdictBanner, { type VerdictTone } from './VerdictBanner.vue';
 
 const props = defineProps<{
     outcome: AnalysisOutcome;
@@ -39,6 +44,155 @@ interface Problem {
     at: string;
     error: string;
 }
+
+// ---- Gaussian & fiber coupling visual models ------------------------------
+const gaussCurves = computed<ProfileCurve[]>(() => {
+    const r = o.value;
+    if (r.kind !== 'gaussian_beam') return [];
+    if (r.data.axes) {
+        return [
+            {
+                label: tr('result.gaussAxisY'),
+                color: BLUE,
+                points: r.data.axes.y.image_profile,
+                waistOffset: r.data.axes.y.image.waist_offset,
+                waistRadius: r.data.axes.y.image.waist,
+                rayleighRange: r.data.axes.y.image.rayleigh_range,
+                radiusAtPlane: r.data.axes.y.image.radius,
+            },
+            {
+                label: tr('result.gaussAxisX'),
+                color: ORANGE,
+                dashed: true,
+                points: r.data.axes.x.image_profile,
+                waistOffset: r.data.axes.x.image.waist_offset,
+                waistRadius: r.data.axes.x.image.waist,
+                rayleighRange: r.data.axes.x.image.rayleigh_range,
+                radiusAtPlane: r.data.axes.x.image.radius,
+            },
+        ];
+    }
+    const pts = r.data.image_profile ?? [];
+    if (!pts.length) return [];
+    return [
+        {
+            label: tr('result.gaussProfileY'),
+            color: BLUE,
+            points: pts,
+            waistOffset: r.data.image.waist_offset,
+            waistRadius: r.data.image.waist,
+            rayleighRange: r.data.image.rayleigh_range,
+            radiusAtPlane: r.data.image.radius,
+        },
+    ];
+});
+const gaussVerdict = computed<{ tone: VerdictTone; summary: string } | null>(() => {
+    const r = o.value;
+    if (r.kind !== 'gaussian_beam') return null;
+    const img = r.data.image;
+    const fnum =
+        img.beam_f_number != null
+            ? tr('result.gaussVerdictFnum', { f: img.beam_f_number.toFixed(1) })
+            : '';
+    return {
+        tone: Math.abs(img.waist_offset) <= img.rayleigh_range ? 'ok' : 'info',
+        summary: tr('result.gaussVerdict', {
+            diameter: fmt(img.radius * 2000, 3),
+            waist: fmt(img.waist * 2000, 3),
+            offset: fmt(img.waist_offset, 3),
+            zr: fmt(img.rayleigh_range, 3),
+            fnum,
+        }),
+    };
+});
+const fiberSpots = computed<SpotEllipse[]>(() => {
+    const r = o.value;
+    if (r.kind !== 'fiber_coupling') return [];
+    const modeR = r.data.mode_field_diameter / 2;
+    const [rx, ry] = r.data.beam_radii_xy ?? [r.data.beam_radius, r.data.beam_radius];
+    const [cx, cy] = r.data.offset_xy_mm ?? [r.data.offset_mm ?? 0, 0];
+    return [
+        {
+            label: tr('result.fiberSpotMode'),
+            color: 'var(--muted)',
+            rx: modeR,
+            ry: modeR,
+            dashed: true,
+            fillOpacity: 0.05,
+        },
+        {
+            label: tr('result.fiberSpotBeam'),
+            color: BLUE,
+            rx,
+            ry,
+            cx,
+            cy,
+            fillOpacity: 0.12,
+        },
+    ];
+});
+const fiberConeRows = computed<ConeRow[]>(() => {
+    const r = o.value;
+    if (r.kind !== 'fiber_coupling') return [];
+    if (r.data.acceptance_f_number == null) return [];
+    const af = r.data.acceptance_f_number;
+    if (r.data.beam_f_numbers_xy && r.data.cone_status_xy) {
+        const rows: ConeRow[] = [];
+        const labels = [tr('result.gaussAxisX'), tr('result.gaussAxisY')];
+        for (let i = 0; i < 2; i++) {
+            const bf = r.data.beam_f_numbers_xy[i];
+            const st = r.data.cone_status_xy[i];
+            if (bf != null && st) {
+                rows.push({
+                    axisLabel: labels[i]!,
+                    beamFNumber: bf,
+                    acceptanceFNumber: af,
+                    status: st,
+                });
+            }
+        }
+        if (rows.length) return rows;
+    }
+    if (r.data.beam_f_number == null || !r.data.cone_status) return [];
+    return [
+        {
+            axisLabel: tr('result.coneAxisRadial'),
+            beamFNumber: r.data.beam_f_number,
+            acceptanceFNumber: af,
+            status: r.data.cone_status,
+        },
+    ];
+});
+const fiberVerdict = computed<{ tone: VerdictTone; summary: string } | null>(() => {
+    const r = o.value;
+    if (r.kind !== 'fiber_coupling') return null;
+    const cone =
+        r.data.beam_f_number != null && r.data.acceptance_f_number != null
+            ? tr('result.fiberVerdictCone', {
+                  bf: r.data.beam_f_number.toFixed(1),
+                  cmp:
+                      r.data.cone_status === 'overfilled'
+                          ? tr('result.fiberVerdictOver')
+                          : tr('result.fiberVerdictOk'),
+                  af: r.data.acceptance_f_number.toFixed(1),
+              })
+            : '';
+    const tone: VerdictTone =
+        r.data.cone_status === 'overfilled' || r.data.efficiency < 0.5
+            ? 'warn'
+            : r.data.efficiency >= 0.85
+              ? 'ok'
+              : 'info';
+    return {
+        tone,
+        summary: tr('result.fiberVerdict', {
+            eff: percent(r.data.efficiency),
+            optEff: percent(r.data.optimal_efficiency),
+            optMfd: fmt(r.data.optimal_mode_field_diameter * 1000, 3),
+            cone,
+        }),
+    };
+});
 
 // ---- ray fan --------------------------------------------------------------
 const fan = computed(() => {
@@ -978,6 +1132,19 @@ const raw = computed(() =>
 
         <!-- Gaussian beam -->
         <template v-else-if="o.kind === 'gaussian_beam'">
+            <VerdictBanner
+                v-if="gaussVerdict"
+                :tone="gaussVerdict.tone"
+                :summary="gaussVerdict.summary"
+            />
+            <GaussianProfileChart
+                v-if="gaussCurves.length"
+                :title="tr('result.gaussProfileTitle')"
+                :curves="gaussCurves"
+                :x-label="tr('result.gaussProfileX')"
+                :y-label="tr('result.gaussProfileY')"
+                :plane-label="tr('result.gaussImagePlane')"
+            />
             <dl class="kv">
                 <div>
                     <dt>{{ tr('result.gaussImageRadius') }}</dt>
@@ -993,11 +1160,19 @@ const raw = computed(() =>
                 </div>
                 <div>
                     <dt>{{ tr('result.gaussRayleigh') }}</dt>
-                    <dd>{{ fmt(o.data.image.rayleigh_range) }} mm</dd>
+                    <dd>
+                        {{ fmt(o.data.image.rayleigh_range) }} /
+                        {{ fmt(o.data.image.confocal_length ?? 2 * o.data.image.rayleigh_range) }}
+                        mm
+                    </dd>
                 </div>
                 <div>
                     <dt>{{ tr('result.gaussDivergence') }}</dt>
                     <dd>{{ fmt(o.data.image.divergence * 1000) }} mrad</dd>
+                </div>
+                <div v-if="o.data.image.beam_f_number != null">
+                    <dt>{{ tr('result.gaussBeamFNumber') }}</dt>
+                    <dd>f/{{ fmt(o.data.image.beam_f_number, 2) }}</dd>
                 </div>
                 <div>
                     <dt>{{ tr('result.gaussCurvature') }}</dt>
@@ -1036,6 +1211,31 @@ const raw = computed(() =>
 
         <!-- fiber coupling -->
         <template v-else-if="o.kind === 'fiber_coupling'">
+            <VerdictBanner
+                v-if="fiberVerdict"
+                :tone="fiberVerdict.tone"
+                :summary="fiberVerdict.summary"
+            />
+            <div class="viz-pair">
+                <SpotOverlayDiagram :title="tr('result.fiberSpotTitle')" :spots="fiberSpots" />
+                <ConeMatchDiagram
+                    v-if="fiberConeRows.length"
+                    :title="tr('result.coneTitle')"
+                    :rows="fiberConeRows"
+                    :beam-label="tr('result.coneBeam')"
+                    :acceptance-label="tr('result.coneAcceptance')"
+                    :vertex-label="tr('result.coneVertex')"
+                    :status-labels="{
+                        underfilled: tr('result.coneUnderfilled'),
+                        matched: tr('result.coneMatched'),
+                        overfilled: tr('result.coneOverfilled'),
+                    }"
+                    :col-axis="tr('result.coneAxis')"
+                    :col-beam="tr('result.coneColBeam')"
+                    :col-acceptance="tr('result.coneColAcceptance')"
+                    :col-match="tr('result.coneColMatch')"
+                />
+            </div>
             <dl class="kv">
                 <div>
                     <dt>{{ tr('result.fiberEfficiency') }}</dt>
@@ -1045,9 +1245,17 @@ const raw = computed(() =>
                     <dt>{{ tr('result.fiberMfd') }}</dt>
                     <dd>{{ fmt(o.data.mode_field_diameter * 1000) }} µm</dd>
                 </div>
+                <div v-if="(o.data.offset_mm ?? 0) > 0">
+                    <dt>{{ tr('result.fiberOffset') }}</dt>
+                    <dd>{{ fmt(o.data.offset_mm * 1000) }} µm</dd>
+                </div>
                 <div>
                     <dt>{{ tr('result.gaussImageRadius') }}</dt>
                     <dd>{{ fmt(o.data.beam_radius * 1000) }} µm</dd>
+                </div>
+                <div v-if="o.data.beam_f_number != null">
+                    <dt>{{ tr('result.gaussBeamFNumber') }}</dt>
+                    <dd>f/{{ fmt(o.data.beam_f_number, 2) }}</dd>
                 </div>
                 <div>
                     <dt>{{ tr('result.gaussCurvature') }}</dt>
@@ -1068,6 +1276,12 @@ const raw = computed(() =>
                     <dd>{{ percent(o.data.optimal_efficiency) }}</dd>
                 </div>
             </dl>
+            <p class="note">{{ o.data.model }}.</p>
+        </template>
+
+        <!-- Gaussian band sweep -->
+        <template v-else-if="o.kind === 'gaussian_sweep'">
+            <BandSweepPanel :gaussian-sweep="o.data" />
             <p class="note">{{ o.data.model }}.</p>
         </template>
 
@@ -1107,3 +1321,12 @@ const raw = computed(() =>
         </details>
     </div>
 </template>
+
+<style scoped>
+.viz-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    align-items: start;
+}
+</style>

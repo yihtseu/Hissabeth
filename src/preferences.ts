@@ -8,6 +8,7 @@ export type DensityName = 'compact' | 'comfortable';
 export type AgentTarget = 'codex' | 'claude';
 export type SamplingKind = PupilSampling['kind'];
 export type ComputeBackend = 'auto' | 'gpu' | 'cpu';
+export type SpectralUnit = 'nm' | 'um' | 'cm-1';
 
 export interface AppearancePreferences {
     theme: ThemeName;
@@ -36,6 +37,7 @@ export interface DisplayPreferences {
     decimals: number;
     layoutRayArrows: boolean;
     plotGrid: boolean;
+    spectralUnit: SpectralUnit;
 }
 
 export interface AnalysisPreferences {
@@ -95,7 +97,7 @@ export function defaultPreferences(): Preferences {
             navigatorSize: 18,
             dockSize: 35,
         },
-        display: { decimals: 4, layoutRayArrows: true, plotGrid: true },
+        display: { decimals: 4, layoutRayArrows: true, plotGrid: true, spectralUnit: 'nm' },
         analysis: {
             samplingKind: 'grid',
             gridSize: 33,

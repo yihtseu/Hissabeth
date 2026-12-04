@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { tr } from '../i18n';
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import EndpointEditor from './EndpointEditor.vue';
 import NumberField from './NumberField.vue';
 import { rgbToHex, withHex } from '../color';
+import { usePreferencesStore } from '../stores/preferences';
+import type { SpectralUnit } from '../preferences';
+import { SPECTRAL_UNITS, nmToSpectral, spectralToNm, spectralUnitLabel } from '../spectral';
 import type {
     EndpointSurface,
     Field,
@@ -23,6 +26,23 @@ import {
     newField,
     newWavelength,
 } from '../validation';
+
+const preferences = usePreferencesStore();
+const localSpectralUnit = ref<SpectralUnit | null>(null);
+const wlUnit = computed<SpectralUnit>({
+    get: () => localSpectralUnit.value ?? preferences.preferences.display.spectralUnit,
+    set: (v) => {
+        localSpectralUnit.value = v;
+    },
+});
+function wlDisplayValue(nm: number): number {
+    const v = nmToSpectral(nm, wlUnit.value);
+    return Number.isFinite(v) ? Number(v.toPrecision(8)) : nm;
+}
+function onWlEdit(index: number, raw: number): void {
+    const nm = spectralToNm(raw, wlUnit.value);
+    if (Number.isFinite(nm) && nm > 0) setWavelength(index, { value: Number(nm.toPrecision(10)) });
+}
 
 const props = defineProps<{ modelValue: OpticalSystem }>();
 const emit = defineEmits<{ 'update:modelValue': [value: OpticalSystem] }>();
@@ -333,14 +353,25 @@ const objectNote = computed(() =>
         <div class="subpanel">
             <div class="panel-head flush">
                 <h4 id="wl-title">{{ tr('sys.wavelengths') }}</h4>
-                <button
-                    type="button"
-                    class="small"
-                    :disabled="s.wavelengths.length >= 32"
-                    @click="addWavelength"
-                >
-                    {{ tr('sys.addWavelength') }}
-                </button>
+                <div class="controls">
+                    <select
+                        v-model="wlUnit"
+                        class="small"
+                        :aria-label="tr('settings.spectralUnit')"
+                    >
+                        <option v-for="u in SPECTRAL_UNITS" :key="u" :value="u">
+                            {{ spectralUnitLabel(u) }}
+                        </option>
+                    </select>
+                    <button
+                        type="button"
+                        class="small"
+                        :disabled="s.wavelengths.length >= 32"
+                        @click="addWavelength"
+                    >
+                        {{ tr('sys.addWavelength') }}
+                    </button>
+                </div>
             </div>
             <div class="table-scroll" role="region" aria-labelledby="wl-title" tabindex="0">
                 <table>
@@ -352,7 +383,9 @@ const objectNote = computed(() =>
                     <thead>
                         <tr>
                             <th scope="col">#</th>
-                            <th scope="col">{{ tr('sys.colWl') }}</th>
+                            <th scope="col">
+                                {{ tr('sys.colWl') }} ({{ spectralUnitLabel(wlUnit) }})
+                            </th>
                             <th scope="col">{{ tr('sys.colWeight') }}</th>
                             <th scope="col">{{ tr('sys.colColor') }}</th>
                             <th scope="col">{{ tr('sys.colReference') }}</th>
@@ -369,10 +402,8 @@ const objectNote = computed(() =>
                             <td>
                                 <NumberField
                                     :aria-label="tr('sys.wlAria', { n: i + 1 })"
-                                    :model-value="w.value"
-                                    @update:model-value="
-                                        (v: number) => setWavelength(i, { value: v })
-                                    "
+                                    :model-value="wlDisplayValue(w.value)"
+                                    @update:model-value="(v: number) => onWlEdit(i, v)"
                                 />
                             </td>
                             <td>

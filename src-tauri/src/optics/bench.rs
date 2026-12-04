@@ -465,6 +465,25 @@ pub struct Element {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(extend("maxProperties" = 32))]
     pub metadata: BTreeMap<String, MetaValue>,
+    /// Optional chromatic focal-length scaling on a thin lens (`Kind::Lens`):
+    /// scales `focal_length` by `(n(reference_wavelength_nm) - 1) / (n(λ) - 1)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispersion: Option<LensDispersion>,
+    /// Optional downstream acceptance cone f/# on a detector or aperture slit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.5, max = 1000.0))]
+    pub acceptance_f_number: Option<f64>,
+}
+
+/// Chromatic dispersion reference for a thin bench lens (`Kind::Lens`).
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LensDispersion {
+    /// Material name in the glass catalog (e.g. `N-BK7_SCHOTT`) or `nd:vd` model glass.
+    pub material: String,
+    /// Wavelength (nm) at which `Element.focal_length` is specified.
+    #[schemars(range(min = 100.0, max = 20000.0))]
+    pub reference_wavelength_nm: f64,
 }
 
 /// One extension property value: a flag, a finite number or text up to 256 characters.
@@ -583,6 +602,11 @@ struct ElementInput {
     #[serde(default)]
     #[schemars(extend("maxProperties" = 32))]
     metadata: BTreeMap<String, MetaValue>,
+    #[serde(default)]
+    dispersion: Option<LensDispersion>,
+    #[serde(default)]
+    #[schemars(range(min = 0.5, max = 1000.0))]
+    acceptance_f_number: Option<f64>,
 }
 
 impl From<ElementInput> for Element {
@@ -635,6 +659,8 @@ impl From<ElementInput> for Element {
             readout: input.readout,
             role: input.role,
             metadata: input.metadata,
+            dispersion: input.dispersion,
+            acceptance_f_number: input.acceptance_f_number,
         }
     }
 }
@@ -670,13 +696,6 @@ impl RegionShape {
             Self::Rect { center, size } => {
                 (y - center[0]).abs() <= size[0] / 2. && (z - center[1]).abs() <= size[1] / 2.
             }
-        }
-    }
-    /// Radius of the largest circle inside the region (mm).
-    pub(crate) fn inscribed_radius(&self) -> f64 {
-        match self {
-            Self::Circle { radius, .. } => *radius,
-            Self::Rect { size, .. } => size[0].min(size[1]) / 2.,
         }
     }
     fn valid(&self) -> bool {
@@ -1320,6 +1339,34 @@ impl Element {
     pub(crate) fn rotation(&self) -> V3 {
         self.rotation.expect("bench pose was validated")
     }
+    /// Effective focal length (mm) at `wavelength_nm`, applying thin-lens material
+    /// dispersion `(n(λ_ref) - 1) / (n(λ) - 1)` when `dispersion` is declared.
+    pub(crate) fn effective_focal_length(
+        &self,
+        system: &System,
+        wavelength_nm: f64,
+    ) -> Result<f64, String> {
+        let Some(disp) = &self.dispersion else {
+            return Ok(self.focal_length);
+        };
+        if self.kind != Kind::Lens {
+            return Ok(self.focal_length);
+        }
+        let n_ref = system
+            .material_index(&disp.material, disp.reference_wavelength_nm)
+            .map_err(|err| format!("Lens dispersion of {}: {err}", self.id))?;
+        let n_cur = system
+            .material_index(&disp.material, wavelength_nm)
+            .map_err(|err| format!("Lens dispersion of {}: {err}", self.id))?;
+        let denom = n_cur - 1.;
+        if !denom.is_finite() || denom.abs() < 1e-9 || !(n_ref - 1.).is_finite() {
+            return Err(format!(
+                "Lens dispersion of {} produced an invalid refractive index",
+                self.id
+            ));
+        }
+        Ok(self.focal_length * (n_ref - 1.) / denom)
+    }
     /// World normals of the surfaces light leaving `port` can have met: the
     /// port's facet normal, the element plane and a substrate's back face.
     pub(crate) fn surface_normals(&self, port: &str) -> Vec<V3> {
@@ -1434,6 +1481,17 @@ pub struct Source {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("minimum" = 1.0))]
     pub m2: Option<f64>,
+    /// Optional out-of-plane (sagittal / v-axis) 1/e² waist radius (mm) for elliptical beams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0.0))]
+    pub waist_v: Option<f64>,
+    /// Optional out-of-plane waist offset (mm) for astigmatic sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waist_offset_v: Option<f64>,
+    /// Optional out-of-plane M² factor (>= 1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("minimum" = 1.0))]
+    pub m2_v: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polarization: Option<Polarization>,
     /// Permit auto-aim to change the supplied launch direction.
@@ -1443,6 +1501,10 @@ pub struct Source {
     pub coherence: Option<Coherence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<FieldSampling>,
+    /// Optional wavelength sweep band `[min_nm, max_nm]` for tunable/broadband sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(inner(range(min = 100.0, max = 20000.0)))]
+    pub sweep_band_nm: Option<[f64; 2]>,
 }
 impl Source {
     /// Launch Jones vector: the field sampling's polarization, else `polarization`.
@@ -2123,6 +2185,27 @@ impl Bench {
                     e.id
                 ));
             }
+            if let Some(disp) = &e.dispersion
+                && (e.kind != Kind::Lens
+                    || disp.material.trim().is_empty()
+                    || !disp.reference_wavelength_nm.is_finite()
+                    || !(100. ..=20000.).contains(&disp.reference_wavelength_nm))
+            {
+                return Err(format!(
+                    "Lens dispersion requires a lens with a material name and 100-20000 nm reference wavelength: {}",
+                    e.id
+                ));
+            }
+            if let Some(fnum) = e.acceptance_f_number
+                && (!matches!(e.kind, Kind::Detector | Kind::Aperture)
+                    || !fnum.is_finite()
+                    || !(0.5..=1000.).contains(&fnum))
+            {
+                return Err(format!(
+                    "Acceptance f/# requires a detector or aperture with value in 0.5..=1000: {}",
+                    e.id
+                ));
+            }
             if let Some(r) = &e.readout {
                 if e.kind != Kind::Detector {
                     return Err(format!(
@@ -2158,6 +2241,9 @@ impl Bench {
                 || s.waist.is_some_and(|x| !x.is_finite() || x <= 0.)
                 || s.waist_offset.is_some_and(|x| !x.is_finite())
                 || s.m2.is_some_and(|x| !x.is_finite() || x < 1.)
+                || s.waist_v.is_some_and(|x| !x.is_finite() || x <= 0.)
+                || s.waist_offset_v.is_some_and(|x| !x.is_finite())
+                || s.m2_v.is_some_and(|x| !x.is_finite() || x < 1.)
                 || matches!(s.polarization, Some(Polarization::Linear { angle_deg }) if !angle_deg.is_finite())
                 || s.field.as_ref().is_some_and(|f| {
                     !f.valid() || (f.polarization.is_some() && s.polarization.is_some())
@@ -2165,6 +2251,13 @@ impl Bench {
                 || s.coherence.as_ref().is_some_and(|c| {
                     !(1..=64).contains(&c.group.len())
                         || c.length_mm.is_some_and(|l| !(1e-6..=1e12).contains(&l))
+                })
+                || s.sweep_band_nm.is_some_and(|[lo, hi]| {
+                    !lo.is_finite()
+                        || !hi.is_finite()
+                        || !(100. ..=20000.).contains(&lo)
+                        || !(100. ..=20000.).contains(&hi)
+                        || lo >= hi
                 })
             {
                 return Err(format!("Invalid source: {}", s.id));
@@ -2553,12 +2646,12 @@ fn jones_axes(j: Jones, angle: f64, gains: [[f64; 2]; 2]) -> (Jones, f64) {
     )
 }
 
-fn focused(direction: V3, height: V3, e: &Element) -> Result<V3, String> {
+fn focused(direction: V3, height: V3, e: &Element, focal_length: f64) -> Result<V3, String> {
     let [x, y, z] = local(direction, e.rotation());
     let local_direction = unit([
         x.signum(),
-        y / x.abs() - height[1] / e.focal_length,
-        z / x.abs() - height[2] / e.focal_length,
+        y / x.abs() - height[1] / focal_length,
+        z / x.abs() - height[2] / focal_length,
     ])?;
     Ok(rotate(local_direction, e.rotation()))
 }
@@ -3900,7 +3993,7 @@ impl Bench {
                         None => e.reflectance,
                     };
                     let direction = if e.kind == Kind::CurvedMirror {
-                        focused(reflected, h, e)?
+                        focused(reflected, h, e, e.focal_length)?
                     } else {
                         reflected
                     };
@@ -3919,7 +4012,10 @@ impl Bench {
                     scalar("reflected", reflected, r);
                     scalar("transmitted", ray.d, t);
                 }
-                Kind::Lens => scalar("out", focused(ray.d, h, e)?, e.transmittance),
+                Kind::Lens => {
+                    let focal = e.effective_focal_length(system, ray.wavelength)?;
+                    scalar("out", focused(ray.d, h, e, focal)?, e.transmittance)
+                }
                 Kind::Aperture => scalar("out", ray.d, 1.),
                 Kind::Waveplate => {
                     let phase = std::f64::consts::TAU * e.retardance_waves.unwrap_or(0.5);
@@ -4015,10 +4111,12 @@ impl Bench {
                             );
                             let exit = path.points.last().copied().unwrap_or(entry);
                             let direction = if e.kind == Kind::Lens {
+                                let focal = e.effective_focal_length(system, ray.wavelength)?;
                                 focused(
                                     path.direction,
                                     local(sub(exit, e.position), e.rotation()),
                                     e,
+                                    focal,
                                 )?
                             } else {
                                 path.direction
@@ -4435,6 +4533,8 @@ pub fn example() -> Bench {
         readout: None,
         role: None,
         metadata: BTreeMap::new(),
+        dispersion: None,
+        acceptance_f_number: None,
     };
     Bench {
         name: "Split laser experiment".into(),
@@ -4459,11 +4559,15 @@ pub fn example() -> Bench {
             waist: None,
             waist_offset: None,
             m2: None,
+            waist_v: None,
+            waist_offset_v: None,
+            m2_v: None,
             polarization: None,
             gaussian_radius: None,
             aim_direction: false,
             coherence: None,
             field: None,
+            sweep_band_nm: None,
         }],
         connections: vec![
             Connection {

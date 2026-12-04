@@ -399,6 +399,18 @@ pub fn registry() -> &'static [CommandSpec] {
                 "Solve omitted or null rotations and rotations with aim_rotation=true. Stage rotations are fixed; source directions are adjustable with aim_direction=true. Align two incident branches at each combiner using a shared reflected/transmitted output. Both separation measures must be below 1e-6 in mm and mrad. Residuals are relative to the first incoming branch. On conflict, return ok=false, the input ports, and the original bench. Optional hole snapping and uniform Z move elements outside stages. Set apply=true with the current revision to save a successful result."
             ),
             tool!(
+                bench_solve_lens,
+                Mutate,
+                None,
+                "Solve a bench lens or curved mirror position along the incident beam axis to collimate an incoming dual-axis Gaussian beam (mode=collimate, far or near branch) or place its waist on a target element or axial distance (mode=focus_at). Uses effective dispersive focal length when lens dispersion is declared; flags approximate fallback when no exact positive solution exists. Set apply=true with the current revision to save the solved bench."
+            ),
+            tool!(
+                bench_wavelength_sweep,
+                Read,
+                None,
+                "Sweep one bench source across a wavelength interval (2-241 samples) in parallel, returning per-wavelength footprints, centroid walk-off, slit transmission, beam f/#, clearance margin, center-ray polylines and full-band min/max summaries."
+            ),
+            tool!(
                 bench_lab_check,
                 Read,
                 None,
@@ -800,6 +812,12 @@ pub fn registry() -> &'static [CommandSpec] {
                 Read,
                 None,
                 "Gaussian overlap coupling efficiency at the stored image plane from the propagated beam into a flat-phase fiber mode of given mode field diameter; also reports the optimum MFD and its efficiency. No offsets, tilt or aberration"
+            ),
+            tool!(
+                gaussian_sweep,
+                Read,
+                None,
+                "Sweep paraxial Gaussian beam propagation (and optional fiber coupling, ideal slit transmission and acceptance-cone f/# match) across a wavelength interval, returning sampled points and full-band min/max summaries."
             ),
             tool!(
                 chromatic_focus,

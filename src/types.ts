@@ -837,6 +837,13 @@ export interface ZernikeFit {
     normalization: string;
 }
 
+export interface AxialSample {
+    /** Axial coordinate relative to the image plane (mm); negative is upstream. */
+    z_rel: number;
+    /** 1/e² beam radius (mm). */
+    radius: number;
+}
+
 export interface GaussianBeamSummary {
     /** 1/e² radius at the plane. */
     radius: number;
@@ -846,7 +853,16 @@ export interface GaussianBeamSummary {
     /** Waist position relative to the plane, positive downstream. */
     waist_offset: number;
     rayleigh_range: number;
+    confocal_length: number;
     divergence: number;
+    beam_f_number?: number | null;
+}
+
+export interface GaussianAxisBeam {
+    input: { waist: number; waist_z: number; rayleigh_range: number };
+    surfaces: { surface: number; z: number; radius: number; curvature: number | null }[];
+    image: GaussianBeamSummary;
+    image_profile: AxialSample[];
 }
 
 export interface GaussianBeam {
@@ -855,19 +871,76 @@ export interface GaussianBeam {
     input: { waist: number; waist_z: number; rayleigh_range: number };
     surfaces: { surface: number; z: number; radius: number; curvature: number | null }[];
     image: GaussianBeamSummary;
+    image_profile: AxialSample[];
+    axes?: { x: GaussianAxisBeam; y: GaussianAxisBeam } | null;
     units: string;
     model: string;
 }
+
+export type ConeMatchStatus = 'underfilled' | 'matched' | 'overfilled';
 
 export interface FiberCoupling {
     revision: number;
     wavelength: number;
     mode_field_diameter: number;
     beam_radius: number;
+    beam_radii_xy?: [number, number] | null;
     wavefront_curvature: number | null;
+    offset_mm: number;
+    offset_xy_mm?: [number, number] | null;
     efficiency: number;
     optimal_mode_field_diameter: number;
     optimal_efficiency: number;
+    beam_divergence: number;
+    beam_f_number?: number | null;
+    beam_f_numbers_xy?: [number | null, number | null] | null;
+    acceptance_na?: number | null;
+    acceptance_f_number?: number | null;
+    cone_status?: ConeMatchStatus | null;
+    cone_status_xy?: [ConeMatchStatus | null, ConeMatchStatus | null] | null;
+    units: string;
+    model: string;
+}
+
+export interface RangeBounds {
+    min: number;
+    max: number;
+}
+
+export interface GaussianSweepPoint {
+    wavelength_nm: number;
+    image_radius_mm: number;
+    image_radii_xy_mm?: [number, number] | null;
+    waist_mm: number;
+    waist_offset_mm: number;
+    rayleigh_range_mm: number;
+    beam_f_number?: number | null;
+    coupling_efficiency?: number | null;
+    slit_throughput?: number | null;
+    cone_status?: ConeMatchStatus | null;
+}
+
+export interface GaussianSweepSummary {
+    image_diameter_mm: RangeBounds;
+    waist_offset_mm: RangeBounds;
+    beam_f_number?: RangeBounds | null;
+    coupling_efficiency?: RangeBounds | null;
+    slit_throughput?: RangeBounds | null;
+    overfilled_any: boolean;
+}
+
+export interface GaussianSweep {
+    revision: number;
+    wavelength_min_nm: number;
+    wavelength_max_nm: number;
+    reference_index: number;
+    mode_field_diameter?: number | null;
+    slit_width_mm?: number | null;
+    acceptance_na?: number | null;
+    acceptance_f_number?: number | null;
+    offset_mm: number;
+    points: GaussianSweepPoint[];
+    summary: GaussianSweepSummary;
     units: string;
     model: string;
 }
@@ -890,6 +963,7 @@ export interface AnalysisResults {
     huygens_mtf: DiffractionMtf;
     gaussian_beam: GaussianBeam;
     fiber_coupling: FiberCoupling;
+    gaussian_sweep: GaussianSweep;
 }
 export type AnalysisKind = keyof AnalysisResults;
 /** A result tagged with the analysis that produced it, for narrowing in templates. */

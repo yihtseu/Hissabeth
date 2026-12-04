@@ -438,6 +438,8 @@ fn mount_element(id: &str, hardware: Hardware, position: V3, normal: V3) -> Elem
         readout: None,
         role: None,
         metadata: Default::default(),
+        dispersion: None,
+        acceptance_f_number: None,
     }
 }
 
@@ -1265,11 +1267,21 @@ struct EnvelopeSegment {
     to: V3,
     w_from: f64,
     w_to: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    w_from_uv: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    w_to_uv: Option<[f64; 2]>,
     branch: String,
     source: String,
     /// Beam parameter reaching `to` on a free-space center-ray segment.
     #[serde(skip)]
     q_to: Option<Q>,
+    #[serde(skip)]
+    q_to_uv: Option<[Q; 2]>,
+    #[serde(skip)]
+    lam_uv: Option<[f64; 2]>,
+    #[serde(skip)]
+    element_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -1279,27 +1291,86 @@ struct Clearance {
     source: String,
     beam_radius_mm: f64,
     beam_diameter_mm: f64,
+    beam_radii_mm: [f64; 2],
+    footprint_radii_mm: [f64; 2],
+    incidence_deg: f64,
+    local_hit_mm: [f64; 2],
     aperture_radius_mm: f64,
     clearance_ratio: f64,
     status: &'static str,
+    #[serde(skip)]
+    world_hit: V3,
+    #[serde(skip)]
+    surface_axes: [V3; 2],
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+struct SurfaceOverlap {
+    element_id: String,
+    sources: [String; 2],
+    branches: [String; 2],
+    /// [in-plane, out-of-plane] 1/e² footprint diameters (mm) for each beam.
+    footprint_diameters_mm: [[f64; 2]; 2],
+    /// Ratio of first beam footprint diameter to second [in-plane, out-of-plane].
+    diameter_ratio: [f64; 2],
+    /// Centroid separation on the element surface (mm).
+    centroid_separation_mm: f64,
+    first_covers_second: bool,
+    second_covers_first: bool,
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+struct CouplingReading {
+    element_id: String,
+    branch: String,
+    source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region_port: Option<String>,
+    /// [in-plane, out-of-plane] 1/e² spot diameter on the element surface (mm).
+    spot_diameters_mm: [f64; 2],
+    /// [local_y, local_z] spot center relative to the element or slit center (mm).
+    center_offset_mm: [f64; 2],
+    /// Rectangular slit/aperture opening [width_y, height_z] (mm), if applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slit_size_mm: Option<[f64; 2]>,
+    /// Analytical off-axis elliptical Gaussian power transmission through the slit/rect (0..1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    throughput: Option<f64>,
+    /// Incoming beam convergence/divergence f/# along [in-plane, out-of-plane] axes.
+    beam_f_numbers: [Option<f64>; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acceptance_f_number: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cone_status: Option<[Option<&'static str>; 2]>,
+    basis: Basis,
 }
 
 #[derive(Clone, Copy)]
 struct BeamState<'a> {
-    q: Q,
+    q_u: Q,
+    q_v: Q,
+    lam_u: f64,
+    lam_v: f64,
+    dir: V3,
+    u: V3,
+    v: V3,
     from: &'a str,
     port: &'a str,
 }
 
 struct GroupState {
-    q: Q,
+    q_u: Q,
+    q_v: Q,
     surface: usize,
-    radius: f64,
+    radius_u: f64,
+    radius_v: f64,
 }
 
 struct Envelope<'a> {
     segments: Vec<EnvelopeSegment>,
     hits: Vec<Clearance>,
+    overlaps: Vec<SurfaceOverlap>,
+    couplings: Vec<CouplingReading>,
     links: Vec<Connection>,
     source_radii: BTreeMap<&'a str, f64>,
 }
@@ -1307,6 +1378,10 @@ struct Envelope<'a> {
 struct GaussianEnvelope {
     segments: Vec<EnvelopeSegment>,
     hits: Vec<Clearance>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    overlaps: Vec<SurfaceOverlap>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    couplings: Vec<CouplingReading>,
     units: &'static str,
 }
 
@@ -1315,9 +1390,128 @@ impl Envelope<'_> {
         GaussianEnvelope {
             segments: self.segments.clone(),
             hits: self.hits.clone(),
+            overlaps: self.overlaps.clone(),
+            couplings: self.couplings.clone(),
             units: "mm",
         }
     }
+}
+
+/// Abramowitz & Stegun 7.1.26 error function approximation (|ε| ≤ 1.5e-7).
+pub(crate) fn erf_approx(x: f64) -> f64 {
+    let t = 1. / (1. + 0.3275911 * x.abs());
+    let poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t
+        + 0.254829592)
+        * t;
+    x.signum() * (1. - poly * (-x * x).exp())
+}
+
+/// Analytical 1D off-axis Gaussian 1/e² intensity fraction transmitted through a slit
+/// of full `width` centered at 0 when the spot center sits at `shift` with 1/e² radius `w`.
+pub(crate) fn gaussian_slit_transmission(w: f64, shift: f64, width: f64) -> f64 {
+    if !w.is_finite() || w <= 0. || !width.is_finite() || width <= 0. {
+        return 0.;
+    }
+    let scale = std::f64::consts::SQRT_2 / w;
+    let half = 0.5 * width;
+    (0.5 * (erf_approx((half - shift) * scale) + erf_approx((half + shift) * scale))).clamp(0., 1.)
+}
+
+fn q_beam_f_number(q: Q, wavelength_mm: f64, index: f64) -> Option<f64> {
+    if !q.im.is_finite() || q.im <= 0. {
+        return None;
+    }
+    let waist = (wavelength_mm * q.im / (PI * index.abs())).sqrt();
+    if !waist.is_finite() || waist <= 0. {
+        return None;
+    }
+    let div = wavelength_mm / (PI * index.abs() * waist);
+    if !div.is_finite() || div <= 1e-12 || div >= std::f64::consts::FRAC_PI_2 {
+        return None;
+    }
+    let tan = div.tan();
+    (tan.is_finite() && tan > 0.).then_some(0.5 / tan)
+}
+
+fn initial_transverse(dir: V3) -> (V3, V3) {
+    let up = if dir[2].abs() < 0.9 {
+        [0., 0., 1.]
+    } else {
+        [1., 0., 0.]
+    };
+    let u = unit(bench::cross(up, dir)).unwrap_or([0., 1., 0.]);
+    let v = bench::cross(dir, u);
+    (u, v)
+}
+
+fn align_to_plane(
+    state: BeamState<'_>,
+    d_in: V3,
+    normal: V3,
+    n: f64,
+) -> Result<(Q, Q, f64, f64, V3, V3, f64, f64), String> {
+    let u = relay::carry(state.dir, d_in, state.u);
+    let v = relay::carry(state.dir, d_in, state.v);
+    let wu = state.q_u.radius(state.lam_u, n)?;
+    let wv = state.q_v.radius(state.lam_v, n)?;
+    let k = bench::cross(d_in, normal);
+    if norm(k) > 1e-9 {
+        let s_in = unit(k).unwrap_or(v);
+        let t_in = unit(bench::cross(s_in, d_in)).unwrap_or(u);
+        let c = dot(u, t_in).abs().clamp(0., 1.);
+        let s = (1. - c * c).max(0.).sqrt();
+        let wt = (wu * c).hypot(wv * s);
+        let ws = (wu * s).hypot(wv * c);
+        if c >= s {
+            Ok((state.q_u, state.q_v, state.lam_u, state.lam_v, t_in, s_in, wt, ws))
+        } else {
+            Ok((state.q_v, state.q_u, state.lam_v, state.lam_u, t_in, s_in, wt, ws))
+        }
+    } else {
+        Ok((state.q_u, state.q_v, state.lam_u, state.lam_v, u, v, wu, wv))
+    }
+}
+
+fn compute_overlaps(hits: &[Clearance]) -> Vec<SurfaceOverlap> {
+    let mut by_element: BTreeMap<&str, Vec<&Clearance>> = BTreeMap::new();
+    for h in hits {
+        by_element.entry(h.element_id.as_str()).or_default().push(h);
+    }
+    let mut overlaps = Vec::new();
+    for (element_id, list) in by_element {
+        if list.len() < 2 {
+            continue;
+        }
+        for i in 0..list.len() {
+            for j in (i + 1)..list.len() {
+                let a = list[i];
+                let b = list[j];
+                if a.source == b.source && a.branch == b.branch {
+                    continue;
+                }
+                let diff = sub(a.world_hit, b.world_hit);
+                let sep = norm(diff);
+                let dt = dot(diff, a.surface_axes[0]).abs();
+                let ds = dot(diff, a.surface_axes[1]).abs();
+                let [at, as_] = a.footprint_radii_mm;
+                let [bt, bs] = b.footprint_radii_mm;
+                overlaps.push(SurfaceOverlap {
+                    element_id: element_id.to_owned(),
+                    sources: [a.source.clone(), b.source.clone()],
+                    branches: [a.branch.clone(), b.branch.clone()],
+                    footprint_diameters_mm: [[2. * at, 2. * as_], [2. * bt, 2. * bs]],
+                    diameter_ratio: [
+                        if bt > 0. { at / bt } else { 0. },
+                        if bs > 0. { as_ / bs } else { 0. },
+                    ],
+                    centroid_separation_mm: sep,
+                    first_covers_second: at >= bt + dt && as_ >= bs + ds,
+                    second_covers_first: bt >= at + dt && bs >= as_ + ds,
+                });
+            }
+        }
+    }
+    overlaps
 }
 
 /// Periscope readings off the bench's centre rays (see [`layout::periscopes`]).
@@ -1361,29 +1555,54 @@ fn envelope<'a>(
     let mut out = Envelope {
         segments: Vec::new(),
         hits: Vec::new(),
+        overlaps: Vec::new(),
+        couplings: Vec::new(),
         links: Vec::new(),
         source_radii: BTreeMap::new(),
     };
+    let dispersive_lenses: Vec<String> = bench
+        .elements
+        .iter()
+        .filter(|e| e.kind == Kind::Lens && e.dispersion.is_some())
+        .map(|e| e.id.clone())
+        .collect();
     let elements: HashMap<_, _> = bench.elements.iter().map(|e| (e.id.as_str(), e)).collect();
     let sources: HashMap<_, _> = bench.sources.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut states = HashMap::<Vec<Port>, BeamState>::new();
     let mut groups = HashMap::<Vec<Port>, GroupState>::new();
-    let mut matrices = HashMap::<u64, Vec<(Matrix, f64)>>::new();
+    let mut matrices_x = HashMap::<u64, Vec<(Matrix, f64)>>::new();
+    let mut matrices_y = HashMap::<u64, Vec<(Matrix, f64)>>::new();
     let mut links = HashSet::new();
     for source in &bench.sources {
-        let wavelength = source.wavelength * 1e-6 * source.m2.unwrap_or(1.);
-        let waist = source.waist.unwrap_or(source.beam_radius.max(0.5));
+        let lam_u = source.wavelength * 1e-6 * source.m2.unwrap_or(1.);
+        let lam_v = source.wavelength * 1e-6 * source.m2_v.or(source.m2).unwrap_or(1.);
+        let waist_u = source.waist.unwrap_or(source.beam_radius.max(0.5));
+        let waist_v = source.waist_v.unwrap_or(waist_u);
+        let off_u = source.waist_offset.unwrap_or(0.);
+        let off_v = source.waist_offset_v.unwrap_or(off_u);
         let n = system.material_index("AIR", source.wavelength)?;
-        let q = Q {
-            re: -source.waist_offset.unwrap_or(0.),
-            im: (PI * n * (waist / wavelength)) * waist,
+        let q_u = Q {
+            re: -off_u,
+            im: (PI * n * (waist_u / lam_u)) * waist_u,
         };
-        out.source_radii
-            .insert(source.id.as_str(), q.radius(wavelength, n)?);
+        let q_v = Q {
+            re: -off_v,
+            im: (PI * n * (waist_v / lam_v)) * waist_v,
+        };
+        let dir = unit(source.direction)?;
+        let (u, v) = initial_transverse(dir);
+        let r0 = q_u.radius(lam_u, n)?.max(q_v.radius(lam_v, n)?);
+        out.source_radii.insert(source.id.as_str(), r0);
         states.insert(
             vec![Port::new(&source.id, "out")],
             BeamState {
-                q,
+                q_u,
+                q_v,
+                lam_u,
+                lam_v,
+                dir,
+                u,
+                v,
                 from: &source.id,
                 port: "out",
             },
@@ -1391,68 +1610,141 @@ fn envelope<'a>(
     }
     for segment in &trace.segments {
         let source = sources[segment.source.as_str()];
-        let wavelength = source.wavelength * 1e-6 * source.m2.unwrap_or(1.);
         let n = system.material_index("AIR", source.wavelength)?;
         let key = (segment.source.as_str(), segment.branch.as_str());
         let element = segment.element.as_deref().map(|id| elements[id]);
         let mut q_to = None;
-        let (w_from, w_to) = match segment.status.as_str() {
+        let mut q_to_uv = None;
+        let mut lam_uv = None;
+        let (w_from, w_to, w_from_uv, w_to_uv) = match segment.status.as_str() {
             "group_surface" | "group_obstruction" => {
+                let lam_u = source.wavelength * 1e-6 * source.m2.unwrap_or(1.);
+                let lam_v = source.wavelength * 1e-6 * source.m2_v.or(source.m2).unwrap_or(1.);
                 let group = groups
                     .get_mut(&segment.beam)
                     .ok_or("Missing Gaussian lens group entry")?;
-                let path = &matrices[&source.wavelength.to_bits()];
-                let (m, index) = path[group.surface - 1];
-                let (end, end_index) = if segment.status == "group_obstruction" {
+                let path_x = &matrices_x[&source.wavelength.to_bits()];
+                let path_y = &matrices_y[&source.wavelength.to_bits()];
+                let (mx, ix) = path_x[group.surface - 1];
+                let (my, iy) = path_y[group.surface - 1];
+                let ((end_u, idx_u), (end_v, idx_v)) = if segment.status == "group_obstruction" {
+                    let dist = norm(sub(segment.to, segment.from));
                     (
-                        group
-                            .q
-                            .transform(m, n, index)
-                            .transfer(norm(sub(segment.to, segment.from))),
-                        index,
+                        (group.q_u.transform(mx, n, ix).transfer(dist), ix),
+                        (group.q_v.transform(my, n, iy).transfer(dist), iy),
                     )
                 } else {
-                    let (next, index) = path[group.surface];
+                    let (nx, ix2) = path_x[group.surface];
+                    let (ny, iy2) = path_y[group.surface];
                     group.surface += 1;
-                    (group.q.transform(next, n, index), index)
+                    (
+                        (group.q_u.transform(nx, n, ix2), ix2),
+                        (group.q_v.transform(ny, n, iy2), iy2),
+                    )
                 };
-                let from = group.radius;
-                let to = end.radius(wavelength, end_index)?;
-                group.radius = to;
-                (from, to)
+                let from_uv = [group.radius_u, group.radius_v];
+                let to_u = end_u.radius(lam_u, idx_u)?;
+                let to_v = end_v.radius(lam_v, idx_v)?;
+                group.radius_u = to_u;
+                group.radius_v = to_v;
+                (
+                    from_uv[0].max(from_uv[1]),
+                    to_u.max(to_v),
+                    Some(from_uv),
+                    Some([to_u, to_v]),
+                )
             }
             "substrate" => {
-                // Inside glass the beam propagates over the reduced distance L·n_air/n.
+                // Inside an oblique glass slab of internal path L and index n_g:
+                // sagittal reduced length is L*n_air/n_g; tangential is scaled by (cos_i/cos_t)^2.
                 let state = states
                     .get_mut(&segment.beam)
                     .ok_or("Missing Gaussian substrate branch")?;
                 let index = segment.flight.as_ref().map_or(n, |flight| flight.index);
-                let from = state.q.radius(wavelength, n)?;
-                state.q = state
-                    .q
-                    .transfer(norm(sub(segment.to, segment.from)) * n / index);
-                (from, state.q.radius(wavelength, n)?)
+                let from_u = state.q_u.radius(state.lam_u, n)?;
+                let from_v = state.q_v.radius(state.lam_v, n)?;
+                let step = sub(segment.to, segment.from);
+                let length = norm(step);
+                let b_s = length * n / index;
+                if let (Some(e), Ok(d_glass)) = (element, unit(step)) {
+                    let normal = bench::rotate([1., 0., 0.], e.rotation());
+                    let (qt, qs, lt, ls, t_in, s_in, _, _) =
+                        align_to_plane(*state, d_glass, normal, n)?;
+                    let cos_t = dot(d_glass, normal).abs().clamp(1e-6, 1.);
+                    let sin_t = (1. - cos_t * cos_t).max(0.).sqrt();
+                    let sin_i = (index / n) * sin_t;
+                    let cos_i = (1. - sin_i * sin_i).max(1e-12).sqrt();
+                    let b_t = b_s * (cos_i / cos_t).powi(2);
+                    state.q_u = qt.transfer(b_t);
+                    state.q_v = qs.transfer(b_s);
+                    state.lam_u = lt;
+                    state.lam_v = ls;
+                    state.dir = d_glass;
+                    state.u = t_in;
+                    state.v = s_in;
+                } else {
+                    state.q_u = state.q_u.transfer(b_s);
+                    state.q_v = state.q_v.transfer(b_s);
+                }
+                let to_u = state.q_u.radius(state.lam_u, n)?;
+                let to_v = state.q_v.radius(state.lam_v, n)?;
+                (
+                    from_u.max(from_v),
+                    to_u.max(to_v),
+                    Some([from_u, from_v]),
+                    Some([to_u, to_v]),
+                )
             }
             _ => {
                 let state = states
                     .remove(&segment.beam)
                     .ok_or("Missing Gaussian center-ray branch")?;
-                let q = state.q.transfer(norm(sub(segment.to, segment.from)));
-                let to = q.radius(wavelength, n)?;
-                q_to = Some(q);
+                let step = sub(segment.to, segment.from);
+                let length = norm(step);
+                let d_in = unit(step).unwrap_or(state.dir);
+                let from_u = state.q_u.radius(state.lam_u, n)?;
+                let from_v = state.q_v.radius(state.lam_v, n)?;
+                let moved = BeamState {
+                    q_u: state.q_u.transfer(length),
+                    q_v: state.q_v.transfer(length),
+                    dir: d_in,
+                    u: relay::carry(state.dir, d_in, state.u),
+                    v: relay::carry(state.dir, d_in, state.v),
+                    ..state
+                };
+                let to_u = moved.q_u.radius(moved.lam_u, n)?;
+                let to_v = moved.q_v.radius(moved.lam_v, n)?;
+                q_to = Some(moved.q_u);
+                q_to_uv = Some([moved.q_u, moved.q_v]);
+                lam_uv = Some([moved.lam_u, moved.lam_v]);
                 if let Some(e) = element.filter(|_| {
                     matches!(
                         segment.status.as_str(),
                         "hit" | "clipped" | "beam_stop" | "masked"
                     )
                 }) {
-                    let ratio = e.aperture / to;
+                    let normal = bench::rotate([1., 0., 0.], e.rotation());
+                    let cos_i = dot(d_in, normal).abs().clamp(1e-6, 1.);
+                    let incidence_deg = cos_i.acos().to_degrees();
+                    let (qt, qs, lt, ls, t_in, s_in, wt, ws) =
+                        align_to_plane(moved, d_in, normal, n)?;
+                    let fp_t = wt / cos_i;
+                    let fp_s = ws;
+                    let local_pos = bench::local(sub(segment.to, e.position), e.rotation());
+                    let surf_t = unit(sub(t_in, scale(normal, dot(t_in, normal)))).unwrap_or(t_in);
+                    let surf_s = s_in;
+                    let max_fp = fp_t.max(fp_s);
+                    let ratio = e.aperture / max_fp;
                     out.hits.push(Clearance {
                         element_id: e.id.clone(),
                         branch: segment.branch.clone(),
                         source: segment.source.clone(),
-                        beam_radius_mm: to,
-                        beam_diameter_mm: 2. * to,
+                        beam_radius_mm: wt.max(ws),
+                        beam_diameter_mm: 2. * wt.max(ws),
+                        beam_radii_mm: [wt, ws],
+                        footprint_radii_mm: [fp_t, fp_s],
+                        incidence_deg,
+                        local_hit_mm: [local_pos[1], local_pos[2]],
                         aperture_radius_mm: e.aperture,
                         clearance_ratio: ratio,
                         status: if ratio >= 1.5 {
@@ -1462,7 +1754,86 @@ fn envelope<'a>(
                         } else {
                             "clipped"
                         },
+                        world_hit: segment.to,
+                        surface_axes: [surf_t, surf_s],
                     });
+                    // Evaluate slit / rectangular aperture coupling and F/# cone matching.
+                    let rect_regions: Vec<(&str, [f64; 2], [f64; 2])> = e
+                        .regions
+                        .iter()
+                        .filter_map(|r| match r.shape {
+                            bench::RegionShape::Rect { center, size } => {
+                                Some((r.port.as_str(), center, size))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if e.acceptance_f_number.is_some() || !rect_regions.is_empty() {
+                        let beam_f = [
+                            q_beam_f_number(qt, lt, n),
+                            q_beam_f_number(qs, ls, n),
+                        ];
+                        let cone_status = e.acceptance_f_number.map(|af| {
+                            [
+                                super::gaussian::cone_comparison(beam_f[0], Some(af)),
+                                super::gaussian::cone_comparison(beam_f[1], Some(af)),
+                            ]
+                        });
+                        if rect_regions.is_empty() {
+                            let mut basis = Basis::default();
+                            basis.assume(AssumptionCode::Paraxial, vec![]);
+                            basis.assume(
+                                AssumptionCode::DispersiveThinLens,
+                                dispersive_lenses.clone(),
+                            );
+                            out.couplings.push(CouplingReading {
+                                element_id: e.id.clone(),
+                                branch: segment.branch.clone(),
+                                source: segment.source.clone(),
+                                region_port: None,
+                                spot_diameters_mm: [2. * fp_t, 2. * fp_s],
+                                center_offset_mm: [local_pos[1], local_pos[2]],
+                                slit_size_mm: None,
+                                throughput: None,
+                                beam_f_numbers: beam_f,
+                                acceptance_f_number: e.acceptance_f_number,
+                                cone_status,
+                                basis,
+                            });
+                        } else {
+                            let local_y_world = bench::rotate([0., 1., 0.], e.rotation());
+                            let aligned = dot(surf_t, local_y_world).abs()
+                                >= dot(surf_s, local_y_world).abs();
+                            let (wy, wz) = if aligned { (fp_t, fp_s) } else { (fp_s, fp_t) };
+                            for (port, center, size) in rect_regions {
+                                let shift_y = local_pos[1] - center[0];
+                                let shift_z = local_pos[2] - center[1];
+                                let ty = gaussian_slit_transmission(wy, shift_y, size[0]);
+                                let tz = gaussian_slit_transmission(wz, shift_z, size[1]);
+                                let mut basis = Basis::default();
+                                basis.assume(AssumptionCode::Paraxial, vec![]);
+                                basis.assume(AssumptionCode::IdealSlitIntegral, vec![e.id.clone()]);
+                                basis.assume(
+                                    AssumptionCode::DispersiveThinLens,
+                                    dispersive_lenses.clone(),
+                                );
+                                out.couplings.push(CouplingReading {
+                                    element_id: e.id.clone(),
+                                    branch: segment.branch.clone(),
+                                    source: segment.source.clone(),
+                                    region_port: Some(port.to_owned()),
+                                    spot_diameters_mm: [2. * wy, 2. * wz],
+                                    center_offset_mm: [shift_y, shift_z],
+                                    slit_size_mm: Some(size),
+                                    throughput: Some(ty * tz),
+                                    beam_f_numbers: beam_f,
+                                    acceptance_f_number: e.acceptance_f_number,
+                                    cone_status,
+                                    basis,
+                                });
+                            }
+                        }
+                    }
                     if links.insert((state.from, state.port, e.id.as_str())) {
                         out.links.push(Connection {
                             from: state.from.into(),
@@ -1471,77 +1842,135 @@ fn envelope<'a>(
                         });
                     }
                     if segment.status == "hit" {
-                        let next = match e.kind {
-                            Kind::Lens | Kind::CurvedMirror => {
+                        let (next_u, next_v) = match e.kind {
+                            Kind::Lens => {
+                                let focal = e.effective_focal_length(system, source.wavelength)?;
                                 let mut m = Matrix::identity();
-                                m.refract(n / e.focal_length);
-                                q.transform(m, n, n)
+                                m.refract(n / focal);
+                                (qt.transform(m, n, n), qs.transform(m, n, n))
+                            }
+                            Kind::CurvedMirror => {
+                                // Coddington tangential & sagittal effective focal lengths.
+                                let mut mt = Matrix::identity();
+                                mt.refract(n / (e.focal_length * cos_i));
+                                let mut ms = Matrix::identity();
+                                ms.refract(n / (e.focal_length / cos_i));
+                                (qt.transform(mt, n, n), qs.transform(ms, n, n))
                             }
                             Kind::LensGroup => {
-                                let path = match matrices.entry(source.wavelength.to_bits()) {
+                                let bits = source.wavelength.to_bits();
+                                let path_x = match matrices_x.entry(bits) {
                                     std::collections::hash_map::Entry::Occupied(entry) => {
                                         entry.into_mut()
                                     }
                                     std::collections::hash_map::Entry::Vacant(entry) => entry
                                         .insert(
                                             (1..=system.surfaces.len())
-                                                .map(|i| system.matrix(source.wavelength, 0, i))
+                                                .map(|i| {
+                                                    system.matrix_axis(
+                                                        source.wavelength,
+                                                        0,
+                                                        i,
+                                                        super::ParaxialAxis::X,
+                                                    )
+                                                })
+                                                .collect::<Result<_, _>>()?,
+                                        ),
+                                };
+                                let path_y = match matrices_y.entry(bits) {
+                                    std::collections::hash_map::Entry::Occupied(entry) => {
+                                        entry.into_mut()
+                                    }
+                                    std::collections::hash_map::Entry::Vacant(entry) => entry
+                                        .insert(
+                                            (1..=system.surfaces.len())
+                                                .map(|i| {
+                                                    system.matrix_axis(
+                                                        source.wavelength,
+                                                        0,
+                                                        i,
+                                                        super::ParaxialAxis::Y,
+                                                    )
+                                                })
                                                 .collect::<Result<_, _>>()?,
                                         ),
                                 };
                                 groups.insert(
                                     segment.beam.clone(),
                                     GroupState {
-                                        q,
+                                        q_u: qt,
+                                        q_v: qs,
                                         surface: 1,
-                                        radius: to,
+                                        radius_u: wt,
+                                        radius_v: ws,
                                     },
                                 );
-                                let &(m, index) = path.last().unwrap();
-                                q.transform(m, n, index)
+                                let &(mx, ix) = path_x.last().unwrap();
+                                let &(my, iy) = path_y.last().unwrap();
+                                (qt.transform(mx, n, ix), qs.transform(my, n, iy))
                             }
-                            _ => q,
+                            _ => (qt, qs),
                         };
                         for port in e.ports().into_iter().filter(|_| e.regions.is_empty()) {
                             states.insert(
                                 next_beam(&segment.beam, &e.id, port),
                                 BeamState {
-                                    q: next,
+                                    q_u: next_u,
+                                    q_v: next_v,
+                                    lam_u: lt,
+                                    lam_v: ls,
+                                    dir: d_in,
+                                    u: t_in,
+                                    v: s_in,
                                     from: &e.id,
                                     port,
                                 },
                             );
                         }
                     }
-                    // A region passes the incoming beam unchanged when it is wider than
-                    // the beam. A narrower region truncates it: keep the wavefront
-                    // curvature (Re 1/q) and clamp the spot radius to the region
-                    // (Im 1/q = -λ/(π n a²)). Each region arm, lit or probed, is keyed by
-                    // its structured beam identity.
+                    // Region truncation: clamp each axis independently to region half-width/radius.
                     for region in &e.regions {
-                        let a = region.shape.inscribed_radius();
-                        let q_out = if to <= a {
-                            q
-                        } else {
-                            let norm = q.re * q.re + q.im * q.im;
-                            let (inv_re, inv_im) = (q.re / norm, -wavelength / (PI * n * a * a));
-                            let norm = inv_re * inv_re + inv_im * inv_im;
-                            Q {
-                                re: inv_re / norm,
-                                im: -inv_im / norm,
+                        let (a_t, a_s) = match region.shape {
+                            bench::RegionShape::Circle { radius, .. } => (radius, radius),
+                            bench::RegionShape::Rect { size, .. } => (size[0] / 2., size[1] / 2.),
+                        };
+                        let clamp_axis = |q: Q, w: f64, a: f64, lam: f64| {
+                            if w <= a {
+                                q
+                            } else {
+                                let qnorm = q.re * q.re + q.im * q.im;
+                                let (inv_re, inv_im) = (q.re / qnorm, -lam / (PI * n * a * a));
+                                let inorm = inv_re * inv_re + inv_im * inv_im;
+                                Q {
+                                    re: inv_re / inorm,
+                                    im: -inv_im / inorm,
+                                }
                             }
                         };
+                        let q_out_u = clamp_axis(qt, wt, a_t, lt);
+                        let q_out_v = clamp_axis(qs, ws, a_s, ls);
                         states.insert(
                             next_beam(&segment.beam, &e.id, &region.port),
                             BeamState {
-                                q: q_out,
+                                q_u: q_out_u,
+                                q_v: q_out_v,
+                                lam_u: lt,
+                                lam_v: ls,
+                                dir: d_in,
+                                u: t_in,
+                                v: s_in,
                                 from: &e.id,
                                 port: &region.port,
                             },
                         );
                     }
                 }
-                (state.q.radius(wavelength, n)?, to)
+                (
+                    from_u.max(from_v),
+                    to_u.max(to_v),
+                    Some([from_u, from_v]),
+                    Some([to_u, to_v]),
+                )
             }
         };
         out.segments.push(EnvelopeSegment {
@@ -1549,12 +1978,649 @@ fn envelope<'a>(
             to: segment.to,
             w_from,
             w_to,
+            w_from_uv,
+            w_to_uv,
             branch: key.1.to_owned(),
             source: key.0.to_owned(),
             q_to,
+            q_to_uv,
+            lam_uv,
+            element_id: segment.element.clone(),
         });
     }
+    out.overlaps = compute_overlaps(&out.hits);
     Ok(out)
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolveLensMode {
+    Collimate,
+    FocusAt,
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolveLensAxis {
+    Mean,
+    Tangential,
+    Sagittal,
+}
+
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolveLensBranch {
+    Far,
+    Near,
+}
+
+#[derive(Clone, Debug)]
+pub struct SolveLensRequest {
+    pub lens_id: String,
+    pub mode: SolveLensMode,
+    pub branch: Option<String>,
+    pub axis: SolveLensAxis,
+    pub branch_choice: SolveLensBranch,
+    pub target_element_id: Option<String>,
+    pub target_distance_mm: Option<f64>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct SolveLensResult {
+    pub ok: bool,
+    pub lens_id: String,
+    pub mode: SolveLensMode,
+    pub branch: String,
+    pub source: String,
+    pub effective_focal_mm: f64,
+    pub old_position: V3,
+    pub new_position: V3,
+    pub delta_mm: f64,
+    pub solved_distance_mm: f64,
+    pub approximate: bool,
+    pub output_waist_mm: [f64; 2],
+    pub output_divergence_mrad: [f64; 2],
+    pub basis: Basis,
+    pub bench: Bench,
+}
+
+/// Solve lens position along the incident ray axis to collimate the incoming
+/// dual-axis Gaussian beam or place its waist onto a target element/distance.
+pub(crate) fn solve_lens(
+    bench: &Bench,
+    system: &System,
+    req: SolveLensRequest,
+) -> Result<SolveLensResult, String> {
+    bench.validate()?;
+    if let Some(stage) = bench
+        .stages
+        .iter()
+        .find(|s| s.members.iter().any(|m| *m == req.lens_id))
+    {
+        return Err(format!(
+            "Element {} is mounted on stage {}; adjust the stage instead",
+            req.lens_id, stage.id
+        ));
+    }
+    let idx = bench
+        .elements
+        .iter()
+        .position(|e| e.id == req.lens_id)
+        .ok_or_else(|| format!("Unknown bench element: {}", req.lens_id))?;
+    let elem = &bench.elements[idx];
+    if !matches!(elem.kind, Kind::Lens | Kind::CurvedMirror) {
+        return Err(format!(
+            "Element {} must be a lens or curved mirror to solve its position",
+            req.lens_id
+        ));
+    }
+
+    let scene = bench.resolved_stages()?;
+    let trace = center_trace(scene.as_ref(), system)?;
+    let env = envelope(scene.as_ref(), system, &trace)?;
+    let matching: Vec<&EnvelopeSegment> = env
+        .segments
+        .iter()
+        .filter(|seg| {
+            seg.element_id.as_deref() == Some(req.lens_id.as_str())
+                && seg.q_to_uv.is_some()
+                && req
+                    .branch
+                    .as_deref()
+                    .is_none_or(|b| seg.branch == b || seg.source == b)
+        })
+        .collect();
+    if matching.is_empty() {
+        return Err(format!(
+            "No incoming center-ray segment reaches element {}",
+            req.lens_id
+        ));
+    }
+    if matching.len() > 1 && req.branch.is_none() {
+        return Err(format!(
+            "Multiple branches reach {}; specify branch explicitly",
+            req.lens_id
+        ));
+    }
+    let seg = matching[0];
+    let source = bench
+        .sources
+        .iter()
+        .find(|s| s.id == seg.source)
+        .ok_or_else(|| format!("Unknown source {}", seg.source))?;
+    let n = system.material_index("AIR", source.wavelength)?;
+    let [q_t_at, q_s_at] = seg.q_to_uv.ok_or("Missing Gaussian state at lens")?;
+    let [lam_t, lam_s] = seg.lam_uv.ok_or("Missing Gaussian wavelengths")?;
+    let step = sub(seg.to, seg.from);
+    let d_cur = norm(step);
+    let d_in = unit(step)?;
+    let q0_t = q_t_at.transfer(-d_cur);
+    let q0_s = q_s_at.transfer(-d_cur);
+
+    let normal = bench::rotate([1., 0., 0.], elem.rotation());
+    let cos_i = dot(d_in, normal).abs().clamp(1e-6, 1.);
+    let (f_t, f_s) = match elem.kind {
+        Kind::Lens => {
+            let f = elem.effective_focal_length(system, source.wavelength)?;
+            (f, f)
+        }
+        Kind::CurvedMirror => (elem.focal_length * cos_i, elem.focal_length / cos_i),
+        _ => unreachable!(),
+    };
+
+    let mut approximate = false;
+    let d_solved = match req.mode {
+        SolveLensMode::Collimate => {
+            let solve_axis = |q0: Q, f: f64| -> (f64, bool) {
+                let disc = f * f - 4. * q0.im * q0.im;
+                if f > 0. && disc >= 0. {
+                    let root = disc.sqrt();
+                    let u = match req.branch_choice {
+                        SolveLensBranch::Far => 0.5 * (f + root),
+                        SolveLensBranch::Near => 0.5 * (f - root),
+                    };
+                    let d = u - q0.re;
+                    if d > 1e-3 {
+                        return (d, false);
+                    }
+                }
+                ((f - q0.re).max(1.0), true)
+            };
+            let (dt, at) = solve_axis(q0_t, f_t);
+            let (ds, as_) = solve_axis(q0_s, f_s);
+            match req.axis {
+                SolveLensAxis::Tangential => {
+                    approximate = at;
+                    dt
+                }
+                SolveLensAxis::Sagittal => {
+                    approximate = as_;
+                    ds
+                }
+                SolveLensAxis::Mean => {
+                    approximate = at || as_;
+                    0.5 * (dt + ds)
+                }
+            }
+        }
+        SolveLensMode::FocusAt => {
+            let total_dist = if let Some(tid) = &req.target_element_id {
+                let target = bench
+                    .elements
+                    .iter()
+                    .find(|e| e.id == *tid)
+                    .ok_or_else(|| format!("Unknown target element: {tid}"))?;
+                dot(sub(target.position, seg.from), d_in)
+            } else if let Some(dist) = req.target_distance_mm {
+                dist
+            } else {
+                return Err("focus_at requires target_element_id or target_distance_mm".into());
+            };
+            if !total_dist.is_finite() || total_dist <= 2. {
+                return Err(format!(
+                    "Target distance along beam must exceed 2 mm (got {total_dist:.2} mm)"
+                ));
+            }
+            let (q0, f, lam) = match req.axis {
+                SolveLensAxis::Sagittal => (q0_s, f_s, lam_s),
+                SolveLensAxis::Tangential | SolveLensAxis::Mean => (q0_t, f_t, lam_t),
+            };
+            let q_at_target = |d: f64| -> Q {
+                let mut m = Matrix::identity();
+                m.refract(n / f);
+                q0.transfer(d).transform(m, n, n).transfer(total_dist - d)
+            };
+            let lo_bound = 0.5;
+            let hi_bound = total_dist - 0.5;
+            const SAMPLES: usize = 256;
+            let mut brackets: Vec<(f64, f64)> = Vec::new();
+            let mut prev_d = lo_bound;
+            let mut prev_re = q_at_target(prev_d).re;
+            let mut best_d = prev_d;
+            let mut best_r = q_at_target(prev_d).radius(lam, n).unwrap_or(f64::INFINITY);
+            for i in 1..=SAMPLES {
+                let d = lo_bound + (hi_bound - lo_bound) * (i as f64) / (SAMPLES as f64);
+                let qt = q_at_target(d);
+                let r = qt.radius(lam, n).unwrap_or(f64::INFINITY);
+                if r < best_r {
+                    best_r = r;
+                    best_d = d;
+                }
+                if prev_re == 0. || (prev_re < 0. && qt.re >= 0.) || (prev_re > 0. && qt.re <= 0.) {
+                    brackets.push((prev_d, d));
+                }
+                prev_d = d;
+                prev_re = qt.re;
+            }
+            if let Some(&(mut a, mut b)) = brackets
+                .iter()
+                .min_by(|x, y| {
+                    ((0.5 * (x.0 + x.1)) - d_cur)
+                        .abs()
+                        .total_cmp(&((0.5 * (y.0 + y.1)) - d_cur).abs())
+                })
+            {
+                let mut fa = q_at_target(a).re;
+                for _ in 0..64 {
+                    let mid = 0.5 * (a + b);
+                    let fm = q_at_target(mid).re;
+                    if (fa <= 0. && fm <= 0.) || (fa >= 0. && fm >= 0.) {
+                        a = mid;
+                        fa = fm;
+                    } else {
+                        b = mid;
+                    }
+                }
+                0.5 * (a + b)
+            } else {
+                approximate = true;
+                let step_w = (hi_bound - lo_bound) / (SAMPLES as f64);
+                let mut a = (best_d - step_w).max(lo_bound);
+                let mut b = (best_d + step_w).min(hi_bound);
+                let phi = 0.5 * (5_f64.sqrt() - 1.);
+                for _ in 0..48 {
+                    let m1 = b - phi * (b - a);
+                    let m2 = a + phi * (b - a);
+                    let r1 = q_at_target(m1).radius(lam, n).unwrap_or(f64::INFINITY);
+                    let r2 = q_at_target(m2).radius(lam, n).unwrap_or(f64::INFINITY);
+                    if r1 < r2 {
+                        b = m2;
+                    } else {
+                        a = m1;
+                    }
+                }
+                0.5 * (a + b)
+            }
+        }
+    };
+
+    let mut next_bench = bench.clone();
+    let old_position = elem.position;
+    let new_position = add(seg.from, scale(d_in, d_solved));
+    next_bench.elements[idx].position = new_position;
+
+    let mut mt = Matrix::identity();
+    mt.refract(n / f_t);
+    let mut ms = Matrix::identity();
+    ms.refract(n / f_s);
+    let q_out_t = q0_t.transfer(d_solved).transform(mt, n, n);
+    let q_out_s = q0_s.transfer(d_solved).transform(ms, n, n);
+    let waist_from = |q: Q, lam: f64| -> (f64, f64) {
+        let w0 = (lam * q.im / (PI * n)).sqrt();
+        let div = lam / (PI * n * w0);
+        (w0, div * 1000.)
+    };
+    let (wt_out, dt_out) = waist_from(q_out_t, lam_t);
+    let (ws_out, ds_out) = waist_from(q_out_s, lam_s);
+
+    let mut basis = Basis::default();
+    basis.assume(AssumptionCode::Paraxial, vec![]);
+    if elem.kind == Kind::Lens {
+        basis.assume(AssumptionCode::ThinLens, vec![elem.id.clone()]);
+        if elem.dispersion.is_some() {
+            basis.assume(AssumptionCode::DispersiveThinLens, vec![elem.id.clone()]);
+        }
+    }
+    if approximate {
+        basis.assume(AssumptionCode::ApproximateCollimation, vec![elem.id.clone()]);
+    }
+
+    Ok(SolveLensResult {
+        ok: true,
+        lens_id: req.lens_id,
+        mode: req.mode,
+        branch: seg.branch.clone(),
+        source: seg.source.clone(),
+        effective_focal_mm: 0.5 * (f_t + f_s),
+        old_position,
+        new_position,
+        delta_mm: d_solved - d_cur,
+        solved_distance_mm: d_solved,
+        approximate,
+        output_waist_mm: [wt_out, ws_out],
+        output_divergence_mrad: [dt_out, ds_out],
+        basis,
+        bench: next_bench,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct BenchSweepRequest {
+    pub source_id: String,
+    pub wavelength_min_nm: f64,
+    pub wavelength_max_nm: f64,
+    pub samples: usize,
+    pub target_element_id: Option<String>,
+    pub branch: Option<String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct SweepRange {
+    pub min: f64,
+    pub max: f64,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct BenchSweepPoint {
+    pub wavelength_nm: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_diameters_mm: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footprint_diameters_mm: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_hit_mm: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub centroid_shift_mm: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incidence_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angular_offset_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slit_throughput: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_f_numbers: Option<[Option<f64>; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cone_status: Option<[Option<&'static str>; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_clearance_ratio: Option<f64>,
+    /// Lightweight center-ray polyline segments `[from, to]` for 2D workbench scrub overlay.
+    pub segments: Vec<[V3; 2]>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct BenchSweepSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_diameter_t_mm: Option<SweepRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_diameter_s_mm: Option<SweepRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub centroid_shift_mag_mm: Option<SweepRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slit_throughput: Option<SweepRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_f_number_min: Option<SweepRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_clearance_ratio: Option<SweepRange>,
+    pub max_angular_offset_deg: f64,
+    pub off_axis_warning: bool,
+    pub overfilled_any: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct BenchWavelengthSweep {
+    pub source_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_element_id: Option<String>,
+    pub wavelength_min_nm: f64,
+    pub wavelength_max_nm: f64,
+    pub reference_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slit_size_mm: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance_f_number: Option<f64>,
+    pub points: Vec<BenchSweepPoint>,
+    pub summary: BenchSweepSummary,
+    pub basis: Basis,
+    pub units: &'static str,
+}
+
+fn sweep_bounds(values: impl Iterator<Item = f64>) -> Option<SweepRange> {
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut any = false;
+    for v in values {
+        if v.is_finite() {
+            min = min.min(v);
+            max = max.max(v);
+            any = true;
+        }
+    }
+    any.then_some(SweepRange { min, max })
+}
+
+pub(crate) fn wavelength_sweep(
+    bench: &Bench,
+    system: &System,
+    req: BenchSweepRequest,
+) -> Result<BenchWavelengthSweep, String> {
+    bench.validate()?;
+    if !req.wavelength_min_nm.is_finite()
+        || !req.wavelength_max_nm.is_finite()
+        || req.wavelength_min_nm < 100.
+        || req.wavelength_max_nm > 20000.
+        || req.wavelength_min_nm >= req.wavelength_max_nm
+    {
+        return Err("Sweep wavelengths must satisfy 100 <= min < max <= 20000 nm".into());
+    }
+    if !(2..=241).contains(&req.samples) {
+        return Err("Sweep samples must be between 2 and 241".into());
+    }
+    let src_idx = bench
+        .sources
+        .iter()
+        .position(|s| s.id == req.source_id)
+        .ok_or_else(|| format!("Unknown bench source: {}", req.source_id))?;
+    let resolved = bench.resolved_stages()?;
+    let base = center_bench(resolved.as_ref());
+    let n_pts = req.samples;
+    let ref_idx = n_pts / 2;
+
+    // Evaluate center point first to pick default target element and reference hit/direction.
+    let eval_at = |w_nm: f64| -> Result<(Trace, Envelope<'static>), String> {
+        // Compute with a local owned clone; extract everything we need immediately.
+        let _ = w_nm;
+        unreachable!()
+    };
+    let _ = eval_at;
+
+    let sample_at = |w_nm: f64, target_hint: Option<&str>| -> Result<(BenchSweepPoint, Option<String>, Option<V3>, Option<[f64; 2]>, Option<f64>), String> {
+        let mut b = base.clone();
+        b.sources[src_idx].wavelength = w_nm;
+        let trace = b.trace_resolved(system)?;
+        let env = envelope(&b, system, &trace)?;
+        let target_id = target_hint
+            .map(str::to_owned)
+            .or_else(|| {
+                env.couplings
+                    .iter()
+                    .find(|c| c.source == req.source_id)
+                    .map(|c| c.element_id.clone())
+            })
+            .or_else(|| {
+                env.hits
+                    .iter()
+                    .rev()
+                    .find(|h| {
+                        h.source == req.source_id
+                            && b.elements
+                                .iter()
+                                .any(|e| e.id == h.element_id && e.kind == Kind::Detector)
+                    })
+                    .map(|h| h.element_id.clone())
+            })
+            .or_else(|| {
+                env.hits
+                    .iter()
+                    .rev()
+                    .find(|h| h.source == req.source_id)
+                    .map(|h| h.element_id.clone())
+            });
+        let hit = target_id.as_deref().and_then(|tid| {
+            env.hits.iter().find(|h| {
+                h.element_id == tid
+                    && h.source == req.source_id
+                    && req.branch.as_deref().is_none_or(|br| h.branch == br)
+            })
+        });
+        let coupling = target_id.as_deref().and_then(|tid| {
+            env.couplings.iter().find(|c| {
+                c.element_id == tid
+                    && c.source == req.source_id
+                    && req.branch.as_deref().is_none_or(|br| c.branch == br)
+            })
+        });
+        let arrival_dir = target_id.as_deref().and_then(|tid| {
+            trace
+                .segments
+                .iter()
+                .find(|s| {
+                    s.source == req.source_id
+                        && s.element.as_deref() == Some(tid)
+                        && req.branch.as_deref().is_none_or(|br| s.branch == br)
+                })
+                .and_then(|s| unit(sub(s.to, s.from)).ok())
+        });
+        let min_clearance = env
+            .hits
+            .iter()
+            .filter(|h| h.source == req.source_id)
+            .map(|h| h.clearance_ratio)
+            .fold(None, |acc: Option<f64>, v| {
+                Some(acc.map_or(v, |a| a.min(v)))
+            });
+        let segments: Vec<[V3; 2]> = trace
+            .segments
+            .iter()
+            .filter(|s| s.source == req.source_id)
+            .map(|s| [s.from, s.to])
+            .collect();
+        let point = BenchSweepPoint {
+            wavelength_nm: w_nm,
+            spot_diameters_mm: hit.map(|h| [2. * h.beam_radii_mm[0], 2. * h.beam_radii_mm[1]]),
+            footprint_diameters_mm: hit
+                .map(|h| [2. * h.footprint_radii_mm[0], 2. * h.footprint_radii_mm[1]]),
+            local_hit_mm: hit.map(|h| h.local_hit_mm),
+            centroid_shift_mm: None,
+            incidence_deg: hit.map(|h| h.incidence_deg),
+            angular_offset_deg: None,
+            slit_throughput: coupling.and_then(|c| c.throughput),
+            beam_f_numbers: coupling.map(|c| c.beam_f_numbers),
+            cone_status: coupling.and_then(|c| c.cone_status),
+            min_clearance_ratio: min_clearance,
+            segments,
+        };
+        Ok((
+            point,
+            target_id,
+            arrival_dir,
+            coupling.and_then(|c| c.slit_size_mm),
+            coupling.and_then(|c| c.acceptance_f_number),
+        ))
+    };
+
+    let ref_w = req.wavelength_min_nm
+        + (req.wavelength_max_nm - req.wavelength_min_nm) * (ref_idx as f64)
+            / ((n_pts - 1) as f64);
+    let (ref_pt, resolved_target, ref_dir, slit_size_mm, acceptance_f_number) =
+        sample_at(ref_w, req.target_element_id.as_deref())?;
+    let ref_local = ref_pt.local_hit_mm;
+
+    let target_str = resolved_target.as_deref();
+    let raw: Vec<Result<(BenchSweepPoint, Option<V3>), String>> =
+        super::parallel::par_map_index(n_pts, 6, |i| {
+            let w_nm = req.wavelength_min_nm
+                + (req.wavelength_max_nm - req.wavelength_min_nm) * (i as f64)
+                    / ((n_pts - 1) as f64);
+            let (pt, _, dir, _, _) = sample_at(w_nm, target_str)?;
+            Ok((pt, dir))
+        });
+
+    let mut points = Vec::with_capacity(n_pts);
+    let mut max_ang = 0_f64;
+    for item in raw {
+        let (mut pt, dir) = item?;
+        if let (Some(cur), Some(r0)) = (pt.local_hit_mm, ref_local) {
+            pt.centroid_shift_mm = Some([cur[0] - r0[0], cur[1] - r0[1]]);
+        }
+        if let (Some(d), Some(d0)) = (dir, ref_dir) {
+            let ang = dot(d, d0).clamp(-1., 1.).acos().to_degrees();
+            max_ang = max_ang.max(ang);
+            pt.angular_offset_deg = Some(ang);
+        }
+        points.push(pt);
+    }
+
+    let summary = BenchSweepSummary {
+        spot_diameter_t_mm: sweep_bounds(
+            points
+                .iter()
+                .filter_map(|p| p.footprint_diameters_mm.map(|d| d[0])),
+        ),
+        spot_diameter_s_mm: sweep_bounds(
+            points
+                .iter()
+                .filter_map(|p| p.footprint_diameters_mm.map(|d| d[1])),
+        ),
+        centroid_shift_mag_mm: sweep_bounds(
+            points
+                .iter()
+                .filter_map(|p| p.centroid_shift_mm.map(|s| s[0].hypot(s[1]))),
+        ),
+        slit_throughput: sweep_bounds(points.iter().filter_map(|p| p.slit_throughput)),
+        beam_f_number_min: sweep_bounds(points.iter().filter_map(|p| {
+            p.beam_f_numbers
+                .and_then(|f| match (f[0], f[1]) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                })
+        })),
+        min_clearance_ratio: sweep_bounds(points.iter().filter_map(|p| p.min_clearance_ratio)),
+        max_angular_offset_deg: max_ang,
+        off_axis_warning: max_ang > 5.0,
+        overfilled_any: points
+            .iter()
+            .any(|p| p.cone_status.is_some_and(|st| st.contains(&Some("overfilled")))),
+    };
+
+    let mut basis = Basis::default();
+    basis.assume(AssumptionCode::Paraxial, vec![]);
+    let dispersive: Vec<String> = bench
+        .elements
+        .iter()
+        .filter(|e| e.kind == Kind::Lens && e.dispersion.is_some())
+        .map(|e| e.id.clone())
+        .collect();
+    basis.assume(AssumptionCode::DispersiveThinLens, dispersive);
+    if slit_size_mm.is_some() {
+        basis.assume(
+            AssumptionCode::IdealSlitIntegral,
+            resolved_target.clone().into_iter().collect(),
+        );
+    }
+
+    Ok(BenchWavelengthSweep {
+        source_id: req.source_id,
+        target_element_id: resolved_target,
+        wavelength_min_nm: req.wavelength_min_nm,
+        wavelength_max_nm: req.wavelength_max_nm,
+        reference_index: ref_idx,
+        slit_size_mm,
+        acceptance_f_number,
+        points,
+        summary,
+        basis,
+        units: "mm",
+    })
 }
 
 pub fn gaussian_envelope(bench: &Bench, system: &System) -> Result<Value, String> {
@@ -1911,6 +2977,14 @@ pub(crate) enum AssumptionCode {
     /// A splitter or PBS without `splitter_phase` is lossless and symmetric:
     /// π/2 on reflection, 0 on transmission.
     SymmetricSplitter,
+    /// A thin lens scales its focal length chromatically as (n(λ_ref)-1)/(n(λ)-1).
+    DispersiveThinLens,
+    /// Slit or rectangular aperture transmission uses the analytical unclipped
+    /// off-axis elliptical Gaussian error-function integral.
+    IdealSlitIntegral,
+    /// Collimation or focus placement fell back to an approximate solution when
+    /// no exact positive real solution existed (e.g. 2·z_R > f).
+    ApproximateCollimation,
 }
 
 #[derive(schemars::JsonSchema, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1951,7 +3025,14 @@ impl Basis {
     }
 
     fn assume(&mut self, code: AssumptionCode, elements: Vec<String>) {
-        if !elements.is_empty() || code == AssumptionCode::Paraxial {
+        if !elements.is_empty()
+            || matches!(
+                code,
+                AssumptionCode::Paraxial
+                    | AssumptionCode::IdealSlitIntegral
+                    | AssumptionCode::ApproximateCollimation
+            )
+        {
             self.assumptions.push(Assumption { code, elements });
         }
     }
@@ -2897,6 +3978,28 @@ fn lab_report(
                 format!(
                     "{}: Gaussian aperture clearance is {:.2} beam radii ({})",
                     hit.element_id, hit.clearance_ratio, hit.status
+                ),
+            ));
+        }
+    }
+    for coupling in &gaussian.couplings {
+        if let (Some(af), Some(statuses)) = (coupling.acceptance_f_number, coupling.cone_status)
+            && statuses.contains(&Some("overfilled"))
+        {
+            let min_bf = coupling
+                .beam_f_numbers
+                .iter()
+                .flatten()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+            issues.push(issue(
+                "warning",
+                "f_number_overfill",
+                Some(&coupling.element_id),
+                Some(&coupling.branch),
+                format!(
+                    "{}: incoming beam f/{:.2} overfills acceptance cone f/{:.2}",
+                    coupling.element_id, min_bf, af
                 ),
             ));
         }
@@ -10002,5 +11105,236 @@ mod tests {
         let mut many = bench.clone();
         many.annotations = vec![bench.annotations[0].clone(); 65];
         assert!(many.validate().unwrap_err().contains("annotation budget"));
+    }
+
+    #[test]
+    fn oblique_curved_mirror_and_surface_footprint_and_overlap() {
+        let mut system = System::default();
+        system.update().unwrap();
+        // 45° curved mirror (f=100) focuses tangential at f*cos(45°)=70.71 mm and sagittal at 141.42 mm.
+        let mut b = bench::example();
+        b.elements.clear();
+        b.connections.clear();
+        b.sources[0].position = [100., 200., 75.];
+        b.sources[0].direction = [1., 0., 0.];
+        b.sources[0].waist = Some(2.0);
+        b.sources[0].waist_offset = Some(0.);
+        b.sources[0].wavelength = 1064.;
+        let mut cm = mount_element("CM1", MIRROR, [300., 200., 75.], [-1., 1., 0.]);
+        cm.kind = Kind::CurvedMirror;
+        cm.focal_length = 100.;
+        let f_t = 100. * std::f64::consts::FRAC_1_SQRT_2;
+        let d_pos = [300., 200. + f_t, 75.];
+        let det = mount_element("D1", DETECTOR, d_pos, [0., -1., 0.]);
+        b.elements.push(cm);
+        b.elements.push(det);
+        b.connections.push(Connection {
+            from: "S1".into(),
+            port: "out".into(),
+            to: "CM1".into(),
+        });
+        b.connections.push(Connection {
+            from: "CM1".into(),
+            port: "reflected".into(),
+            to: "D1".into(),
+        });
+        let report = gaussian_envelope(&b, &system).unwrap();
+        let hits = report["hits"].as_array().unwrap();
+        let cm_hit = hits.iter().find(|h| h["element_id"] == "CM1").unwrap();
+        // 45° incidence stretches in-plane footprint by sqrt(2).
+        let br = cm_hit["beam_radii_mm"].as_array().unwrap();
+        let fp = cm_hit["footprint_radii_mm"].as_array().unwrap();
+        assert!((cm_hit["incidence_deg"].as_f64().unwrap() - 45.).abs() < 1e-6);
+        assert!(
+            (fp[0].as_f64().unwrap() / br[0].as_f64().unwrap() - std::f64::consts::SQRT_2).abs()
+                < 1e-6
+        );
+        assert!((fp[1].as_f64().unwrap() - br[1].as_f64().unwrap()).abs() < 1e-9);
+        // At tangential focus, tangential beam radius is tiny while sagittal is still wide.
+        let det_hit = hits.iter().find(|h| h["element_id"] == "D1").unwrap();
+        let det_br = det_hit["beam_radii_mm"].as_array().unwrap();
+        assert!(det_br[0].as_f64().unwrap() < 0.05);
+        assert!(det_br[1].as_f64().unwrap() > 0.8);
+
+        // Two beams converging at 0° and 60° onto one detector report elliptical overlap & coverage.
+        let mut s2 = b.sources[0].clone();
+        s2.id = "S2".into();
+        let angle = 60_f64.to_radians();
+        s2.position = [
+            d_pos[0] + 100. * angle.sin(),
+            d_pos[1] - 100. * angle.cos(),
+            75.,
+        ];
+        s2.direction = [-angle.sin(), angle.cos(), 0.];
+        s2.waist = Some(3.0);
+        b.sources.push(s2);
+        b.connections.push(Connection {
+            from: "S2".into(),
+            port: "out".into(),
+            to: "D1".into(),
+        });
+        let report2 = gaussian_envelope(&b, &system).unwrap();
+        let overlaps = report2["overlaps"].as_array().unwrap();
+        assert_eq!(overlaps.len(), 1);
+        assert_eq!(overlaps[0]["element_id"], "D1");
+        assert!(overlaps[0]["centroid_separation_mm"].as_f64().unwrap() < 1e-6);
+        // S2 (3 mm waist, 60° oblique -> ~6 mm in-plane radius) covers S1 on D1.
+        assert!(
+            overlaps[0]["first_covers_second"].as_bool().unwrap()
+                || overlaps[0]["second_covers_first"].as_bool().unwrap()
+        );
+    }
+
+    #[test]
+    fn dispersive_thin_lens_slit_coupling_and_lens_solver() {
+        let mut system = System::default();
+        system.update().unwrap();
+
+        // 1. Slit erf transmission analytic checks.
+        let t_2w = gaussian_slit_transmission(1.0, 0.0, 2.0);
+        assert!((t_2w - 0.9544997).abs() < 1e-5);
+        assert!(gaussian_slit_transmission(1.0, 1.0, 2.0) < t_2w);
+        assert!(gaussian_slit_transmission(1.0, 0.0, 20.0) > 0.99999);
+
+        // 2. Dispersive thin lens with N-BK7_SCHOTT shifts focal length cleanly across wavelengths.
+        let mut b = bench::example();
+        b.elements.clear();
+        b.connections.clear();
+        b.sources[0].position = [100., 200., 75.];
+        b.sources[0].direction = [1., 0., 0.];
+        b.sources[0].wavelength = 486.1327; // F-line (shorter than d-line -> higher n -> shorter f)
+        b.sources[0].waist = Some(1.0);
+        b.sources[0].waist_offset = Some(0.);
+        let mut lens = mount_element("L1", LENS, [250., 200., 75.], [1., 0., 0.]);
+        lens.focal_length = 100.;
+        lens.dispersion = Some(bench::LensDispersion {
+            material: "N-BK7_SCHOTT".into(),
+            reference_wavelength_nm: 587.5618,
+        });
+        let f_blue = lens.effective_focal_length(&system, 486.1327).unwrap();
+        let f_ref = lens.effective_focal_length(&system, 587.5618).unwrap();
+        assert!((f_ref - 100.).abs() < 1e-12);
+        assert!(f_blue < 99.5 && f_blue > 97.5, "unexpected f_blue={f_blue}");
+
+        // Slit aperture + spectrometer acceptance F/# on detector.
+        let mut slit = mount_element("SLIT", MASK, [250. + f_blue, 200., 75.], [1., 0., 0.]);
+        slit.regions = vec![bench::Region {
+            port: "pass".into(),
+            shape: bench::RegionShape::Rect {
+                center: [0., 0.],
+                size: [0.04, 10.0],
+            },
+            transmittance: 1.0,
+            normal: None,
+        }];
+        slit.acceptance_f_number = Some(120.0); // Deliberately narrower acceptance cone -> overfill warning
+        let det = mount_element("D1", DETECTOR, [250. + f_blue + 50., 200., 75.], [1., 0., 0.]);
+        b.elements.push(lens);
+        b.elements.push(slit);
+        b.elements.push(det);
+        b.connections.push(Connection {
+            from: "S1".into(),
+            port: "out".into(),
+            to: "L1".into(),
+        });
+        b.connections.push(Connection {
+            from: "L1".into(),
+            port: "out".into(),
+            to: "SLIT".into(),
+        });
+        b.connections.push(Connection {
+            from: "SLIT".into(),
+            port: "pass".into(),
+            to: "D1".into(),
+        });
+
+        let report = check(&b, &system).unwrap();
+        assert_eq!(report.gaussian.couplings.len(), 1);
+        let c = &report.gaussian.couplings[0];
+        assert_eq!(c.element_id, "SLIT");
+        assert!(c.throughput.unwrap() > 0.5 && c.throughput.unwrap() <= 1.0);
+        assert!(report.issues.iter().any(|i| i.code == "f_number_overfill"));
+
+        // 3. Collimation solver places lens at exact far-branch collimation distance.
+        let mut bc = bench::example();
+        bc.elements.clear();
+        bc.connections.clear();
+        bc.sources[0].position = [100., 200., 75.];
+        bc.sources[0].direction = [1., 0., 0.];
+        bc.sources[0].wavelength = 1064.;
+        bc.sources[0].waist = Some(0.05); // z_R ≈ 7.38 mm < f/2 = 50 mm -> exact real far-branch solution!
+        bc.sources[0].waist_offset = Some(0.);
+        let mut lcol = mount_element("LCOL", LENS, [180., 200., 75.], [1., 0., 0.]);
+        lcol.focal_length = 100.;
+        let dcol = mount_element("DCOL", DETECTOR, [500., 200., 75.], [1., 0., 0.]);
+        bc.elements.push(lcol);
+        bc.elements.push(dcol);
+        bc.connections.push(Connection {
+            from: "S1".into(),
+            port: "out".into(),
+            to: "LCOL".into(),
+        });
+        bc.connections.push(Connection {
+            from: "LCOL".into(),
+            port: "out".into(),
+            to: "DCOL".into(),
+        });
+        let solved = solve_lens(
+            &bc,
+            &system,
+            SolveLensRequest {
+                lens_id: "LCOL".into(),
+                mode: SolveLensMode::Collimate,
+                branch: None,
+                axis: SolveLensAxis::Mean,
+                branch_choice: SolveLensBranch::Far,
+                target_element_id: None,
+                target_distance_mm: None,
+            },
+        )
+        .unwrap();
+        assert!(!solved.approximate);
+        let zr = PI * 0.05_f64.powi(2) / 1.064e-3;
+        let expected_d = 0.5 * (100. + (100.0_f64.powi(2) - 4. * zr * zr).sqrt());
+        assert!((solved.solved_distance_mm - expected_d).abs() < 1e-6);
+
+        // 4. focus_at places the waist right onto DCOL.
+        let focused = solve_lens(
+            &bc,
+            &system,
+            SolveLensRequest {
+                lens_id: "LCOL".into(),
+                mode: SolveLensMode::FocusAt,
+                branch: None,
+                axis: SolveLensAxis::Mean,
+                branch_choice: SolveLensBranch::Far,
+                target_element_id: Some("DCOL".into()),
+                target_distance_mm: None,
+            },
+        )
+        .unwrap();
+        assert!(!focused.approximate);
+        assert!(focused.solved_distance_mm > 50. && focused.solved_distance_mm < 350.);
+
+        // 5. Bench wavelength sweep matches single-wavelength check at band endpoints.
+        let sweep = wavelength_sweep(
+            &b,
+            &system,
+            BenchSweepRequest {
+                source_id: "S1".into(),
+                wavelength_min_nm: 486.1327,
+                wavelength_max_nm: 656.2725,
+                samples: 11,
+                target_element_id: Some("SLIT".into()),
+                branch: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(sweep.points.len(), 11);
+        assert_eq!(sweep.reference_index, 5);
+        assert!(sweep.summary.slit_throughput.is_some());
+        assert!(sweep.summary.overfilled_any);
+        let first_t = sweep.points[0].slit_throughput.unwrap();
+        assert!((first_t - c.throughput.unwrap()).abs() < 1e-12);
     }
 }

@@ -14,6 +14,7 @@ import type {
     FiberCoupling,
     FieldCurvature,
     GaussianBeam,
+    GaussianSweep,
     GeometricMtf,
     HistoryCompareResult,
     HistoryList,
@@ -140,6 +141,33 @@ interface ToolMap {
             applied: boolean;
             revision?: number;
         };
+    };
+    bench_solve_lens: {
+        args: {
+            lens_id: string;
+            mode: import('./bench').SolveLensMode;
+            branch?: string;
+            axis?: import('./bench').SolveLensAxis;
+            branch_choice?: import('./bench').SolveLensBranch;
+            target_element_id?: string;
+            target_distance_mm?: number;
+            bench?: import('./bench').BenchInput;
+            apply?: boolean;
+            revision?: number;
+        };
+        result: import('./bench').BenchSolveLensResult;
+    };
+    bench_wavelength_sweep: {
+        args: {
+            source_id: string;
+            wavelength_min_nm: number;
+            wavelength_max_nm: number;
+            samples?: number;
+            target_element_id?: string;
+            branch?: string;
+            bench?: import('./bench').BenchInput;
+        };
+        result: import('./bench').BenchWavelengthSweep;
     };
     /** Reads stage, path, assertion and lab diagnostics from a single revisioned calculation. */
     bench_lab_check: {
@@ -312,12 +340,43 @@ interface ToolMap {
         result: DiffractionMtf;
     };
     gaussian_beam: {
-        args: WavelengthArgs & { waist: number; waist_z?: number };
+        args: WavelengthArgs & {
+            waist: number;
+            waist_z?: number;
+            waist_x?: number;
+            waist_z_x?: number;
+        };
         result: GaussianBeam;
     };
     fiber_coupling: {
-        args: WavelengthArgs & { waist: number; waist_z?: number; mode_field_diameter: number };
+        args: WavelengthArgs & {
+            waist: number;
+            waist_z?: number;
+            waist_x?: number;
+            waist_z_x?: number;
+            mode_field_diameter: number;
+            offset_mm?: number;
+            offset_x_mm?: number;
+            offset_y_mm?: number;
+            acceptance_na?: number;
+        };
         result: FiberCoupling;
+    };
+    gaussian_sweep: {
+        args: {
+            wavelength_min_nm: number;
+            wavelength_max_nm: number;
+            samples?: number;
+            waist: number;
+            waist_z?: number;
+            waist_x?: number;
+            waist_z_x?: number;
+            mode_field_diameter?: number;
+            slit_width_mm?: number;
+            offset_mm?: number;
+            acceptance_na?: number;
+        };
+        result: GaussianSweep;
     };
     design_summary: { args: NoArgs; result: Record<string, unknown> };
     optimize: {

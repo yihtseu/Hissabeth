@@ -6,7 +6,14 @@
  * face from a fixed light, and paints primitives far to near, so plain SVG
  * polygons read as solid hardware without a WebGL context.
  */
-import { benchRotate, type BenchElement, type BenchSource, type Vec3 } from './bench';
+import {
+    benchRotate,
+    type Bench,
+    type BenchElement,
+    type BenchSegment,
+    type BenchSource,
+    type Vec3,
+} from './bench';
 
 type Rgb = [number, number, number];
 interface Face {
@@ -181,10 +188,55 @@ function lensProfile(r: number, focal: number, plano: boolean): [number, number]
     return [...side(-1, plano), ...side(1, false)];
 }
 
+const ONE_SIDED: ReadonlySet<BenchElement['kind']> = new Set([
+    'mirror',
+    'curved_mirror',
+    'detector',
+    'blocker',
+]);
+
+/**
+ * Which side of an element the light arrives from: `-1` when the dominant
+ * incoming ray travels along the element's +X normal (so a one-sided optic's
+ * active face flips 180° around local Z to face the beam), else `1`.
+ * Matches `bench_layout3d.rs::lit_side`, falling back to nominal connections
+ * when no traced segment currently strikes the element.
+ */
+export function litSide(
+    e: BenchElement,
+    segments?: readonly BenchSegment[],
+    bench?: Pick<Bench, 'sources' | 'elements' | 'connections'>,
+): 1 | -1 {
+    const normal = benchRotate([1, 0, 0], e.rotation ?? [0, 0, 0]);
+    if (segments?.length) {
+        let best: BenchSegment | null = null;
+        for (const s of segments) {
+            if (s.status !== 'substrate' && s.element === e.id) {
+                if (!best || s.power > best.power) best = s;
+            }
+        }
+        if (best) {
+            return dot(sub(best.to, best.from), normal) > 0 ? -1 : 1;
+        }
+    }
+    if (bench) {
+        const link = bench.connections.find((c) => c.to === e.id);
+        if (link) {
+            const origin =
+                bench.sources.find((s) => s.id === link.from)?.position ??
+                bench.elements.find((el) => el.id === link.from)?.position;
+            if (origin) {
+                return dot(sub(e.position, origin), normal) > 0 ? -1 : 1;
+            }
+        }
+    }
+    return 1;
+}
+
 /** Map from element-local coordinates (x along the optic normal) to world. */
-function frameOf(e: BenchElement): (v: Vec3) => Vec3 {
+function frameOf(e: BenchElement, side: 1 | -1 = 1): (v: Vec3) => Vec3 {
     const rotation = e.rotation ?? [0, 0, 0];
-    return (v) => add(e.position, benchRotate(v, rotation));
+    return (v) => add(e.position, benchRotate([v[0] * side, v[1] * side, v[2]], rotation));
 }
 
 /** Pedestal under a part: base plate, post holder and post, up to `top` (world z). */
@@ -239,9 +291,10 @@ const WAVE: Record<string, Rgb> = {
 };
 
 /** Shaded primitives of one bench element, its pedestal included. */
-function elementPrims(e: BenchElement, tableZ: number): Prim[] {
+function elementPrims(e: BenchElement, tableZ: number, side: 1 | -1 = 1): Prim[] {
     const r = Math.max(2, e.body_radius);
-    const at = frameOf(e);
+    const flip: 1 | -1 = !e.substrate && ONE_SIDED.has(e.kind) ? side : 1;
+    const at = frameOf(e, flip);
     const p = (x: number, y = 0, z = 0) => at([x, y, z]);
     const axisX = sub(p(1), p(0));
     const axisY = sub(p(0, 1), p(0));
@@ -535,8 +588,13 @@ function paint(prims: Prim[], view: SolidView): SolidFace[] {
 }
 
 /** Painted faces of an element and its pedestal, far to near. */
-export function elementSolid(e: BenchElement, tableZ: number, view: SolidView): SolidFace[] {
-    return paint(elementPrims(e, tableZ), view);
+export function elementSolid(
+    e: BenchElement,
+    tableZ: number,
+    view: SolidView,
+    side: 1 | -1 = 1,
+): SolidFace[] {
+    return paint(elementPrims(e, tableZ, side), view);
 }
 /** Painted faces of a laser head, far to near. */
 export function sourceSolid(s: BenchSource, tableZ: number, view: SolidView): SolidFace[] {

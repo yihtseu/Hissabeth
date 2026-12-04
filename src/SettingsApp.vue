@@ -395,6 +395,19 @@ void detect();
                         </template>
                         <template v-if="id === 'display'">
                             <p class="note">{{ tr('settings.decimalsHelp') }}</p>
+                            <label
+                                >{{ tr('settings.spectralUnit') }}
+                                <select
+                                    :aria-label="tr('settings.spectralUnit')"
+                                    v-model="draft.display.spectralUnit"
+                                >
+                                    <option value="nm">{{ tr('settings.spectralUnitNm') }}</option>
+                                    <option value="um">{{ tr('settings.spectralUnitUm') }}</option>
+                                    <option value="cm-1">
+                                        {{ tr('settings.spectralUnitCm1') }}
+                                    </option>
+                                </select>
+                            </label>
                             <label class="check"
                                 ><input v-model="draft.display.layoutRayArrows" type="checkbox" />{{
                                     tr('settings.layoutRayArrows')

@@ -24,6 +24,8 @@ import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { callTool, errorMessage, inDesktop, settleArtifact } from '../api';
 import { tr } from '../i18n';
+import { nmToSpectral, spectralToNm, spectralUnitLabel } from '../spectral';
+import { usePreferencesStore } from '../stores/preferences';
 import {
     benchPorts,
     benchElementPorts,
@@ -46,7 +48,7 @@ import {
     pendingValue,
     supplyPending,
 } from '../bench';
-import { elementSolid, sourceSolid, tableEdges, towardViewer } from '../bench3d';
+import { elementSolid, litSide, sourceSolid, tableEdges, towardViewer } from '../bench3d';
 import { profileCurve } from '../profile';
 import { useStageHeight } from '../composables/useStageHeight';
 import { canonicalJson, clone } from '../validation';
@@ -56,6 +58,19 @@ import BenchLabPanel from './BenchLabPanel.vue';
 import BenchElementForms from './BenchElementForms.vue';
 import BenchCollections from './BenchCollections.vue';
 import type { OpticalSystem, Paraxial } from '../types';
+
+const preferences = usePreferencesStore();
+const spectralUnit = computed(() => preferences.preferences.display.spectralUnit);
+const sweepOverlay = ref<{ active: [Vec3, Vec3][]; reference: [Vec3, Vec3][] } | null>(null);
+function readSpectralNm(event: Event, fallbackNm: number): number {
+    const raw = (event.target as HTMLInputElement).valueAsNumber;
+    const nm = spectralToNm(raw, spectralUnit.value);
+    return Number.isFinite(nm) && nm > 0 ? Number(nm.toPrecision(10)) : fallbackNm;
+}
+function displaySpectral(nm: number): number {
+    const v = nmToSpectral(nm, spectralUnit.value);
+    return Number.isFinite(v) ? Number(v.toPrecision(8)) : nm;
+}
 
 const props = defineProps<{
     system: OpticalSystem;
@@ -945,7 +960,10 @@ const solids = computed(() => {
     const out = new Map<string, ReturnType<typeof elementSolid>>();
     if (!b || props.mode !== '3d') return out;
     const z = b.origin[2];
-    for (const e of b.elements) out.set(e.id, elementSolid(e, z, solidView.value));
+    const segs = trace.value?.segments;
+    for (const e of b.elements) {
+        out.set(e.id, elementSolid(e, z, solidView.value, litSide(e, segs, b)));
+    }
     for (const s of b.sources) out.set(s.id, sourceSolid(s, z, solidView.value));
     return out;
 });
@@ -1811,6 +1829,27 @@ defineExpose({ saveBench, discardBench, locate });
                             :points="poly"
                             class="bench-gaussian"
                         />
+                        <!-- Scrubbed wavelength sweep overlay (reference dashed + active solid) -->
+                        <g v-if="sweepOverlay" class="sweep-overlay">
+                            <line
+                                v-for="(seg, si) in sweepOverlay.reference"
+                                :key="'sref' + si"
+                                :x1="flat([seg[0][0], seg[0][1]])[0]"
+                                :y1="flat([seg[0][0], seg[0][1]])[1]"
+                                :x2="flat([seg[1][0], seg[1][1]])[0]"
+                                :y2="flat([seg[1][0], seg[1][1]])[1]"
+                                class="bench-sweep-ref"
+                            />
+                            <line
+                                v-for="(seg, si) in sweepOverlay.active"
+                                :key="'sact' + si"
+                                :x1="flat([seg[0][0], seg[0][1]])[0]"
+                                :y1="flat([seg[0][0], seg[0][1]])[1]"
+                                :x2="flat([seg[1][0], seg[1][1]])[0]"
+                                :y2="flat([seg[1][0], seg[1][1]])[1]"
+                                class="bench-sweep-active"
+                            />
+                        </g>
                         <g v-if="plan" class="plan-beams" :data-revision="plan.revision">
                             <template v-for="(beam, i) in planBeams" :key="'beam' + i">
                                 <line
@@ -2567,16 +2606,82 @@ defineExpose({ saveBench, discardBench, locate });
 
                         <template v-else>
                             <label>
-                                λ (nm)
+                                λ ({{ spectralUnitLabel(spectralUnit) }})
                                 <input
                                     type="number"
-                                    step="1"
-                                    :value="entity.wavelength"
+                                    step="any"
+                                    :value="displaySpectral(entity.wavelength)"
                                     @change="
-                                        entity.wavelength = readNumber($event, entity.wavelength);
+                                        entity.wavelength = readSpectralNm(
+                                            $event,
+                                            entity.wavelength,
+                                        );
                                         schedulePreview();
                                     "
                                 />
+                            </label>
+                            <label>
+                                {{ tr('sweep.sweepBand') }} ({{ spectralUnitLabel(spectralUnit) }})
+                                <span class="band-pair">
+                                    <input
+                                        type="number"
+                                        step="any"
+                                        :placeholder="tr('sweep.bandMin')"
+                                        :value="
+                                            entity.sweep_band_nm
+                                                ? displaySpectral(entity.sweep_band_nm[0])
+                                                : ''
+                                        "
+                                        @change="
+                                            const raw = (
+                                                $event.target as HTMLInputElement
+                                            ).value.trim();
+                                            if (raw === '') {
+                                                entity.sweep_band_nm = null;
+                                            } else {
+                                                const nm = readSpectralNm(
+                                                    $event,
+                                                    entity.wavelength,
+                                                );
+                                                const other =
+                                                    entity.sweep_band_nm?.[1] ??
+                                                    entity.wavelength * 1.1;
+                                                entity.sweep_band_nm =
+                                                    nm < other ? [nm, other] : [other, nm];
+                                            }
+                                            schedulePreview();
+                                        "
+                                    />
+                                    <input
+                                        type="number"
+                                        step="any"
+                                        :placeholder="tr('sweep.bandMax')"
+                                        :value="
+                                            entity.sweep_band_nm
+                                                ? displaySpectral(entity.sweep_band_nm[1])
+                                                : ''
+                                        "
+                                        @change="
+                                            const raw = (
+                                                $event.target as HTMLInputElement
+                                            ).value.trim();
+                                            if (raw === '') {
+                                                entity.sweep_band_nm = null;
+                                            } else {
+                                                const nm = readSpectralNm(
+                                                    $event,
+                                                    entity.wavelength,
+                                                );
+                                                const other =
+                                                    entity.sweep_band_nm?.[0] ??
+                                                    entity.wavelength * 0.9;
+                                                entity.sweep_band_nm =
+                                                    other < nm ? [other, nm] : [nm, other];
+                                            }
+                                            schedulePreview();
+                                        "
+                                    />
+                                </span>
                             </label>
                             <label>
                                 {{ tr('bench.autoDirection') }}
@@ -2600,6 +2705,24 @@ defineExpose({ saveBench, discardBench, locate });
                                     :value="entity.waist ?? entity.beam_radius"
                                     @change="
                                         entity.waist = readNumber($event, entity.waist);
+                                        schedulePreview();
+                                    "
+                                />
+                            </label>
+                            <label>
+                                {{ tr('benchLab.waistV') }}
+                                <input
+                                    type="number"
+                                    step="0.1"
+                                    min="0.01"
+                                    :placeholder="String(entity.waist ?? entity.beam_radius)"
+                                    :value="entity.waist_v ?? ''"
+                                    @change="
+                                        const raw = (
+                                            $event.target as HTMLInputElement
+                                        ).value.trim();
+                                        entity.waist_v =
+                                            raw === '' ? null : readNumber($event, entity.waist_v);
                                         schedulePreview();
                                     "
                                 />
@@ -2694,6 +2817,7 @@ defineExpose({ saveBench, discardBench, locate });
                 :lab-stale="labStale"
                 :lab-error="labError"
                 @select="selected = $event"
+                @scrub-segments="sweepOverlay = $event"
                 @add-from-catalog="addFromCatalog"
                 @add-beam-dump="addBeamDumpAt"
                 @refresh-lab="runLabCheck"
@@ -2906,6 +3030,23 @@ defineExpose({ saveBench, discardBench, locate });
     fill: var(--accent);
     opacity: 0.16;
     pointer-events: none;
+}
+.bench-sweep-ref {
+    stroke: var(--muted);
+    stroke-width: 1.4;
+    stroke-dasharray: 4 3;
+    opacity: 0.8;
+    pointer-events: none;
+}
+.bench-sweep-active {
+    stroke: var(--accent);
+    stroke-width: 2.2;
+    pointer-events: none;
+}
+.band-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
 }
 .bench-ray {
     fill: none;

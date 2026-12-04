@@ -721,7 +721,25 @@ impl System {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParaxialAxis {
+    X,
+    Y,
+}
+
+impl System {
     pub fn matrix(&self, w: f64, start: usize, end: usize) -> Result<(Matrix, f64), String> {
+        self.matrix_axis(w, start, end, ParaxialAxis::Y)
+    }
+    pub fn matrix_axis(
+        &self,
+        w: f64,
+        start: usize,
+        end: usize,
+        axis: ParaxialAxis,
+    ) -> Result<(Matrix, f64), String> {
         if start > end || end > self.surfaces.len() {
             return Err("Invalid matrix surface range".into());
         }
@@ -731,7 +749,7 @@ impl System {
         let mut n = self.paraxial_index_before(start, w)?;
         for i in start..end {
             let s = &self.surfaces[i];
-            let (next, power) = self.paraxial_step(s, n, w)?;
+            let (next, power) = self.paraxial_step_axis(s, n, w, axis)?;
             matrix.refract(power);
             n = next;
             if i + 1 < end {
@@ -741,17 +759,33 @@ impl System {
         Ok((matrix, n))
     }
     fn paraxial_step(&self, surface: &Surface, n: f64, w: f64) -> Result<(f64, f64), String> {
+        self.paraxial_step_axis(surface, n, w, ParaxialAxis::Y)
+    }
+    fn paraxial_step_axis(
+        &self,
+        surface: &Surface,
+        n: f64,
+        w: f64,
+        axis: ParaxialAxis,
+    ) -> Result<(f64, f64), String> {
         let next = match surface.interaction {
             Interaction::Refract => n.signum() * self.material_index(&surface.material, w)?,
             Interaction::Reflect => -n,
             Interaction::Dummy => n,
         };
+        let radius = match axis {
+            ParaxialAxis::Y => surface.radius,
+            ParaxialAxis::X => surface
+                .toroid
+                .as_ref()
+                .map_or(surface.radius, |t| t.revolution),
+        };
         Ok((
             next,
-            if surface.radius == 0. {
+            if radius == 0. {
                 0.
             } else {
-                (next - n) / surface.radius
+                (next - n) / radius
             },
         ))
     }

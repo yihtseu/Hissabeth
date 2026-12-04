@@ -36,12 +36,17 @@ pub struct Workspace {
     pub navigator_size: f64,
     pub dock_size: f64,
 }
+fn default_spectral_unit() -> String {
+    "nm".into()
+}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Display {
     pub decimals: u8,
     pub layout_ray_arrows: bool,
     pub plot_grid: bool,
+    #[serde(default = "default_spectral_unit")]
+    pub spectral_unit: String,
 }
 fn default_compute_backend() -> String {
     "auto".into()
@@ -98,6 +103,7 @@ impl Default for Preferences {
                 decimals: 4,
                 layout_ray_arrows: true,
                 plot_grid: true,
+                spectral_unit: default_spectral_unit(),
             },
             analysis: Analysis {
                 sampling_kind: "grid".into(),
@@ -160,6 +166,11 @@ impl Preferences {
                 "Agent connections",
             ],
             "default view",
+        )?;
+        choice(
+            &self.display.spectral_unit,
+            &["nm", "um", "cm-1"],
+            "spectral unit",
         )?;
         choice(
             &self.analysis.sampling_kind,
@@ -356,9 +367,17 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("computeBackend");
+        legacy["display"]
+            .as_object_mut()
+            .unwrap()
+            .remove("spectralUnit");
         let parsed: Preferences = serde_json::from_value(legacy).unwrap();
         assert_eq!(parsed.analysis.compute_backend, "auto");
+        assert_eq!(parsed.display.spectral_unit, "nm");
         parsed.validate().unwrap();
+        let mut bad_unit = defaults.clone();
+        bad_unit.display.spectral_unit = "ghz".into();
+        assert!(bad_unit.validate().is_err());
         let mut object = original;
         object["agents"]["targets"] = json!(["unknown"]);
         assert!(serde_json::from_value::<Preferences>(object).is_err());

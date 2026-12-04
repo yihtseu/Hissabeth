@@ -20,9 +20,22 @@ const props = withDefaults(
         includeZero?: boolean;
         /** x positions of samples that failed; drawn as red markers on the x axis. */
         invalidX?: number[];
+        /** Optional highlighted x coordinate (e.g. active sweep cursor). */
+        activeX?: number;
+        /** When true, clicking or dragging across the plot emits `selectX`. */
+        interactive?: boolean;
     }>(),
-    { yMin: undefined, yMax: undefined, includeZero: false, invalidX: () => [] },
+    {
+        yMin: undefined,
+        yMax: undefined,
+        includeZero: false,
+        invalidX: () => [],
+        activeX: undefined,
+        interactive: false,
+    },
 );
+
+const emit = defineEmits<{ selectX: [value: number] }>();
 
 const holder = ref<HTMLElement>();
 let plot: uPlot | undefined;
@@ -49,6 +62,25 @@ const summary = computed(() => {
     });
 });
 
+function resolveColor(color: string): string {
+    const m = /^var\(\s*(--[^,\s)]+)/.exec(color.trim());
+    return m ? plotColor(m[1]!) || color : color;
+}
+
+function fmtTick(v: number, splits: number[]): string {
+    if (!Number.isFinite(v)) return '';
+    if (splits.length >= 2) {
+        const span = Math.abs(splits[splits.length - 1]! - splits[0]!);
+        const maxAbs = Math.max(Math.abs(splits[0]!), Math.abs(splits[splits.length - 1]!), 1e-12);
+        if (span > 0 && span / maxAbs < 0.05) {
+            const step = span / (splits.length - 1);
+            const decimals = Math.min(6, Math.max(1, Math.ceil(-Math.log10(step)) + 1));
+            return Number(v.toFixed(decimals)).toString();
+        }
+    }
+    return fmt(v);
+}
+
 function build(): void {
     plot?.destroy();
     plot = undefined;
@@ -59,10 +91,11 @@ function build(): void {
         ? { stroke: plotColor('--grid'), width: 1 }
         : { show: false };
     const width = el.clientWidth || 900;
+    const height = Math.min(280, Math.max(200, Math.round(width * 0.28)));
     plot = new uPlot(
         {
             width,
-            height: Math.round((width * 340) / 900),
+            height,
             legend: { show: false },
             cursor: { show: false },
             scales: {
@@ -104,20 +137,20 @@ function build(): void {
                     stroke: ink,
                     label: props.xLabel,
                     grid,
-                    values: (_u, splits) => splits.map((v) => fmt(v)),
+                    values: (_u, splits) => splits.map((v) => fmtTick(v, splits)),
                 },
                 {
                     stroke: ink,
                     label: props.yLabel,
                     size: 70,
                     grid,
-                    values: (_u, splits) => splits.map((v) => fmt(v)),
+                    values: (_u, splits) => splits.map((v) => fmtTick(v, splits)),
                 },
             ],
             series: [
                 {},
                 ...props.series.map((s): uPlot.Series => ({
-                    stroke: s.color,
+                    stroke: resolveColor(s.color),
                     width: 2.2,
                     dash: s.dashed ? [6, 4] : undefined,
                     spanGaps: false,
@@ -152,6 +185,44 @@ function build(): void {
                                 ctx.fill();
                             }
                         }
+                        if (props.activeX !== undefined && Number.isFinite(props.activeX)) {
+                            const cx = u.valToPos(props.activeX, 'x', true);
+                            if (cx >= u.bbox.left && cx <= u.bbox.left + u.bbox.width) {
+                                ctx.save();
+                                ctx.strokeStyle = plotColor('--accent') || ink;
+                                ctx.lineWidth = 1.4;
+                                ctx.setLineDash([4, 3]);
+                                ctx.beginPath();
+                                ctx.moveTo(cx, u.bbox.top);
+                                ctx.lineTo(cx, u.bbox.top + u.bbox.height);
+                                ctx.stroke();
+                                ctx.setLineDash([]);
+                                const xs = data.value[0] ?? [];
+                                let nearest = -1;
+                                let bestDist = Infinity;
+                                for (let i = 0; i < xs.length; i++) {
+                                    const d = Math.abs(xs[i]! - props.activeX);
+                                    if (d < bestDist) {
+                                        bestDist = d;
+                                        nearest = i;
+                                    }
+                                }
+                                if (nearest >= 0) {
+                                    for (let s = 0; s < props.series.length; s++) {
+                                        const col = data.value[s + 1];
+                                        const yv = col ? col[nearest] : null;
+                                        if (yv != null && Number.isFinite(yv)) {
+                                            const cy = u.valToPos(yv, 'y', true);
+                                            ctx.fillStyle = resolveColor(props.series[s]!.color);
+                                            ctx.beginPath();
+                                            ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
+                                            ctx.fill();
+                                        }
+                                    }
+                                }
+                                ctx.restore();
+                            }
+                        }
                     },
                 ],
             },
@@ -159,6 +230,31 @@ function build(): void {
         data.value,
         el,
     );
+    if (props.interactive && plot) {
+        const u = plot;
+        const over = u.over;
+        over.style.cursor = 'crosshair';
+        const pick = (ev: PointerEvent) => {
+            const rect = over.getBoundingClientRect();
+            const val = u.posToVal(ev.clientX - rect.left, 'x');
+            if (Number.isFinite(val)) emit('selectX', val);
+        };
+        let dragging = false;
+        over.addEventListener('pointerdown', (ev) => {
+            dragging = true;
+            over.setPointerCapture(ev.pointerId);
+            pick(ev);
+        });
+        over.addEventListener('pointermove', (ev) => {
+            if (dragging) pick(ev);
+        });
+        over.addEventListener('pointerup', () => {
+            dragging = false;
+        });
+        over.addEventListener('pointercancel', () => {
+            dragging = false;
+        });
+    }
 }
 
 onMounted(build);
@@ -175,13 +271,25 @@ watch(
         props.yMin,
         props.yMax,
         props.includeZero,
+        props.interactive,
     ],
     build,
     { deep: true },
 );
+watch(
+    () => props.activeX,
+    () => {
+        plot?.redraw(false);
+    },
+);
 useResizeObserver(holder, () => {
     const width = holder.value?.clientWidth;
-    if (plot && width) plot.setSize({ width, height: Math.round((width * 340) / 900) });
+    if (plot && width) {
+        plot.setSize({
+            width,
+            height: Math.min(280, Math.max(200, Math.round(width * 0.28))),
+        });
+    }
 });
 usePlotAppearance(build);
 </script>
@@ -201,3 +309,19 @@ usePlotAppearance(build);
         </ul>
     </figure>
 </template>
+
+<style scoped>
+.chart-plot {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--plot);
+    overflow: hidden;
+}
+.chart-plot :deep(canvas) {
+    max-width: none;
+    aspect-ratio: auto;
+    image-rendering: auto;
+    border: none;
+}
+</style>

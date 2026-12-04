@@ -610,6 +610,81 @@ pub(super) fn bench_template(
     })
 }
 
+pub(super) fn bench_wavelength_sweep(
+    target: &Target<'_>,
+    args: p::BenchWavelengthSweep,
+) -> Result<Revisioned<bench_lab::BenchWavelengthSweep>, String> {
+    target.system(|system, revision| {
+        let scene = selected(system, &args.bench)?;
+        let data = bench_lab::wavelength_sweep(
+            scene,
+            &system.resolved()?,
+            bench_lab::BenchSweepRequest {
+                source_id: args.source_id.clone(),
+                wavelength_min_nm: args.wavelength_min_nm,
+                wavelength_max_nm: args.wavelength_max_nm,
+                samples: args.samples.unwrap_or(61),
+                target_element_id: args.target_element_id.clone(),
+                branch: args.branch.clone(),
+            },
+        )?;
+        Ok(Revisioned { revision, data })
+    })
+}
+
+pub(super) fn bench_solve_lens(
+    target: Target<'_>,
+    args: p::BenchSolveLens,
+) -> Result<Preview<bench_lab::SolveLensResult>, String> {
+    let solve = |scene: &bench::Bench, system: &System| {
+        bench_lab::solve_lens(
+            scene,
+            system,
+            bench_lab::SolveLensRequest {
+                lens_id: args.lens_id.clone(),
+                mode: args.mode,
+                branch: args.branch.clone(),
+                axis: args.axis.unwrap_or(bench_lab::SolveLensAxis::Mean),
+                branch_choice: args.branch_choice.unwrap_or(bench_lab::SolveLensBranch::Far),
+                target_element_id: args.target_element_id.clone(),
+                target_distance_mm: args.target_distance_mm,
+            },
+        )
+    };
+    if args.apply == Some(true) {
+        let revision = args.revision.ok_or("Missing arguments.revision")?;
+        return target.edit(revision, |e| {
+            let data = solve(selected(&e.system, &args.bench)?, &e.system)?;
+            let revision = if data.ok {
+                save_bench(e, &data.bench, revision, "bench_solve_lens")?
+            } else {
+                revision
+            };
+            Ok(Preview {
+                applied: data.ok,
+                revision: Some(revision),
+                data,
+            })
+        });
+    }
+    if let Some(scene) = args.bench {
+        target.standalone()?;
+        let data = target.system(|system, _| solve(&scene, system))?;
+        return Ok(Preview {
+            applied: false,
+            revision: None,
+            data,
+        });
+    }
+    target.system(|s, r| {
+        Ok(Preview {
+            applied: false,
+            revision: Some(r),
+            data: solve(selected(s, &None)?, s)?,
+        })
+    })
+}
+
 pub(super) fn bench_auto_aim(
     target: Target<'_>,
     args: p::BenchAutoAim,
@@ -1375,11 +1450,37 @@ pub(super) fn gaussian_beam(
     args: p::GaussianBeam,
 ) -> Result<Revisioned<gaussian::GaussianBeam>, String> {
     analysis(target, |s| {
-        gaussian::gaussian_beam_report(
+        gaussian::gaussian_beam_report_elliptical(
             &s.resolved()?,
             args.wavelength.unwrap_or(s.reference()),
             args.waist,
             args.waist_z.unwrap_or(0.),
+            args.waist_x,
+            args.waist_z_x,
+        )
+    })
+}
+
+pub(super) fn gaussian_sweep(
+    target: &Target<'_>,
+    args: p::GaussianSweep,
+) -> Result<Revisioned<gaussian::GaussianSweep>, String> {
+    analysis(target, |s| {
+        gaussian::gaussian_sweep_report(
+            &s.resolved()?,
+            gaussian::GaussianSweepRequest {
+                wavelength_min_nm: args.wavelength_min_nm,
+                wavelength_max_nm: args.wavelength_max_nm,
+                samples: args.samples.unwrap_or(81),
+                waist: args.waist,
+                waist_z: args.waist_z.unwrap_or(0.),
+                waist_x: args.waist_x,
+                waist_z_x: args.waist_z_x,
+                mode_field_diameter: args.mode_field_diameter,
+                slit_width_mm: args.slit_width_mm,
+                offset_mm: args.offset_mm.unwrap_or(0.),
+                acceptance_na: args.acceptance_na,
+            },
         )
     })
 }
@@ -1389,12 +1490,20 @@ pub(super) fn fiber_coupling(
     args: p::FiberCoupling,
 ) -> Result<Revisioned<gaussian::FiberCoupling>, String> {
     analysis(target, |s| {
-        gaussian::fiber_coupling_report(
+        gaussian::fiber_coupling_report_with_options(
             &s.resolved()?,
             args.wavelength.unwrap_or(s.reference()),
             args.waist,
             args.waist_z.unwrap_or(0.),
             args.mode_field_diameter,
+            gaussian::FiberCouplingOptions {
+                waist_x: args.waist_x,
+                waist_z_x: args.waist_z_x,
+                offset_mm: args.offset_mm.unwrap_or(0.),
+                offset_x_mm: args.offset_x_mm,
+                offset_y_mm: args.offset_y_mm,
+                acceptance_na: args.acceptance_na,
+            },
         )
     })
 }

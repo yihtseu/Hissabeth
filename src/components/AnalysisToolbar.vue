@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { tr } from '../i18n';
+import { formatSpectral } from '../spectral';
+import { usePreferencesStore } from '../stores/preferences';
 import type { OpticalSystem, PupilSampling } from '../types';
 import type { SpectralMode } from '../sampling';
 import { fieldLabel } from '../validation';
@@ -35,6 +38,8 @@ function onSpectral(e: Event): void {
     const v = (e.target as HTMLSelectElement).value;
     if (v === 'mono' || v === 'poly') emit('update:spectralMode', v);
 }
+const preferences = usePreferencesStore();
+const spectralUnit = computed(() => preferences.preferences.display.spectralUnit);
 const showWavelength = () =>
     props.wavelengthIndex !== undefined &&
     (props.spectralMode === undefined || props.spectralMode === 'mono');
@@ -80,7 +85,7 @@ const showWavelength = () =>
                     "
                 >
                     <option v-for="(w, i) in system.wavelengths" :key="i" :value="i">
-                        {{ i + 1 }}: {{ w.value }} nm
+                        {{ i + 1 }}: {{ formatSpectral(w.value, spectralUnit) }}
                     </option>
                 </select>
             </label>

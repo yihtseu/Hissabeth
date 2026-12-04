@@ -2,6 +2,7 @@
 import { tr } from '../i18n';
 import { usePreferencesStore } from '../stores/preferences';
 import { samplingPreset } from '../preferences';
+import { formatSpectralRange } from '../spectral';
 import { computed, nextTick, ref, watch } from 'vue';
 import { callTool, errorMessage } from '../api';
 import { checkRevision, savedSystemChanged } from '../provenance';
@@ -47,10 +48,16 @@ interface Params {
     /** Field curvature only: sweep samples and the optional endpoint (omitted means +Y at the largest field). */
     curvatureSamples: number;
     fieldEnd: [number, number] | undefined;
-    /** Gaussian tools only: input 1/e² waist radius in mm, its global z, and the fiber mode field diameter. */
+    /** Gaussian tools only: input 1/e² waist radius in mm, its global z, optional elliptical X waist, and fiber/slit sweep options. */
     waist: number;
     waistZ: number;
+    waistX?: number;
+    waistZX?: number;
     mfd: number;
+    offsetMm: number;
+    acceptanceNa?: number;
+    slitWidthMm?: number;
+    sweepSamples: number;
 }
 interface Def {
     id: AnalysisKind;
@@ -418,6 +425,8 @@ const DEFS: Def[] = [
                 wavelength: p.wavelength,
                 waist: p.waist,
                 waist_z: p.waistZ,
+                ...(p.waistX !== undefined ? { waist_x: p.waistX } : {}),
+                ...(p.waistZX !== undefined ? { waist_z_x: p.waistZX } : {}),
             }),
         }),
     },
@@ -440,7 +449,42 @@ const DEFS: Def[] = [
                 wavelength: p.wavelength,
                 waist: p.waist,
                 waist_z: p.waistZ,
+                ...(p.waistX !== undefined ? { waist_x: p.waistX } : {}),
+                ...(p.waistZX !== undefined ? { waist_z_x: p.waistZX } : {}),
                 mode_field_diameter: p.mfd,
+                offset_mm: p.offsetMm,
+                ...(p.acceptanceNa !== undefined ? { acceptance_na: p.acceptanceNa } : {}),
+            }),
+        }),
+    },
+    {
+        id: 'gaussian_sweep',
+        get label() {
+            return tr('analysis.defs.gaussian_sweep.label');
+        },
+        get help() {
+            return tr('analysis.defs.gaussian_sweep.help');
+        },
+        field: false,
+        wavelength: false,
+        range: true,
+        get sampling() {
+            return tr('analysis.gaussianDesc');
+        },
+        run: async (p) => ({
+            kind: 'gaussian_sweep',
+            data: await callTool('gaussian_sweep', {
+                wavelength_min_nm: p.lower,
+                wavelength_max_nm: p.upper,
+                samples: p.sweepSamples,
+                waist: p.waist,
+                waist_z: p.waistZ,
+                ...(p.waistX !== undefined ? { waist_x: p.waistX } : {}),
+                ...(p.waistZX !== undefined ? { waist_z_x: p.waistZX } : {}),
+                ...(p.mfd > 0 ? { mode_field_diameter: p.mfd } : {}),
+                ...(p.slitWidthMm !== undefined ? { slit_width_mm: p.slitWidthMm } : {}),
+                offset_mm: p.offsetMm,
+                ...(p.acceptanceNa !== undefined ? { acceptance_na: p.acceptanceNa } : {}),
             }),
         }),
     },
@@ -474,7 +518,7 @@ const CATEGORIES: { id: CategoryId; kinds: AnalysisKind[] }[] = [
             'huygens_mtf',
         ],
     },
-    { id: 'gaussian', kinds: ['gaussian_beam', 'fiber_coupling'] },
+    { id: 'gaussian', kinds: ['gaussian_beam', 'fiber_coupling', 'gaussian_sweep'] },
 ];
 const KIND_CATEGORY = new Map<AnalysisKind, CategoryId>(
     CATEGORIES.flatMap((c) => c.kinds.map((k) => [k, c.id])),
@@ -497,9 +541,50 @@ const samplesText = ref(String(curvatureSamples.value));
 /** Gaussian beam inputs (mm); kept across kinds, validated before any request. */
 const gaussianWaist = ref(1);
 const gaussianWaistZ = ref(0);
+const gaussianWaistXText = ref('');
+const gaussianWaistZXText = ref('');
+const parsedWaistX = computed(() => {
+    const t = gaussianWaistXText.value.trim();
+    if (!t) return { valid: true, value: undefined as number | undefined };
+    const n = Number(t);
+    return Number.isFinite(n) && n > 0 && n <= 1000
+        ? { valid: true, value: n }
+        : { valid: false, value: undefined as number | undefined };
+});
+const parsedWaistZX = computed(() => {
+    const t = gaussianWaistZXText.value.trim();
+    if (!t) return { valid: true, value: undefined as number | undefined };
+    const n = Number(t);
+    return Number.isFinite(n) && Math.abs(n) <= 1e9
+        ? { valid: true, value: n }
+        : { valid: false, value: undefined as number | undefined };
+});
 const fiberMfd = ref(0.02);
+const fiberOffsetMm = ref(0);
+const fiberAcceptanceNaText = ref('0.14');
+const sweepSlitWidthText = ref('');
+const sweepSamples = ref(61);
+const parsedSlitWidth = computed(() => {
+    const t = sweepSlitWidthText.value.trim();
+    if (!t) return { valid: true, value: undefined as number | undefined };
+    const n = Number(t);
+    return Number.isFinite(n) && n > 0 && n <= 1000
+        ? { valid: true, value: n }
+        : { valid: false, value: undefined as number | undefined };
+});
+const parsedAcceptanceNa = computed(() => {
+    const t = fiberAcceptanceNaText.value.trim();
+    if (!t) return { valid: true, value: undefined as number | undefined };
+    const n = Number(t);
+    return Number.isFinite(n) && n > 1e-4 && n < 1
+        ? { valid: true, value: n }
+        : { valid: false, value: undefined as number | undefined };
+});
 const isGaussian = computed(
-    () => kind.value === 'gaussian_beam' || kind.value === 'fiber_coupling',
+    () =>
+        kind.value === 'gaussian_beam' ||
+        kind.value === 'fiber_coupling' ||
+        kind.value === 'gaussian_sweep',
 );
 const gaussianValid = computed(
     () =>
@@ -508,9 +593,23 @@ const gaussianValid = computed(
         gaussianWaist.value <= 1000 &&
         Number.isFinite(gaussianWaistZ.value) &&
         Math.abs(gaussianWaistZ.value) <= 1e9 &&
-        (kind.value !== 'fiber_coupling' ||
-            (Number.isFinite(fiberMfd.value) && fiberMfd.value > 0 && fiberMfd.value <= 1000)),
+        parsedWaistX.value.valid &&
+        parsedWaistZX.value.valid &&
+        (kind.value === 'gaussian_beam' ||
+            (Number.isFinite(fiberMfd.value) &&
+                fiberMfd.value > 0 &&
+                fiberMfd.value <= 1000 &&
+                Number.isFinite(fiberOffsetMm.value) &&
+                fiberOffsetMm.value >= 0 &&
+                fiberOffsetMm.value <= 1000 &&
+                parsedAcceptanceNa.value.valid &&
+                parsedSlitWidth.value.valid &&
+                Number.isInteger(sweepSamples.value) &&
+                sweepSamples.value >= 2 &&
+                sweepSamples.value <= 241)),
 );
+const preferences = usePreferencesStore();
+const spectralUnit = computed(() => preferences.preferences.display.spectralUnit);
 const parsedSamples = computed(() => {
     const t = samplesText.value.trim();
     const n = t === '' ? NaN : Number(t);
@@ -698,7 +797,13 @@ async function run(): Promise<void> {
             fieldEnd: sliceEnd(sys),
             waist: gaussianWaist.value,
             waistZ: gaussianWaistZ.value,
+            waistX: parsedWaistX.value.value,
+            waistZX: parsedWaistZX.value.value,
             mfd: fiberMfd.value,
+            offsetMm: fiberOffsetMm.value,
+            acceptanceNa: parsedAcceptanceNa.value.value,
+            slitWidthMm: parsedSlitWidth.value.value,
+            sweepSamples: sweepSamples.value,
             spectrum:
                 spectralMode.value === 'poly'
                     ? { kind: 'polychromatic' }
@@ -738,7 +843,13 @@ watch(
         curvatureKey,
         gaussianWaist,
         gaussianWaistZ,
+        gaussianWaistXText,
+        gaussianWaistZXText,
         fiberMfd,
+        fiberOffsetMm,
+        fiberAcceptanceNaText,
+        sweepSlitWidthText,
+        sweepSamples,
         () => props.revision,
         () => props.online,
     ],
@@ -814,7 +925,25 @@ watch(
                     >{{ tr('analysis.waistZMm') }}
                     <input v-model.number="gaussianWaistZ" type="number" step="any" required />
                 </label>
-                <label v-if="kind === 'fiber_coupling'"
+                <label
+                    >{{ tr('analysis.waistXMm') }}
+                    <input
+                        v-model="gaussianWaistXText"
+                        type="text"
+                        inputmode="decimal"
+                        :placeholder="String(gaussianWaist)"
+                    />
+                </label>
+                <label v-if="gaussianWaistXText.trim() !== ''"
+                    >{{ tr('analysis.waistZXMm') }}
+                    <input
+                        v-model="gaussianWaistZXText"
+                        type="text"
+                        inputmode="decimal"
+                        :placeholder="String(gaussianWaistZ)"
+                    />
+                </label>
+                <label v-if="kind === 'fiber_coupling' || kind === 'gaussian_sweep'"
                     >{{ tr('analysis.mfdMm') }}
                     <input
                         v-model.number="fiberMfd"
@@ -825,10 +954,42 @@ watch(
                         required
                     />
                 </label>
+                <label v-if="kind === 'fiber_coupling' || kind === 'gaussian_sweep'"
+                    >{{ tr('analysis.offsetMm') }}
+                    <input
+                        v-model.number="fiberOffsetMm"
+                        type="number"
+                        min="0"
+                        max="1000"
+                        step="any"
+                    />
+                </label>
+                <label v-if="kind === 'fiber_coupling' || kind === 'gaussian_sweep'"
+                    >{{ tr('analysis.acceptanceNa') }}
+                    <input
+                        v-model="fiberAcceptanceNaText"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0.14"
+                    />
+                </label>
+                <label v-if="kind === 'gaussian_sweep'"
+                    >{{ tr('sweep.slitWidthMm') }}
+                    <input
+                        v-model="sweepSlitWidthText"
+                        type="text"
+                        inputmode="decimal"
+                        placeholder="0.05"
+                    />
+                </label>
+                <label v-if="kind === 'gaussian_sweep'"
+                    >{{ tr('sweep.samples') }}
+                    <input v-model.number="sweepSamples" type="number" min="2" max="241" step="1" />
+                </label>
             </template>
             <span v-if="def.range"
-                >{{ tr('sys.wavelengths') }} {{ range.lower }}–{{ range.upper }}
-                {{ tr('fragments.nmSavedRange') }}</span
+                >{{ tr('sys.wavelengths') }}
+                {{ formatSpectralRange(range.lower, range.upper, spectralUnit) }}</span
             >
             <button
                 type="button"

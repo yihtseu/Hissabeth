@@ -1,10 +1,21 @@
 <script setup lang="ts">
 // Substrate, phase plate and sub-aperture regions of the selected element.
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { getActivePinia } from 'pinia';
 import { Minus, Plus } from 'lucide-vue-next';
+import { callTool, errorMessage } from '../api';
 import NumberField from './NumberField.vue';
 import { tr } from '../i18n';
-import type { Bench, BenchElement, BenchRegion, Vec3 } from '../bench';
+import { nmToSpectral, spectralToNm, spectralUnitLabel } from '../spectral';
+import { usePreferencesStore } from '../stores/preferences';
+import type {
+    Bench,
+    BenchElement,
+    BenchRegion,
+    BenchSolveLensResult,
+    SolveLensMode,
+    Vec3,
+} from '../bench';
 import {
     REGION_KINDS,
     TRANSMISSIVE_KINDS,
@@ -37,6 +48,93 @@ const passive = computed(() =>
     ),
 );
 
+const activePinia = getActivePinia();
+const preferences = activePinia ? usePreferencesStore(activePinia) : null;
+const spectralUnit = computed(() => preferences?.preferences.display.spectralUnit ?? 'nm');
+const isLens = computed(() => props.element.kind === 'lens');
+const isSolvableLens = computed(
+    () => props.element.kind === 'lens' || props.element.kind === 'curved_mirror',
+);
+const acceptsCone = computed(
+    () => props.element.kind === 'detector' || props.element.kind === 'aperture',
+);
+const targetCandidates = computed(() =>
+    props.bench.elements.filter((e) => e.id !== props.element.id),
+);
+const solveMode = ref<SolveLensMode>('collimate');
+const solveTargetId = ref('');
+const solveBusy = ref(false);
+const solveError = ref('');
+const solvePreview = ref<BenchSolveLensResult | null>(null);
+watch(
+    () => props.element.id,
+    () => {
+        solvePreview.value = null;
+        solveError.value = '';
+        solveTargetId.value = targetCandidates.value[0]?.id ?? '';
+    },
+    { immediate: true },
+);
+function setDispersion(on: boolean): void {
+    if (on) {
+        props.element.dispersion = {
+            material: 'N-BK7_SCHOTT',
+            reference_wavelength_nm: props.bench.sources[0]?.wavelength ?? 587.5618,
+        };
+    } else {
+        delete props.element.dispersion;
+    }
+}
+function dispRefDisplay(nm: number): number {
+    const v = nmToSpectral(nm, spectralUnit.value);
+    return Number.isFinite(v) ? Number(v.toPrecision(8)) : nm;
+}
+function setDispRef(raw: number): void {
+    const nm = spectralToNm(raw, spectralUnit.value);
+    if (props.element.dispersion && Number.isFinite(nm) && nm >= 100 && nm <= 20000) {
+        props.element.dispersion.reference_wavelength_nm = Number(nm.toPrecision(10));
+    }
+}
+function setAcceptanceFNumber(raw: string): void {
+    const t = raw.trim();
+    if (!t) {
+        delete props.element.acceptance_f_number;
+        return;
+    }
+    const n = Number(t);
+    if (Number.isFinite(n) && n >= 0.5 && n <= 1000) {
+        props.element.acceptance_f_number = n;
+    }
+}
+async function previewSolveLens(): Promise<void> {
+    solveBusy.value = true;
+    solveError.value = '';
+    solvePreview.value = null;
+    try {
+        const res = await callTool('bench_solve_lens', {
+            lens_id: props.element.id,
+            mode: solveMode.value,
+            ...(solveMode.value === 'focus_at' && solveTargetId.value
+                ? { target_element_id: solveTargetId.value }
+                : {}),
+            bench: props.bench,
+            apply: false,
+        });
+        solvePreview.value = res;
+    } catch (e) {
+        solveError.value = errorMessage(e);
+    } finally {
+        solveBusy.value = false;
+    }
+}
+function applySolvePreview(): void {
+    const res = solvePreview.value;
+    if (!res) return;
+    props.element.position = [...res.new_position] as Vec3;
+    solvePreview.value = null;
+    emit('change');
+}
+
 function edit(change: () => void): void {
     change();
     emit('change');
@@ -67,6 +165,103 @@ function setNormal(region: BenchRegion, on: boolean): void {
 
 <template>
     <div class="bench-element-forms">
+        <fieldset v-if="isLens" class="bench-form" data-form="dispersion">
+            <legend>
+                <label>
+                    <input
+                        type="checkbox"
+                        :disabled="readonly"
+                        :checked="!!element.dispersion"
+                        @change="edit(() => setDispersion(checked($event)))"
+                    />
+                    {{ tr('benchLab.lensDispersion') }}
+                </label>
+            </legend>
+            <template v-if="element.dispersion">
+                <label>
+                    {{ tr('benchLab.dispersionMaterial') }}
+                    <input
+                        type="text"
+                        :disabled="readonly"
+                        :value="element.dispersion.material"
+                        @change="
+                            edit(() => {
+                                if (element.dispersion)
+                                    element.dispersion.material = text($event).trim();
+                            })
+                        "
+                    />
+                </label>
+                <label>
+                    {{ tr('benchLab.dispersionRefWl') }} ({{ spectralUnitLabel(spectralUnit) }})
+                    <NumberField
+                        :model-value="dispRefDisplay(element.dispersion.reference_wavelength_nm)"
+                        :readonly="readonly"
+                        @update:model-value="(v: number) => edit(() => setDispRef(v))"
+                    />
+                </label>
+            </template>
+        </fieldset>
+
+        <fieldset v-if="acceptsCone" class="bench-form" data-form="acceptance">
+            <legend>{{ tr('benchLab.acceptanceFNumber') }}</legend>
+            <label>
+                f/#
+                <input
+                    type="text"
+                    inputmode="decimal"
+                    placeholder="9.7"
+                    :disabled="readonly"
+                    :value="element.acceptance_f_number ?? ''"
+                    @change="edit(() => setAcceptanceFNumber(text($event)))"
+                />
+            </label>
+        </fieldset>
+
+        <fieldset v-if="isSolvableLens && !readonly" class="bench-form" data-form="solve-lens">
+            <legend>{{ tr('benchLab.solveLens') }}</legend>
+            <div class="solve-row">
+                <select v-model="solveMode" class="small">
+                    <option value="collimate">{{ tr('benchLab.solveModeCollimate') }}</option>
+                    <option value="focus_at">{{ tr('benchLab.solveModeFocusAt') }}</option>
+                </select>
+                <select
+                    v-if="solveMode === 'focus_at'"
+                    v-model="solveTargetId"
+                    class="small"
+                    :aria-label="tr('benchLab.solveTarget')"
+                >
+                    <option v-for="t in targetCandidates" :key="t.id" :value="t.id">
+                        {{ t.id }}
+                    </option>
+                </select>
+                <button type="button" class="small" :disabled="solveBusy" @click="previewSolveLens">
+                    {{ tr('benchLab.solvePreview') }}
+                </button>
+            </div>
+            <p v-if="solveError" class="bench-form-warning" role="alert">{{ solveError }}</p>
+            <div v-if="solvePreview" class="solve-preview">
+                <p class="note">
+                    {{
+                        tr('benchLab.solveSummary', {
+                            delta: solvePreview.delta_mm.toFixed(2),
+                            focal: solvePreview.effective_focal_mm.toFixed(2),
+                            wt: (solvePreview.output_waist_mm[0] * 1000).toFixed(1),
+                            ws: (solvePreview.output_waist_mm[1] * 1000).toFixed(1),
+                            dt: solvePreview.output_divergence_mrad[0].toFixed(2),
+                            ds: solvePreview.output_divergence_mrad[1].toFixed(2),
+                        })
+                    }}
+                </p>
+                <p v-if="solvePreview.approximate" class="bench-form-warning">
+                    {{ tr('benchLab.solveApproxWarn') }}
+                </p>
+                <button type="button" class="small primary" @click="applySolvePreview">
+                    {{ tr('benchLab.solveApply') }}
+                </button>
+            </div>
+        </fieldset>
+
         <fieldset v-if="transmissive" class="bench-form" data-form="substrate">
             <legend>
                 <label>
@@ -352,5 +547,17 @@ function setNormal(region: BenchRegion, on: boolean): void {
 <style scoped>
 .bench-form-warning {
     color: var(--warning);
+}
+.solve-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+.solve-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
 }
 </style>

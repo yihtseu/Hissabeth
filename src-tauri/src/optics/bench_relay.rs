@@ -376,7 +376,13 @@ fn unfold(
     let mut arrive = |id: &str, total: &mut Matrix, gap: &mut f64| -> Result<(), String> {
         if let Some(e) = bench.elements.iter().find(|e| e.id == id) {
             let lens = match e.kind {
-                Kind::Lens | Kind::CurvedMirror => {
+                Kind::Lens => {
+                    let focal = e.effective_focal_length(system, path.wavelength_nm)?;
+                    let mut m = Matrix::identity();
+                    m.refract(1. / focal);
+                    Some((m, focal))
+                }
+                Kind::CurvedMirror => {
                     let mut m = Matrix::identity();
                     m.refract(1. / e.focal_length);
                     Some((m, e.focal_length))
@@ -611,6 +617,19 @@ fn reading(
                     .elements
                     .iter()
                     .any(|e| e.id == p.element && e.kind == Kind::Lens)
+            })
+            .map(|p| p.element.clone())
+            .collect(),
+    );
+    basis.assume(
+        AssumptionCode::DispersiveThinLens,
+        u.powered
+            .iter()
+            .filter(|p| {
+                bench
+                    .elements
+                    .iter()
+                    .any(|e| e.id == p.element && e.kind == Kind::Lens && e.dispersion.is_some())
             })
             .map(|p| p.element.clone())
             .collect(),

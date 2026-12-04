@@ -158,6 +158,53 @@ pub(super) struct BenchTemplate {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct BenchWavelengthSweep {
+    pub source_id: String,
+    #[schemars(range(min = 100.0, max = 20000.0))]
+    pub wavelength_min_nm: f64,
+    #[schemars(range(min = 100.0, max = 20000.0))]
+    pub wavelength_max_nm: f64,
+    #[schemars(default, with = "usize", range(min = 2, max = 241))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub samples: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_element_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[schemars(default, with = "bench::Bench")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bench: Option<bench::Bench>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BenchSolveLens {
+    pub lens_id: String,
+    pub mode: bench_lab::SolveLensMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis: Option<bench_lab::SolveLensAxis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_choice: Option<bench_lab::SolveLensBranch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_element_id: Option<String>,
+    #[schemars(default, with = "f64", range(min = 2.0, max = 1e6))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_distance_mm: Option<f64>,
+    #[schemars(default, with = "bool")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apply: Option<bool>,
+    #[schemars(default, with = "bench::Bench")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bench: Option<bench::Bench>,
+    #[schemars(default, with = "u64", range(min = 0, max = 9_007_199_254_740_991_u64))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BenchAutoAim {
     #[schemars(default, with = "bool")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -584,6 +631,12 @@ pub(super) struct GaussianBeam {
     #[schemars(default, with = "f64", range(min = -1e9, max = 1e9))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waist_z: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-06, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_x: Option<f64>,
+    #[schemars(default, with = "f64", range(min = -1e9, max = 1e9))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_z_x: Option<f64>,
     #[schemars(default, with = "f64", range(min = 100.0, max = 20000.0))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wavelength: Option<f64>,
@@ -599,9 +652,62 @@ pub(super) struct FiberCoupling {
     #[schemars(default, with = "f64", range(min = -1e9, max = 1e9))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waist_z: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-06, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_x: Option<f64>,
+    #[schemars(default, with = "f64", range(min = -1e9, max = 1e9))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_z_x: Option<f64>,
     #[schemars(default, with = "f64", range(min = 100.0, max = 20000.0))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wavelength: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 0.0, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_mm: Option<f64>,
+    #[schemars(default, with = "f64", range(min = -1000.0, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_x_mm: Option<f64>,
+    #[schemars(default, with = "f64", range(min = -1000.0, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_y_mm: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-04, max = 0.9999))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance_na: Option<f64>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GaussianSweep {
+    #[schemars(range(min = 100.0, max = 20000.0))]
+    pub wavelength_min_nm: f64,
+    #[schemars(range(min = 100.0, max = 20000.0))]
+    pub wavelength_max_nm: f64,
+    #[schemars(default, with = "usize", range(min = 2, max = 241))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub samples: Option<usize>,
+    #[schemars(range(min = 1e-06, max = 1000.0))]
+    pub waist: f64,
+    #[schemars(default, with = "f64", range(min = -1e9, max = 1e9))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_z: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-06, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_x: Option<f64>,
+    #[schemars(default, with = "f64", range(min = -1e9, max = 1e9))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waist_z_x: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-06, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode_field_diameter: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-06, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slit_width_mm: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 0.0, max = 1000.0))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_mm: Option<f64>,
+    #[schemars(default, with = "f64", range(min = 1e-04, max = 0.9999))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acceptance_na: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

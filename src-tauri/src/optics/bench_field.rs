@@ -338,6 +338,8 @@ struct Event<'a> {
     port: String,
     hit: V3,
     incoming: Frame,
+    /// Effective thin-lens or curved-mirror focal length (mm) at this arm's wavelength.
+    focal_mm: Option<f64>,
     /// Index of the medium before the element.
     index: f64,
     /// Normal of the surface the field is sampled on, when it is not the
@@ -848,6 +850,11 @@ fn arm<'a>(
         }
         // A lens with a substrate applies its power where the light leaves the
         // glass, in the exit medium's wavenumber, as the trace does.
+        let elem_focal = match e.kind {
+            Kind::Lens => Some(e.effective_focal_length(system, before.wavelength_nm)?),
+            Kind::CurvedMirror => Some(e.focal_length),
+            _ => None,
+        };
         let event = if e.kind == Kind::Lens && last > step {
             // The entry face clips to the clear aperture before the glass, as
             // the trace checks the entry and exit hits.
@@ -858,6 +865,7 @@ fn arm<'a>(
                 port: flight(last).from_port.clone(),
                 hit,
                 incoming: frames[step - 1],
+                focal_mm: elem_focal,
                 index: before.index,
                 surface: lens_face(e, hit).map(|face| face.normal),
                 clip_only: true,
@@ -875,6 +883,7 @@ fn arm<'a>(
                 port: flight(last).from_port.clone(),
                 hit: trace.segments[chain[last - 1]].to,
                 incoming: frames[last - 1],
+                focal_mm: elem_focal,
                 index: flight(last).index,
                 // Sampled on the exit face, which a wedge tilts off the element plane.
                 surface: lens_face(e, trace.segments[chain[last - 1]].to).map(|face| face.normal),
@@ -899,6 +908,7 @@ fn arm<'a>(
                 port: flight(last).from_port.clone(),
                 hit: trace.segments[chain[last - 1]].to,
                 incoming: frames[last - 1],
+                focal_mm: elem_focal,
                 index: flight(last).index,
                 surface: None,
                 clip_only: false,
@@ -918,6 +928,7 @@ fn arm<'a>(
                 port: flight(last).from_port.clone(),
                 hit,
                 incoming: frames[step - 1],
+                focal_mm: elem_focal,
                 index: before.index,
                 // Light entering glass meets the element where the trace looks it
                 // up: on the face it entered, which a wedge tilts off the plane.
@@ -1224,7 +1235,7 @@ fn interact(
         .then(|| e.regions.iter().find(|x| x.port == event.port))
         .flatten();
     let focal = matches!(e.kind, Kind::Lens | Kind::CurvedMirror)
-        .then_some(e.focal_length)
+        .then(|| event.focal_mm.unwrap_or(e.focal_length))
         .filter(|f| *f != 0. && !event.clip_only && event.ramps != Ramps::AtExit);
     let on_surface = |[x, y]: [f64; 2]| {
         let offset = add(scale(bu, x), scale(bv, y));

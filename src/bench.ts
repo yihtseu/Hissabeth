@@ -103,6 +103,14 @@ export interface BenchElement {
     role?: string | null;
     /** Free extension properties (at most 32), keyed like roles. Descriptive only. */
     metadata?: Record<string, BenchMetaValue>;
+    /** Optional chromatic focal-length scaling on a thin lens. */
+    dispersion?: BenchLensDispersion | null;
+    /** Optional downstream acceptance cone f/# on a detector or aperture slit. */
+    acceptance_f_number?: number | null;
+}
+export interface BenchLensDispersion {
+    material: string;
+    reference_wavelength_nm: number;
 }
 /** A flag, a finite number or text up to 256 characters. */
 export type BenchMetaValue = boolean | number | string;
@@ -216,10 +224,15 @@ export interface BenchSource {
     waist?: number | null;
     waist_offset?: number | null;
     m2?: number | null;
+    waist_v?: number | null;
+    waist_offset_v?: number | null;
+    m2_v?: number | null;
     polarization?: BenchPolarization | null;
     coherence?: BenchCoherence | null;
     /** Transverse field sampling read by bench_field. */
     field?: BenchFieldSampling | null;
+    /** Optional wavelength sweep band [min_nm, max_nm] for tunable/broadband sources. */
+    sweep_band_nm?: [number, number] | null;
 }
 export interface BenchConnection {
     from: string;
@@ -675,15 +688,121 @@ export interface BenchGaussianSegment {
     to: Vec3;
     w_from: number;
     w_to: number;
+    w_from_uv?: [number, number] | null;
+    w_to_uv?: [number, number] | null;
 }
 export interface BenchGaussianHit {
     element_id: string;
     branch: string;
+    source?: string;
     beam_radius_mm: number;
     beam_diameter_mm: number;
+    beam_radii_mm?: [number, number];
+    footprint_radii_mm?: [number, number];
+    incidence_deg?: number;
+    local_hit_mm?: [number, number];
     aperture_radius_mm: number;
     clearance_ratio: number;
     status: 'ok' | 'tight' | 'clipped';
+}
+export interface BenchSurfaceOverlap {
+    element_id: string;
+    sources: [string, string];
+    branches: [string, string];
+    footprint_diameters_mm: [[number, number], [number, number]];
+    diameter_ratio: [number, number];
+    centroid_separation_mm: number;
+    first_covers_second: boolean;
+    second_covers_first: boolean;
+}
+export interface BenchCouplingReading {
+    element_id: string;
+    branch: string;
+    source: string;
+    region_port?: string | null;
+    spot_diameters_mm: [number, number];
+    center_offset_mm: [number, number];
+    slit_size_mm?: [number, number] | null;
+    throughput?: number | null;
+    beam_f_numbers: [number | null, number | null];
+    acceptance_f_number?: number | null;
+    cone_status?:
+        | [
+              ('underfilled' | 'matched' | 'overfilled') | null,
+              ('underfilled' | 'matched' | 'overfilled') | null,
+          ]
+        | null;
+    basis: BenchValueBasis;
+}
+export type SolveLensMode = 'collimate' | 'focus_at';
+export type SolveLensAxis = 'mean' | 'tangential' | 'sagittal';
+export type SolveLensBranch = 'far' | 'near';
+export interface BenchSolveLensResult {
+    ok: boolean;
+    applied?: boolean;
+    revision?: number | null;
+    lens_id: string;
+    mode: SolveLensMode;
+    branch: string;
+    source: string;
+    effective_focal_mm: number;
+    old_position: Vec3;
+    new_position: Vec3;
+    delta_mm: number;
+    solved_distance_mm: number;
+    approximate: boolean;
+    output_waist_mm: [number, number];
+    output_divergence_mrad: [number, number];
+    basis: BenchValueBasis;
+    bench: Bench;
+}
+export interface BenchSweepRange {
+    min: number;
+    max: number;
+}
+export interface BenchSweepPoint {
+    wavelength_nm: number;
+    spot_diameters_mm?: [number, number] | null;
+    footprint_diameters_mm?: [number, number] | null;
+    local_hit_mm?: [number, number] | null;
+    centroid_shift_mm?: [number, number] | null;
+    incidence_deg?: number | null;
+    angular_offset_deg?: number | null;
+    slit_throughput?: number | null;
+    beam_f_numbers?: [number | null, number | null] | null;
+    cone_status?:
+        | [
+              ('underfilled' | 'matched' | 'overfilled') | null,
+              ('underfilled' | 'matched' | 'overfilled') | null,
+          ]
+        | null;
+    min_clearance_ratio?: number | null;
+    segments: [Vec3, Vec3][];
+}
+export interface BenchSweepSummary {
+    spot_diameter_t_mm?: BenchSweepRange | null;
+    spot_diameter_s_mm?: BenchSweepRange | null;
+    centroid_shift_mag_mm?: BenchSweepRange | null;
+    slit_throughput?: BenchSweepRange | null;
+    beam_f_number_min?: BenchSweepRange | null;
+    min_clearance_ratio?: BenchSweepRange | null;
+    max_angular_offset_deg: number;
+    off_axis_warning: boolean;
+    overfilled_any: boolean;
+}
+export interface BenchWavelengthSweep {
+    revision?: number;
+    source_id: string;
+    target_element_id?: string | null;
+    wavelength_min_nm: number;
+    wavelength_max_nm: number;
+    reference_index: number;
+    slit_size_mm?: [number, number] | null;
+    acceptance_f_number?: number | null;
+    points: BenchSweepPoint[];
+    summary: BenchSweepSummary;
+    basis: BenchValueBasis;
+    units: 'mm';
 }
 export interface BenchLabIssue {
     severity: 'error' | 'warning' | 'info';
@@ -705,7 +824,10 @@ export interface BenchValueBasis {
             | 'paraxial'
             | 'in_phase_launch'
             | 'thin_filter'
-            | 'symmetric_splitter';
+            | 'symmetric_splitter'
+            | 'dispersive_thin_lens'
+            | 'ideal_slit_integral'
+            | 'approximate_collimation';
         elements?: string[];
     }[];
     omitted?: { code: 'band_enclosure'; detail: string }[];
@@ -858,7 +980,13 @@ export interface BenchLabCheck {
     folds?: BenchFoldReading[];
     handedness?: BenchHandednessReading[];
     relays?: BenchRelayReading[];
-    gaussian: { segments: BenchGaussianSegment[]; hits: BenchGaussianHit[]; units: 'mm' };
+    gaussian: {
+        segments: BenchGaussianSegment[];
+        hits: BenchGaussianHit[];
+        overlaps?: BenchSurfaceOverlap[];
+        couplings?: BenchCouplingReading[];
+        units: 'mm';
+    };
     recommended_beam_dumps: {
         branch: string;
         source: string;
