@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { PenLine } from './icons';
+import { PenLine } from 'lucide-vue-next';
 import { tr } from '../i18n';
 import type { OpticalSystem, OptimizeVariable, Surface } from '../types';
 import { glassKey } from '../validation';

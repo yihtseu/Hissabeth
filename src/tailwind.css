@@ -5,10 +5,8 @@
 
 /* The app's design tokens, as Tailwind colors and radii. */
 @theme inline {
-    --color-title: var(--title);
     --color-text: var(--text);
     --color-muted: var(--muted);
-    --color-ornament: var(--ornament);
     --color-border: var(--border);
     --color-surface: var(--surface);
     --color-panel: var(--panel);

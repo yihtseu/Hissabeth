@@ -73,9 +73,6 @@ pub struct Preferences {
     pub analysis: Analysis,
     pub agents: Agents,
 }
-/// Must match `PREF_LIMITS.fontSize` in `src/preferences.ts`.
-pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<u8> = 14..=16;
-
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -84,7 +81,7 @@ impl Default for Preferences {
                 theme: "system".into(),
                 accent: "blue".into(),
                 density: "compact".into(),
-                font_size: 14,
+                font_size: 13,
                 reduced_motion: false,
             },
             workspace: Workspace {
@@ -174,12 +171,8 @@ impl Preferences {
             &["auto", "gpu", "cpu"],
             "compute backend",
         )?;
-        if !FONT_SIZE_RANGE.contains(&self.appearance.font_size) {
-            return Err(format!(
-                "Font size must be between {} and {}",
-                FONT_SIZE_RANGE.start(),
-                FONT_SIZE_RANGE.end()
-            ));
+        if !(11..=18).contains(&self.appearance.font_size) {
+            return Err("Font size must be between 11 and 18".into());
         }
         if !self.workspace.navigator_size.is_finite()
             || !(10.0..=40.0).contains(&self.workspace.navigator_size)
@@ -289,10 +282,7 @@ pub fn load(path: &std::path::Path) -> Snapshot {
     let result = match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<Stored>(&bytes)
             .map_err(|e| e.to_string())
-            .and_then(|mut stored| {
-                // Older builds allowed 11–18; carry those files forward instead of discarding them.
-                let font_size = &mut stored.snapshot.preferences.appearance.font_size;
-                *font_size = (*font_size).clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
+            .and_then(|stored| {
                 stored.snapshot.preferences.validate()?;
                 Ok(stored.snapshot)
             }),
@@ -328,8 +318,8 @@ mod tests {
         for (path, value) in [
             (vec!["locale"], json!("xx")),
             (vec!["appearance", "theme"], json!("purple")),
-            (vec!["appearance", "fontSize"], json!(13)),
-            (vec!["appearance", "fontSize"], json!(17)),
+            (vec!["appearance", "fontSize"], json!(10)),
+            (vec!["appearance", "fontSize"], json!(19)),
             (vec!["workspace", "navigatorSize"], json!(9.9)),
             (vec!["workspace", "dockSize"], json!(60.1)),
             (vec!["workspace", "defaultView"], json!("missing")),
@@ -373,7 +363,7 @@ mod tests {
         object["agents"]["targets"] = json!(["unknown"]);
         assert!(serde_json::from_value::<Preferences>(object).is_err());
         let mut limits = defaults;
-        limits.appearance.font_size = 16;
+        limits.appearance.font_size = 18;
         limits.workspace.navigator_size = 40.0;
         limits.workspace.dock_size = 15.0;
         limits.display.decimals = 8;

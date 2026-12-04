@@ -19,7 +19,7 @@ import {
     X,
     ZoomIn,
     ZoomOut,
-} from './icons';
+} from 'lucide-vue-next';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { callTool, errorMessage, inDesktop, settleArtifact } from '../api';
@@ -1983,7 +1983,7 @@ defineExpose({ saveBench, discardBench, locate });
                             />
                             <text
                                 v-if="!plan"
-                                :class="{ 'tw:text-[14px]! tw:font-medium': mode === '3d' }"
+                                :class="{ 'tw:text-[12px]! tw:font-semibold': mode === '3d' }"
                                 :x="project(e.position)[0] + 10"
                                 :y="project(e.position)[1] - 10"
                             >
@@ -2034,7 +2034,7 @@ defineExpose({ saveBench, discardBench, locate });
                             />
                             <text
                                 v-if="!plan"
-                                :class="{ 'tw:text-[14px]! tw:font-medium': mode === '3d' }"
+                                :class="{ 'tw:text-[12px]! tw:font-semibold': mode === '3d' }"
                                 :x="project(s.position)[0] + 12"
                                 :y="project(s.position)[1] - 10"
                             >
@@ -2163,18 +2163,18 @@ defineExpose({ saveBench, discardBench, locate });
                 >
                     <figure
                         v-if="mode === '3d' && showRender && renderUrl"
-                        class="render3d tw:mx-0 tw:mt-0 tw:mb-3 tw:overflow-hidden tw:rounded-(--radius) tw:bg-panel tw:@max-[900px]/bench:max-w-[420px]"
+                        class="render3d tw:mx-0 tw:mt-0 tw:mb-2.5 tw:overflow-hidden tw:rounded-(--radius-sm) tw:border tw:border-border tw:bg-panel tw:@max-[900px]/bench:max-w-[420px]"
                         :class="{ stale: renderStale }"
                     >
                         <figcaption
-                            class="tw:flex tw:items-center tw:justify-between tw:gap-1 tw:px-2 tw:py-1 tw:text-sm tw:text-muted"
+                            class="tw:flex tw:items-center tw:justify-between tw:gap-1 tw:border-b tw:border-border tw:py-0.5 tw:pr-0.5 tw:pl-1.5 tw:text-[11px] tw:text-muted"
                         >
                             <span :title="tr('benchLab.render3dHint')">{{
                                 tr(renderStale ? 'benchLab.render3dStale' : 'benchLab.render3d')
                             }}</span>
                             <button
                                 type="button"
-                                class="small tw:min-h-6! tw:border-0! tw:px-1! tw:py-1!"
+                                class="small tw:min-h-5! tw:border-0! tw:px-1! tw:py-0.5!"
                                 :aria-label="tr('benchLab.render3dHide')"
                                 :title="tr('benchLab.render3dHide')"
                                 @click="showRender = false"
@@ -2742,10 +2742,10 @@ defineExpose({ saveBench, discardBench, locate });
 .bench-controls {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     flex-wrap: wrap;
-    margin-bottom: 12px;
-    padding: 8px 8px;
+    margin-bottom: 10px;
+    padding: 6px 8px;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -2753,21 +2753,21 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench-controls button,
 .bench-controls select {
-    font-size: 14px;
+    font-size: 12px;
     min-height: 26px;
-    padding: 4px 8px;
+    padding: 3px 8px;
 }
 .bench-sep {
     width: 1px;
     height: 18px;
     background: var(--border);
-    margin: 0 4px;
+    margin: 0 2px;
     flex: none;
 }
 .bench-count {
     margin-left: auto;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 12px;
 }
 .bench-grid {
     display: grid;
@@ -2787,8 +2787,8 @@ defineExpose({ saveBench, discardBench, locate });
     right: 8px;
     z-index: 5;
     display: flex;
-    gap: 4px;
-    padding: 4px;
+    gap: 3px;
+    padding: 3px;
     border-radius: var(--radius);
     background: var(--panel);
     border: 1px solid var(--border);
@@ -2796,7 +2796,7 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .stage-hud-top button {
     border: 0;
-    padding: 4px 8px;
+    padding: 4px 6px;
     min-height: 24px;
 }
 .stage-hud-coord {
@@ -2804,11 +2804,11 @@ defineExpose({ saveBench, discardBench, locate });
     top: 8px;
     left: 8px;
     z-index: 5;
-    padding: 4px 8px;
+    padding: 3px 8px;
     border-radius: var(--radius-sm);
     background: var(--panel);
     border: 1px solid var(--border);
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
@@ -2818,7 +2818,7 @@ defineExpose({ saveBench, discardBench, locate });
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 14px;
+    font-size: 12px;
 }
 .export-resolution input {
     width: 4.5em;
@@ -2829,22 +2829,22 @@ defineExpose({ saveBench, discardBench, locate });
     pointer-events: none;
 }
 .inspector-conns {
-    margin-top: 12px;
+    margin-top: 10px;
     padding-top: 8px;
     border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
 }
 .conn-chip {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 8px;
+    padding: 3px 6px;
     border-radius: var(--radius-sm);
     background: var(--surface);
     border: 1px solid var(--border);
-    font-size: 14px;
+    font-size: 11px;
 }
 .conn-add {
     display: grid;
@@ -2853,21 +2853,21 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench-tree {
     border-right: 1px solid var(--border);
-    padding: 12px;
+    padding: 10px;
     min-width: 0;
 }
 .bench-element-list {
     max-height: 510px;
     overflow: auto;
     display: grid;
-    gap: 4px;
-    margin-top: 8px;
+    gap: 3px;
+    margin-top: 6px;
 }
 .bench-element-list button {
     text-align: left;
     display: block;
     overflow-wrap: anywhere;
-    padding: 8px;
+    padding: 6px;
 }
 .bench-element-list button.entity-warn {
     border-left: 3px solid var(--warning);
@@ -2875,7 +2875,7 @@ defineExpose({ saveBench, discardBench, locate });
 .bench-element-list small {
     display: block;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 10px;
 }
 .bench button[aria-pressed='true'] {
     color: var(--accent);
@@ -3081,40 +3081,40 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .plan-rulers text {
     fill: var(--muted);
-    font-size: 14px;
+    font-size: 10px;
     pointer-events: none;
 }
 .plan-cards {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
     margin: 4px 0 0;
     padding: 0;
     list-style: none;
-    font-size: 14px;
+    font-size: 11px;
 }
 .plan-cards li {
     display: flex;
     flex-direction: column;
-    padding: 4px 8px;
+    padding: 3px 6px;
     border: 1px solid;
-    border-radius: 8px;
+    border-radius: 4px;
     background: var(--surface);
 }
 .plan-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 16px;
+    gap: 4px 14px;
     margin: 4px 0 0;
     padding: 0;
     list-style: none;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 12px;
 }
 .plan-legend li {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
 }
 .plan-legend .swatch {
     width: 18px;
@@ -3128,7 +3128,7 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench-zone text {
     fill: var(--muted);
-    font-size: 14px;
+    font-size: 12px;
 }
 .bench-periscope {
     stroke: var(--warning);
@@ -3143,7 +3143,7 @@ defineExpose({ saveBench, discardBench, locate });
 }
 .bench-dump-hint text {
     fill: var(--warning);
-    font-size: 14px;
+    font-size: 11px;
     font-weight: 700;
 }
 .bench-object text,
@@ -3183,7 +3183,7 @@ defineExpose({ saveBench, discardBench, locate });
     pointer-events: none;
 }
 .bench-region text {
-    font-size: 14px;
+    font-size: 9px;
     fill: var(--accent);
     pointer-events: none;
 }
@@ -3191,26 +3191,26 @@ defineExpose({ saveBench, discardBench, locate });
     margin: 0;
     border: 0;
     border-left: 1px solid var(--border);
-    padding: 12px;
+    padding: 10px;
     min-width: 0;
 }
 .bench-pending {
-    margin: 0 0 12px;
+    margin: 0 0 10px;
     padding: 0 0 8px;
     border-bottom: 1px solid var(--border);
-    font-size: 14px;
+    font-size: 12px;
 }
 .bench-pending .note {
-    margin: 4px 0 8px;
+    margin: 2px 0 6px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 11px;
 }
 .bench-pending-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 4px;
+    gap: 4px 5px;
     align-items: center;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
 }
 .bench-pending-target {
     min-width: 0;
@@ -3219,7 +3219,7 @@ defineExpose({ saveBench, discardBench, locate });
     background: none;
     color: var(--accent);
     font-family: var(--font-mono);
-    font-size: 14px;
+    font-size: 11px;
     text-align: left;
     overflow-wrap: break-word;
     justify-content: flex-start;
@@ -3228,15 +3228,15 @@ defineExpose({ saveBench, discardBench, locate });
 .bench-pending-note {
     grid-column: 1 / -1;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 11px;
 }
 .bench-inspector label {
     display: grid;
     grid-template-columns: 1fr 92px;
-    gap: 4px;
+    gap: 5px;
     align-items: center;
-    margin-bottom: 8px;
-    font-size: 14px;
+    margin-bottom: 6px;
+    font-size: 12px;
 }
 .bench-metadata {
     display: grid;
@@ -3256,28 +3256,28 @@ defineExpose({ saveBench, discardBench, locate });
     min-width: 0;
 }
 .bench-help {
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
-    padding: 0 12px;
+    padding: 0 10px;
     line-height: 1.6;
 }
 .bench-ledger {
     display: flex;
-    gap: 12px 20px;
+    gap: 10px 18px;
     flex-wrap: wrap;
     padding: 8px 12px;
     border-top: 1px solid var(--border);
     background: var(--panel);
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
 }
 .bench-ledger span {
     display: grid;
-    gap: 4px;
+    gap: 2px;
 }
 .bench-ledger b {
-    font-size: 14px;
+    font-size: 13px;
     color: var(--text);
 }
 .bench-branch {
@@ -3289,7 +3289,7 @@ defineExpose({ saveBench, discardBench, locate });
     background: var(--panel);
     align-items: center;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 12px;
     color: var(--muted);
 }
 .bench-branch select {
@@ -3300,14 +3300,14 @@ defineExpose({ saveBench, discardBench, locate });
     display: flex;
     gap: 16px;
     flex-wrap: wrap;
-    padding: 12px;
+    padding: 10px;
 }
 .bench-map {
     margin: 0;
     min-width: 0;
 }
 .bench-map figcaption {
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
 }

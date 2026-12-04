@@ -917,16 +917,16 @@ watch(
 .kind-picker {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    margin-bottom: 12px;
+    gap: 10px;
+    margin-bottom: 10px;
 }
 .kind-categories {
     display: inline-flex;
-    gap: 4px;
-    padding: 4px;
+    gap: 2px;
+    padding: 3px;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 24px;
+    border-radius: 999px;
     width: max-content;
     max-width: 100%;
     overflow-x: auto;
@@ -934,12 +934,12 @@ watch(
 .subnav-pill {
     flex: none;
     border: 1px solid transparent;
-    border-radius: 24px;
+    border-radius: 999px;
     background: transparent;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 12px;
     font-weight: 500;
-    padding: 4px 16px;
+    padding: 3px 14px;
     min-height: 24px;
     white-space: nowrap;
 }
@@ -961,9 +961,9 @@ watch(
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
+    gap: 3px;
     text-align: left;
-    padding: 8px 12px;
+    padding: 8px 10px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--panel);
@@ -977,12 +977,12 @@ watch(
     border-color: var(--accent);
 }
 .kind-card-name {
-    font-size: 14px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text);
 }
 .kind-card-detail {
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
     line-height: 1.35;
 }
@@ -995,7 +995,7 @@ watch(
     }
     .subnav-pill {
         flex: 1 0 auto;
-        padding: 4px 12px;
+        padding: 3px 10px;
     }
 }
 </style>

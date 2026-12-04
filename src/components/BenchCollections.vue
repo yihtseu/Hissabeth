@@ -2,7 +2,7 @@
 // Forms for the bench-level collections: height layers, periscopes, zones, stages,
 // named branches and folds, assertions, relays and drawing annotations.
 import { computed } from 'vue';
-import { Minus, Plus } from './icons';
+import { Minus, Plus } from 'lucide-vue-next';
 import NumberField from './NumberField.vue';
 import { tr } from '../i18n';
 import type {
@@ -910,14 +910,14 @@ function setCheckKind(check: BenchRelay['checks'][number], kind: BenchRelayCheck
     font-weight: 600;
 }
 .bench-collection-count {
-    margin-left: 8px;
+    margin-left: 6px;
     opacity: 0.6;
     font-weight: 400;
 }
 .bench-form-item {
     display: grid;
     gap: 4px;
-    padding: 8px 0;
+    padding: 6px 0;
     border-bottom: 1px solid var(--border, #d9e2ec);
 }
 .bench-form-subitem,

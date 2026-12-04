@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Play, Check, Plus, Trash2, Sparkles } from './icons';
+import { Play, Check, Plus, Trash2, Sparkles } from 'lucide-vue-next';
 import { callTool, errorMessage } from '../api';
 import { tr } from '../i18n';
 import { canonicalJson } from '../validation';

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr } from '../i18n';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { FolderOpen, SaveAll } from './icons';
+import { FolderOpen, SaveAll } from 'lucide-vue-next';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { callTool, errorMessage, inDesktop, type ToolResult } from '../api';

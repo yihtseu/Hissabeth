@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CircleCheck, CircleX, LocateFixed } from './icons';
+import { CircleCheck, CircleX, LocateFixed } from 'lucide-vue-next';
 import { tr } from '../i18n';
 import { useFreshness, useStaleLabel } from '../composables/useFreshness';
 import type { BenchTarget, ChatChecks } from '../stores/chat';
@@ -128,12 +128,12 @@ const origin = computed(() => {
 
 <style scoped>
 .chat-checks {
-    margin: 8px 0 0;
+    margin: 6px 0 0;
     border: 1px solid var(--border);
     border-left: 3px solid var(--danger);
     border-radius: var(--radius-sm);
     background: var(--surface);
-    font-size: 14px;
+    font-size: 12px;
 }
 .chat-checks.is-pass {
     border-left-color: var(--positive);
@@ -142,8 +142,8 @@ const origin = computed(() => {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 4px 8px;
+    gap: 6px;
+    padding: 5px 8px;
 }
 .chat-checks-badge {
     flex: 1;
@@ -162,7 +162,7 @@ const origin = computed(() => {
     color: var(--muted);
 }
 .chat-checks-origin {
-    font-size: 14px;
+    font-size: 11px;
 }
 .chat-checks-stale {
     flex: 0 1 auto;
@@ -170,7 +170,7 @@ const origin = computed(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 11px;
     font-weight: 600;
     color: var(--warning);
 }
@@ -181,21 +181,21 @@ const origin = computed(() => {
 .chat-checks-locate {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     white-space: nowrap;
 }
 .chat-checks-items {
     list-style: none;
     margin: 0;
-    padding: 0 8px 8px;
+    padding: 0 8px 6px;
     display: grid;
-    gap: 4px;
+    gap: 3px;
 }
 .chat-checks-items li {
     display: grid;
     grid-template-columns: auto 1fr auto;
     align-items: baseline;
-    gap: 8px;
+    gap: 6px;
     padding-left: 8px;
     border-left: 2px solid var(--danger);
 }
@@ -213,16 +213,16 @@ const origin = computed(() => {
 .chat-checks-readings {
     list-style: none;
     margin: 0;
-    padding: 4px 8px 8px;
+    padding: 4px 8px 6px;
     border-top: 1px solid var(--border);
     display: grid;
-    gap: 4px;
+    gap: 3px;
 }
 .chat-checks-readings li {
     display: grid;
     grid-template-columns: auto auto 1fr auto;
     align-items: baseline;
-    gap: 8px;
+    gap: 6px;
 }
 .chat-checks-readings li.is-ok > svg {
     color: var(--positive);
@@ -232,7 +232,7 @@ const origin = computed(() => {
 }
 .chat-checks-more {
     margin: 0;
-    padding: 0 8px 8px;
+    padding: 0 8px 6px;
     color: var(--muted);
 }
 </style>

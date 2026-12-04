@@ -6,13 +6,23 @@ import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plug
 import { useWindowSize, useEventListener, useLocalStorage } from '@vueuse/core';
 import { Splitpanes, Pane, type SplitpanesResizedPayload } from 'splitpanes';
 import {
+    MenubarRoot,
+    MenubarMenu,
+    MenubarTrigger,
+    MenubarPortal,
+    MenubarContent,
+    MenubarItem,
+    MenubarSeparator,
     DropdownMenuRoot,
     DropdownMenuTrigger,
     DropdownMenuPortal,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuLabel,
     ToolbarRoot,
     ToolbarButton,
+    ToolbarSeparator,
     DialogRoot,
     DialogPortal,
     DialogOverlay,
@@ -52,7 +62,7 @@ import {
     Undo2,
     Waves,
     X,
-} from './components/icons';
+} from 'lucide-vue-next';
 import { usePreferencesStore } from './stores/preferences';
 import { useAppearance } from './composables/useAppearance';
 import { tr } from './i18n';
@@ -70,7 +80,6 @@ import OpticalLayoutView from './components/OpticalLayoutView.vue';
 import OptimizePanel from './components/OptimizePanel.vue';
 import PrescriptionView from './components/PrescriptionView.vue';
 import AnalysisNavigator, { type AnalysisView } from './components/AnalysisNavigator.vue';
-import DesktopMenubar, { type DesktopTopMenu } from './components/DesktopMenubar.vue';
 import ChatPanel from './components/ChatPanel.vue';
 import type { BenchTarget } from './stores/chat';
 import MetricsBar from './components/MetricsBar.vue';
@@ -99,10 +108,7 @@ const views = TABS.filter((view) => !offStage(view));
 type WorkbenchView = (typeof views)[number];
 /** Prescription stays reachable through the dock and the narrow-screen view select; the grouped navigator drops the redundant entry. */
 const navGroups: { key: string; items: WorkbenchView[] }[] = [
-    {
-        key: 'inspect',
-        items: ['Layout', 'Spot diagram', 'MTF', 'Analysis', 'Ray inspection'],
-    },
+    { key: 'inspect', items: ['Layout', 'Spot diagram', 'MTF', 'Analysis', 'Ray inspection'] },
     { key: 'design', items: ['Edit', 'Optimize', 'Tolerance', 'Configurations'] },
     {
         key: 'project',
@@ -374,9 +380,7 @@ async function showPathFallback(): Promise<void> {
 
 async function openSettings(section: unknown = 'general'): Promise<void> {
     try {
-        await invoke('open_settings', {
-            section: section === 'agents' ? 'agents' : 'general',
-        });
+        await invoke('open_settings', { section: section === 'agents' ? 'agents' : 'general' });
         settingsError.value = '';
     } catch (error) {
         settingsError.value = errorMessage(error);
@@ -415,10 +419,7 @@ async function newSystem(): Promise<void> {
 }
 function toggleNavigator(): void {
     if (narrow.value) navDrawer.value = !navDrawer.value;
-    else
-        void preferences.patchWorkspace({
-            showNavigator: !p.value.workspace.showNavigator,
-        });
+    else void preferences.patchWorkspace({ showNavigator: !p.value.workspace.showNavigator });
 }
 function toggleDock(): void {
     void preferences.patchWorkspace({
@@ -518,213 +519,108 @@ function onTabKey(e: KeyboardEvent, index: number): void {
     tab.value = view;
     void nextTick(() => document.getElementById(`view-${TABS.indexOf(view)}`)?.focus());
 }
-const desktopMenus = computed<DesktopTopMenu[]>(() => [
-    {
-        id: 'file',
-        label: tr('menu.file'),
-        items: [
-            {
-                id: 'new',
-                label: tr('menu.newSystem'),
-                action: () => void newSystem(),
-            },
-            {
-                id: 'open',
-                label: tr('proj.openDialog'),
-                shortcut: `${mod}O`,
-                disabled: !canUseProject.value,
-                action: () => void browseProject('project_open'),
-            },
-            {
-                id: 'save-as',
-                label: tr('proj.saveAsDialog'),
-                shortcut: `${shiftMod}S`,
-                disabled: !canUseProject.value,
-                action: () => void browseProject('project_save_as'),
-            },
-            {
-                id: 'recent',
-                label: tr('proj.recent'),
-                children: projects.value?.recent.length
-                    ? projects.value.recent.map((path, idx) => ({
-                          id: `recent-${idx}`,
-                          label: path.split(/[\\/]/).pop() ?? path,
-                          disabled: !canUseProject.value,
-                          action: () => void runProjectPath('project_open', path),
-                      }))
-                    : [
-                          {
-                              id: 'recent-empty',
-                              label: tr('proj.noRecent'),
-                              disabled: true,
-                          },
-                      ],
-            },
-            {
-                id: 'import-export',
-                label: tr('menu.importExport'),
-                groupBreak: true,
-                action: () => openExchange(),
-            },
-            {
-                id: 'quit',
-                label: tr('menu.quit'),
-                groupBreak: true,
-                action: () => void getCurrentWindow().close(),
-            },
-        ],
-    },
-    {
-        id: 'edit',
-        label: tr('menu.edit'),
-        items: [
-            {
-                id: 'apply',
-                label: tr('menu.applyChanges'),
-                shortcut: `${mod}S`,
-                disabled: !canApplyAll.value,
-                action: () => void unifiedSave(),
-            },
-            {
-                id: 'revert',
-                label: tr('menu.revertDraft'),
-                disabled: !wb.dirty.value || wb.busy.value || !!wb.recovery.value,
-                action: () => wb.revert(),
-            },
-            {
-                id: 'undo',
-                label: tr('menu.undo'),
-                shortcut: `${mod}Z`,
-                groupBreak: true,
-                disabled: !canQuickAction.value || !wb.canUndo.value,
-                action: () => void wb.undo(),
-            },
-            {
-                id: 'redo',
-                label: tr('menu.redo'),
-                shortcut: `${shiftMod}Z`,
-                disabled: !canQuickAction.value || !wb.canRedo.value,
-                action: () => void wb.redo(),
-            },
-            {
-                id: 'autofocus',
-                label: tr('menu.paraxialFocus'),
-                groupBreak: true,
-                disabled: !canAutofocus.value,
-                action: () => void wb.autofocus(),
-            },
-        ],
-    },
-    {
-        id: 'view',
-        label: tr('menu.view'),
-        items: [
-            ...navGroups.map((group) => ({
-                id: `nav-${group.key}`,
-                label: tr(`nav.${group.key}`),
-                children: group.items.map((view) => ({
-                    id: `view-${view}`,
-                    label: tr(`tabs.${view}`),
-                    checked: tab.value === view,
-                    action: () => activate(view),
-                })),
-            })),
-            {
-                id: 'panels',
-                label: tr('app.navigator'),
-                groupBreak: true,
-                children: [
-                    {
-                        id: 'toggle-nav',
-                        label: tr('menu.navigator'),
-                        shortcut: `${mod}B`,
-                        checked: p.value.workspace.showNavigator,
-                        action: () => toggleNavigator(),
-                    },
-                    {
-                        id: 'toggle-dock',
-                        label: tr('menu.prescriptionDock'),
-                        shortcut: `${mod}J`,
-                        checked: p.value.workspace.showPrescriptionDock,
-                        action: () => toggleDock(),
-                    },
-                    {
-                        id: 'toggle-metrics',
-                        label: tr('menu.metricsBar'),
-                        checked: p.value.workspace.showMetrics,
-                        action: () =>
-                            void preferences.patchWorkspace({
-                                showMetrics: !p.value.workspace.showMetrics,
-                            }),
-                    },
-                    {
-                        id: 'toggle-status',
-                        label: tr('menu.statusBar'),
-                        checked: p.value.workspace.showStatusBar,
-                        action: () =>
-                            void preferences.patchWorkspace({
-                                showStatusBar: !p.value.workspace.showStatusBar,
-                            }),
-                    },
-                ],
-            },
-            {
-                id: 'palette',
-                label: tr('settings.accent'),
-                children: [
-                    {
-                        id: 'palette-blue',
-                        label: tr('settings.accentBlue'),
-                        checked: p.value.appearance.accent === 'blue',
-                        action: () => void preferences.patchAppearance({ accent: 'blue' }),
-                    },
-                    {
-                        id: 'palette-teal',
-                        label: tr('settings.accentTeal'),
-                        checked: p.value.appearance.accent === 'teal',
-                        action: () => void preferences.patchAppearance({ accent: 'teal' }),
-                    },
-                    {
-                        id: 'palette-amber',
-                        label: tr('settings.accentAmber'),
-                        checked: p.value.appearance.accent === 'amber',
-                        action: () => void preferences.patchAppearance({ accent: 'amber' }),
-                    },
-                ],
-            },
-        ],
-    },
-    {
-        id: 'tools',
-        label: tr('menu.tools'),
-        items: [
-            {
-                id: 'agents',
-                label: tr('menu.agentConnections'),
-                action: () => void openSettings('agents'),
-            },
-            {
-                id: 'glass',
-                label: tr('menu.glassCatalogs'),
-                action: () => void openGlassCatalogs(),
-            },
-            {
-                id: 'settings',
-                label: tr('menu.settings'),
-                shortcut: `${mod},`,
-                groupBreak: true,
-                action: () => void openSettings(),
-            },
-        ],
-    },
-]);
 </script>
 <template>
     <TooltipProvider :delay-duration="350">
         <div class="industrial-app">
             <a class="skip-link" href="#main">{{ tr('app.skip') }}</a>
             <div class="menubar-shell">
-                <DesktopMenubar :menus="desktopMenus" :label="tr('app.mainMenu')" />
+                <MenubarRoot class="menubar" :aria-label="tr('app.mainMenu')">
+                    <MenubarMenu
+                        ><MenubarTrigger>{{ tr('menu.file') }}</MenubarTrigger
+                        ><MenubarPortal
+                            ><MenubarContent class="menu-popup"
+                                ><MenubarItem @select="newSystem">{{
+                                    tr('menu.newSystem')
+                                }}</MenubarItem
+                                ><MenubarItem @select="openExchange">{{
+                                    tr('menu.importExport')
+                                }}</MenubarItem
+                                ><MenubarSeparator /><MenubarItem
+                                    @select="getCurrentWindow().close()"
+                                    >{{ tr('menu.quit') }}</MenubarItem
+                                ></MenubarContent
+                            ></MenubarPortal
+                        ></MenubarMenu
+                    >
+                    <MenubarMenu
+                        ><MenubarTrigger>{{ tr('menu.edit') }}</MenubarTrigger
+                        ><MenubarPortal
+                            ><MenubarContent class="menu-popup"
+                                ><MenubarItem :disabled="!canApplyAll" @select="unifiedSave()"
+                                    >{{ tr('menu.applyChanges') }}<kbd>{{ mod }}S</kbd></MenubarItem
+                                ><MenubarItem
+                                    :disabled="!wb.dirty.value || wb.busy.value"
+                                    @select="wb.revert()"
+                                    >{{ tr('menu.revertDraft') }}</MenubarItem
+                                ><MenubarSeparator /><MenubarItem
+                                    :disabled="!canQuickAction || !wb.canUndo.value"
+                                    @select="wb.undo()"
+                                    >{{ tr('menu.undo') }}<kbd>{{ mod }}Z</kbd></MenubarItem
+                                ><MenubarItem
+                                    :disabled="!canQuickAction || !wb.canRedo.value"
+                                    @select="wb.redo()"
+                                    >{{ tr('menu.redo') }}<kbd>{{ shiftMod }}Z</kbd></MenubarItem
+                                ><MenubarSeparator /><MenubarItem
+                                    :disabled="!canAutofocus"
+                                    @select="wb.autofocus()"
+                                    >{{ tr('menu.paraxialFocus') }}</MenubarItem
+                                ></MenubarContent
+                            ></MenubarPortal
+                        ></MenubarMenu
+                    >
+                    <MenubarMenu
+                        ><MenubarTrigger>{{ tr('menu.view') }}</MenubarTrigger
+                        ><MenubarPortal
+                            ><MenubarContent class="menu-popup"
+                                ><MenubarItem
+                                    v-for="view in views"
+                                    :key="view"
+                                    @select="activate(view)"
+                                    >{{ tr(`tabs.${view}`)
+                                    }}<span v-if="tab === view">✓</span></MenubarItem
+                                ><MenubarSeparator /><MenubarItem @select="toggleNavigator"
+                                    >{{ tr('menu.navigator') }}<kbd>{{ mod }}B</kbd></MenubarItem
+                                ><MenubarItem @select="toggleDock"
+                                    >{{ tr('menu.prescriptionDock')
+                                    }}<kbd>{{ mod }}J</kbd></MenubarItem
+                                ><MenubarItem
+                                    @select="
+                                        preferences.patchWorkspace({
+                                            showMetrics: !p.workspace.showMetrics,
+                                        })
+                                    "
+                                    >{{ tr('menu.metricsBar') }}
+                                    {{ p.workspace.showMetrics ? '✓' : '' }}</MenubarItem
+                                ><MenubarItem
+                                    @select="
+                                        preferences.patchWorkspace({
+                                            showStatusBar: !p.workspace.showStatusBar,
+                                        })
+                                    "
+                                    >{{ tr('menu.statusBar') }}
+                                    {{ p.workspace.showStatusBar ? '✓' : '' }}</MenubarItem
+                                ></MenubarContent
+                            ></MenubarPortal
+                        ></MenubarMenu
+                    >
+                    <MenubarMenu
+                        ><MenubarTrigger>{{ tr('menu.tools') }}</MenubarTrigger
+                        ><MenubarPortal
+                            ><MenubarContent class="menu-popup"
+                                ><MenubarItem @select="openSettings('agents')">{{
+                                    tr('menu.agentConnections')
+                                }}</MenubarItem
+                                ><MenubarItem @select="openGlassCatalogs">{{
+                                    tr('menu.glassCatalogs')
+                                }}</MenubarItem
+                                ><MenubarItem @select="openSettings"
+                                    >{{ tr('menu.settings') }}<kbd>{{ mod }},</kbd></MenubarItem
+                                ></MenubarContent
+                            ></MenubarPortal
+                        ></MenubarMenu
+                    >
+                </MenubarRoot>
             </div>
             <ToolbarRoot class="command-toolbar" :aria-label="tr('app.commands')">
                 <TooltipRoot
@@ -737,6 +633,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                         ></TooltipPortal
                     ></TooltipRoot
                 >
+                <ToolbarSeparator />
                 <div
                     v-if="wb.system.value?.bench"
                     class="mode-switch"
@@ -760,6 +657,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                         }}</span></ToolbarButton
                     >
                 </div>
+                <ToolbarSeparator v-if="wb.system.value?.bench" />
                 <TooltipRoot
                     ><TooltipTrigger as-child
                         ><ToolbarButton
@@ -777,6 +675,61 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                         ></TooltipPortal
                     ></TooltipRoot
                 >
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            :disabled="!wb.dirty.value || wb.busy.value || !!wb.recovery.value"
+                            :aria-label="tr('app.revert')"
+                            @click="wb.revert()"
+                            ><RotateCcw :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip">{{
+                            tr('app.revert')
+                        }}</TooltipContent></TooltipPortal
+                    ></TooltipRoot
+                >
+                <ToolbarSeparator />
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            class="secondary-tool"
+                            :disabled="!canQuickAction || !wb.canUndo.value"
+                            :aria-label="tr('menu.undo')"
+                            @click="wb.undo()"
+                            ><Undo2 :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('menu.undo') }} ({{ mod }}Z)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
+                >
+                <TooltipRoot
+                    ><TooltipTrigger as-child
+                        ><ToolbarButton
+                            class="secondary-tool"
+                            :disabled="!canQuickAction || !wb.canRedo.value"
+                            :aria-label="tr('menu.redo')"
+                            @click="wb.redo()"
+                            ><Redo2 :size="16" /></ToolbarButton></TooltipTrigger
+                    ><TooltipPortal
+                        ><TooltipContent class="tooltip"
+                            >{{ tr('menu.redo') }} ({{ shiftMod }}Z)</TooltipContent
+                        ></TooltipPortal
+                    ></TooltipRoot
+                >
+                <ToolbarButton
+                    class="secondary-tool"
+                    :disabled="!canAutofocus"
+                    :title="tr('app.paraxialFocus')"
+                    :aria-label="tr('app.paraxialFocus')"
+                    @click="wb.autofocus()"
+                    ><Crosshair :size="16" /><span class="tool-label">{{
+                        tr('app.paraxialFocus')
+                    }}</span></ToolbarButton
+                >
+                <ToolbarSeparator
+                    v-if="configurations.length || narrow || !p.workspace.showNavigator"
+                />
                 <select
                     v-if="configurations.length"
                     class="config-quick"
@@ -841,6 +794,9 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                                 class="menu-popup project-menu"
                                 :side-offset="4"
                                 align="start"
+                                ><DropdownMenuLabel class="menu-label">{{
+                                    tr('app.projectMenu')
+                                }}</DropdownMenuLabel
                                 ><DropdownMenuItem
                                     class="menu-item"
                                     :disabled="!canUseProject"
@@ -856,29 +812,38 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                                 ><DropdownMenuItem class="menu-item" @select="newSystem()">{{
                                     tr('proj.newWorkspace')
                                 }}</DropdownMenuItem
+                                ><DropdownMenuSeparator />
+                                <DropdownMenuLabel class="menu-label">{{
+                                    tr('proj.recent')
+                                }}</DropdownMenuLabel
                                 ><template v-if="projects?.recent.length">
                                     <DropdownMenuItem
-                                        v-for="(path, idx) in projects.recent"
+                                        v-for="path in projects.recent"
                                         :key="path"
                                         class="menu-item recent-item"
-                                        :class="{ 'menu-group-break': idx === 0 }"
                                         :disabled="!canUseProject"
                                         :title="path"
                                         @select="runProjectPath('project_open', path)"
                                         >{{ path.split(/[\\/]/).pop() ?? path }}</DropdownMenuItem
                                     >
                                 </template>
+                                <DropdownMenuItem v-else class="menu-item" :disabled="true">{{
+                                    tr('proj.noRecent')
+                                }}</DropdownMenuItem>
+                                <DropdownMenuSeparator />
                                 <div class="project-path-fallback">
                                     <p v-if="projectMenuFallback" class="menu-note">
                                         {{ tr('proj.dialogUnavailable') }}
                                     </p>
+                                    <label class="menu-label" for="project-path">{{
+                                        tr('proj.pathLabel')
+                                    }}</label>
                                     <div class="project-path-row">
                                         <input
                                             id="project-path"
                                             ref="pathInput"
                                             v-model="projectPath"
                                             type="text"
-                                            :aria-label="tr('proj.pathLabel')"
                                             :placeholder="tr('proj.pathPlaceholder')"
                                             @keydown.enter.prevent="
                                                 runProjectPath('project_open', projectPath)
@@ -925,6 +890,9 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                                 : tr('app.benchUnsaved')
                         }}</span
                     >
+                    <span class="doc-rev" :title="tr('app.revision', { n: wb.revision.value })">{{
+                        tr('app.revision', { n: wb.revision.value })
+                    }}</span>
                 </div>
                 <MetricsBar
                     v-if="p.workspace.showMetrics && wb.paraxial.value && !narrow && !showMetrics"
@@ -937,59 +905,6 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                 <TooltipRoot
                     ><TooltipTrigger as-child
                         ><ToolbarButton
-                            class="secondary-tool"
-                            :disabled="!wb.dirty.value || wb.busy.value || !!wb.recovery.value"
-                            :aria-label="tr('app.revert')"
-                            @click="wb.revert()"
-                            ><RotateCcw :size="16" /></ToolbarButton></TooltipTrigger
-                    ><TooltipPortal
-                        ><TooltipContent class="tooltip">{{
-                            tr('app.revert')
-                        }}</TooltipContent></TooltipPortal
-                    ></TooltipRoot
-                >
-                <TooltipRoot
-                    ><TooltipTrigger as-child
-                        ><ToolbarButton
-                            class="secondary-tool"
-                            :disabled="!canQuickAction || !wb.canUndo.value"
-                            :aria-label="tr('menu.undo')"
-                            @click="wb.undo()"
-                            ><Undo2 :size="16" /></ToolbarButton></TooltipTrigger
-                    ><TooltipPortal
-                        ><TooltipContent class="tooltip"
-                            >{{ tr('menu.undo') }} ({{ mod }}Z)</TooltipContent
-                        ></TooltipPortal
-                    ></TooltipRoot
-                >
-                <TooltipRoot
-                    ><TooltipTrigger as-child
-                        ><ToolbarButton
-                            class="secondary-tool"
-                            :disabled="!canQuickAction || !wb.canRedo.value"
-                            :aria-label="tr('menu.redo')"
-                            @click="wb.redo()"
-                            ><Redo2 :size="16" /></ToolbarButton></TooltipTrigger
-                    ><TooltipPortal
-                        ><TooltipContent class="tooltip"
-                            >{{ tr('menu.redo') }} ({{ shiftMod }}Z)</TooltipContent
-                        ></TooltipPortal
-                    ></TooltipRoot
-                >
-                <ToolbarButton
-                    class="secondary-tool"
-                    :disabled="!canAutofocus"
-                    :title="tr('app.paraxialFocus')"
-                    :aria-label="tr('app.paraxialFocus')"
-                    @click="wb.autofocus()"
-                    ><Crosshair :size="16" /><span class="tool-label">{{
-                        tr('app.paraxialFocus')
-                    }}</span></ToolbarButton
-                >
-                <TooltipRoot
-                    ><TooltipTrigger as-child
-                        ><ToolbarButton
-                            class="secondary-tool"
                             :aria-label="tr('menu.prescriptionDock')"
                             :aria-pressed="p.workspace.showPrescriptionDock"
                             @click="toggleDock"
@@ -1015,10 +930,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                 >
                 <TooltipRoot
                     ><TooltipTrigger as-child
-                        ><ToolbarButton
-                            class="secondary-tool"
-                            :aria-label="tr('settings.title')"
-                            @click="openSettings"
+                        ><ToolbarButton :aria-label="tr('settings.title')" @click="openSettings"
                             ><Settings2 :size="16" /></ToolbarButton></TooltipTrigger
                     ><TooltipPortal
                         ><TooltipContent class="tooltip"
@@ -1047,9 +959,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                             preferences.conflictMessage ||
                             settingsError,
                     })
-                }}<button @click="preferences.retry()">
-                    {{ tr('app.prefsRetry') }}
-                </button>
+                }}<button @click="preferences.retry()">{{ tr('app.prefsRetry') }}</button>
             </div>
             <button
                 v-if="chatOpen && narrow"
@@ -1079,7 +989,8 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                             aria-orientation="vertical"
                             class="view-list"
                         >
-                            <div v-for="group in navGroups" :key="group.key" class="nav-group">
+                            <template v-for="group in navGroups" :key="group.key">
+                                <div class="nav-group-label">{{ tr(`nav.${group.key}`) }}</div>
                                 <button
                                     v-for="view in group.items"
                                     :id="`view-${TABS.indexOf(view)}`"
@@ -1100,7 +1011,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                                     />
                                     {{ tr(`tabs.${view}`) }}
                                 </button>
-                            </div>
+                            </template>
                         </div>
                     </aside></Pane
                 >
@@ -1507,7 +1418,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
             <DialogRoot v-model:open="exchangeOpen"
                 ><DialogPortal
                     ><DialogOverlay class="drawer-overlay" /><DialogContent
-                        class="tw:fixed tw:top-1/2 tw:left-1/2 tw:z-91 tw:max-h-[calc(100vh-48px)] tw:w-[min(880px,calc(100vw-32px))] tw:-translate-x-1/2 tw:-translate-y-1/2 tw:overflow-auto tw:rounded-[20px] tw:bg-panel tw:shadow-md tw:[&>.panel]:m-0 tw:[&>.panel]:border-0 tw:[&>.panel]:shadow-none tw:[&_.panel-head]:pr-12"
+                        class="tw:fixed tw:top-1/2 tw:left-1/2 tw:z-91 tw:max-h-[calc(100vh-48px)] tw:w-[min(880px,calc(100vw-32px))] tw:-translate-x-1/2 tw:-translate-y-1/2 tw:overflow-auto tw:rounded-app tw:border tw:border-border tw:bg-panel tw:shadow-2xl tw:[&>.panel]:m-0 tw:[&>.panel]:border-0 tw:[&>.panel]:shadow-none tw:[&_.panel-head]:pr-11"
                         :aria-describedby="undefined"
                         ><DialogTitle class="sr-only">{{ tr('tabs.Import / Export') }}</DialogTitle
                         ><DialogClose class="drawer-close" :aria-label="tr('common.close')"
@@ -1544,7 +1455,8 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                             aria-orientation="vertical"
                             class="view-list"
                         >
-                            <div v-for="group in navGroups" :key="group.key" class="nav-group">
+                            <template v-for="group in navGroups" :key="group.key">
+                                <div class="nav-group-label">{{ tr(`nav.${group.key}`) }}</div>
                                 <button
                                     v-for="view in group.items"
                                     :id="`view-${TABS.indexOf(view)}`"
@@ -1565,7 +1477,7 @@ const desktopMenus = computed<DesktopTopMenu[]>(() => [
                                     />
                                     {{ tr(`tabs.${view}`) }}
                                 </button>
-                            </div>
+                            </template>
                         </div></DialogContent
                     ></DialogPortal
                 ></DialogRoot

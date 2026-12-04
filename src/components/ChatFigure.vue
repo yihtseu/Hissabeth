@@ -11,7 +11,7 @@ import {
     X,
     ZoomIn,
     ZoomOut,
-} from './icons';
+} from 'lucide-vue-next';
 import { FocusScope } from 'reka-ui';
 import { tr } from '../i18n';
 import { useFreshness, useStaleLabel } from '../composables/useFreshness';
@@ -292,7 +292,7 @@ const transform = computed(
 
 <style scoped>
 .chat-figure {
-    margin: 8px 0 0;
+    margin: 6px 0 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--surface);
@@ -302,7 +302,7 @@ const transform = computed(
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 8px;
+    padding: 4px 6px;
     border-bottom: 1px solid var(--border);
 }
 .chat-figure-toolbar button {
@@ -314,7 +314,7 @@ const transform = computed(
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
 }
 .chat-figure-origin {
@@ -323,7 +323,7 @@ const transform = computed(
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 11px;
     color: var(--muted);
 }
 .chat-figure-stale {
@@ -332,7 +332,7 @@ const transform = computed(
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 11px;
     font-weight: 600;
     color: var(--warning);
 }
@@ -354,8 +354,8 @@ const transform = computed(
     user-select: none;
 }
 .chat-figure-omitted {
-    padding: 8px 12px;
-    font-size: 14px;
+    padding: 8px 10px;
+    font-size: 12px;
     color: var(--muted);
 }
 .chat-figure-dialog {

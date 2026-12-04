@@ -3,7 +3,7 @@ import { tr } from '../i18n';
 import { usePreferencesStore } from '../stores/preferences';
 const preferences = usePreferencesStore();
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Maximize2, ZoomIn, ZoomOut } from './icons';
+import { Maximize2, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import { select } from 'd3-selection';
 import { zoom, zoomIdentity, type D3ZoomEvent, type ZoomBehavior } from 'd3-zoom';
 import { FALLBACK_COLOR, rgbCss } from '../color';
@@ -786,8 +786,8 @@ const hudStyle = computed(() => {
     right: 8px;
     z-index: 2;
     display: flex;
-    gap: 4px;
-    padding: 4px;
+    gap: 2px;
+    padding: 2px;
     border-radius: var(--radius);
     background: var(--panel);
     border: 1px solid var(--border);
@@ -795,7 +795,7 @@ const hudStyle = computed(() => {
 }
 .layout-hud-top button {
     min-height: 24px;
-    padding: 4px 8px;
+    padding: 3px 6px;
     border: 0;
     background: transparent;
 }
@@ -839,13 +839,13 @@ const hudStyle = computed(() => {
     z-index: 2;
     width: v-bind('`${HUD_W}px`');
     box-sizing: border-box;
-    padding: 8px 12px 8px;
+    padding: 7px 10px 8px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     background: var(--panel);
     box-shadow: var(--shadow-sm);
     color: var(--text);
-    font-size: 14px;
+    font-size: 12px;
     line-height: 1.55;
     pointer-events: none;
     transform: translateY(calc(-100% - 6px));
@@ -854,11 +854,11 @@ const hudStyle = computed(() => {
 .surface-hud-head {
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    margin-bottom: 4px;
+    gap: 6px;
+    margin-bottom: 2px;
 }
 .surface-hud-title {
-    font-weight: 600;
+    font-weight: 650;
     font-variant-numeric: tabular-nums;
 }
 .surface-hud-label {
@@ -871,7 +871,7 @@ const hudStyle = computed(() => {
 .surface-hud-stop {
     margin-left: auto;
     color: var(--accent);
-    font-size: 14px;
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
 }

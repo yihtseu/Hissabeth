@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Activity, Dice5, Plus, Sparkles, Trash2 } from './icons';
+import { Activity, Dice5, Plus, Sparkles, Trash2 } from 'lucide-vue-next';
 import { callTool, errorMessage } from '../api';
 import { tr } from '../i18n';
 import type {

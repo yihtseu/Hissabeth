@@ -11,7 +11,7 @@ import {
     SlidersHorizontal,
     Languages,
     Info,
-} from './components/icons';
+} from 'lucide-vue-next';
 import AboutSection from './components/AboutSection.vue';
 import { usePreferencesStore } from './stores/preferences';
 import { useAppearance } from './composables/useAppearance';
@@ -394,6 +394,7 @@ void detect();
                             >
                         </template>
                         <template v-if="id === 'display'">
+                            <p class="note">{{ tr('settings.decimalsHelp') }}</p>
                             <label class="check"
                                 ><input v-model="draft.display.layoutRayArrows" type="checkbox" />{{
                                     tr('settings.layoutRayArrows')

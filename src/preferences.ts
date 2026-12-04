@@ -82,7 +82,7 @@ export function defaultPreferences(): Preferences {
             theme: 'system',
             accent: 'blue',
             density: 'compact',
-            fontSize: 14,
+            fontSize: 13,
             reducedMotion: false,
         },
         workspace: {
@@ -109,7 +109,7 @@ export function defaultPreferences(): Preferences {
 }
 
 export const PREF_LIMITS = {
-    fontSize: { min: 14, max: 16 },
+    fontSize: { min: 11, max: 18 },
     navigatorSize: { min: 10, max: 40 },
     dockSize: { min: 15, max: 60 },
     decimals: { min: 0, max: 8 },
