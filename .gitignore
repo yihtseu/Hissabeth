@@ -6,4 +6,4 @@
 *.tsbuildinfo
 /site/dist/
 /site/.vitepress/cache/
-.cloudflare/
+/.wrangler/
