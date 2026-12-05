@@ -2801,9 +2801,7 @@ defineExpose({ saveBench, discardBench, locate });
                                 :key="c.from + ':' + c.port"
                                 class="conn-chip"
                             >
-                                <span
-                                    >{{ c.port }} → <b>{{ c.to }}</b></span
-                                >
+                                <span>{{ c.port }} → <b>{{ c.to }}</b></span>
                                 <button
                                     type="button"
                                     class="small"

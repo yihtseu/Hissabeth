@@ -751,9 +751,7 @@ const hudStyle = computed(() => {
             </summary>
             <table>
                 <caption class="sr-only">
-                    {{
-                        tr('layout.rejectedCaption')
-                    }}
+                    {{ tr('layout.rejectedCaption') }}
                 </caption>
                 <thead>
                     <tr>

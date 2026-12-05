@@ -37,9 +37,7 @@ const groupStarts = computed(() => {
     <div class="table-scroll" role="region" :aria-label="caption" tabindex="0">
         <table class="wide-table ray-table">
             <caption>
-                {{
-                    caption
-                }}
+                {{ caption }}
             </caption>
             <thead>
                 <tr>

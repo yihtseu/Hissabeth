@@ -183,9 +183,7 @@ function onMax(e: Event): void {
             <summary>{{ tr('mtf.dataTable') }}</summary>
             <table>
                 <caption class="sr-only">
-                    {{
-                        tr('mtf.dataCaption')
-                    }}
+                    {{ tr('mtf.dataCaption') }}
                 </caption>
                 <thead>
                     <tr>

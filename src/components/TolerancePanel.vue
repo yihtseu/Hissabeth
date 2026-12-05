@@ -481,9 +481,7 @@ const unitForKind = (k: ToleranceOperand['kind']) =>
                 </div>
                 <div>
                     <dt>{{ tr('tol.mean') }}</dt>
-                    <dd>
-                        {{ fmt(mcResult.mean) }} <small>± {{ fmt(mcResult.std_dev) }}</small>
-                    </dd>
+                    <dd>{{ fmt(mcResult.mean) }} <small>± {{ fmt(mcResult.std_dev) }}</small></dd>
                 </div>
                 <div>
                     <dt>P50 / P90 / P98</dt>

@@ -348,9 +348,7 @@ const DRAW_HELP = computed(() => tr('rx.drawHelp'));
             >
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('rx.caption')
-                        }}
+                        {{ tr('rx.caption') }}
                     </caption>
                     <thead>
                         <tr>

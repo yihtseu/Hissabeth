@@ -288,9 +288,7 @@ const rawJson = computed(() =>
                 <div v-for="t in s.tables" :key="t.id" class="table-scroll">
                     <table class="report-table">
                         <caption>
-                            {{
-                                reportTableLabel(s.id, t)
-                            }}
+                            {{ reportTableLabel(s.id, t) }}
                         </caption>
                         <thead>
                             <tr>
@@ -348,9 +346,7 @@ const rawJson = computed(() =>
                 <div class="table-scroll">
                     <table class="report-table">
                         <caption>
-                            {{
-                                tr('report.diagnosticsCaption')
-                            }}
+                            {{ tr('report.diagnosticsCaption') }}
                         </caption>
                         <thead>
                             <tr>

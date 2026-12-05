@@ -197,9 +197,7 @@ async function clear(): Promise<void> {
                 </p>
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('aperture.boundariesCaption')
-                        }}
+                        {{ tr('aperture.boundariesCaption') }}
                     </caption>
                     <thead>
                         <tr>
@@ -268,9 +266,7 @@ async function clear(): Promise<void> {
                 </p>
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('aperture.coverageCaption')
-                        }}
+                        {{ tr('aperture.coverageCaption') }}
                     </caption>
                     <thead>
                         <tr>
@@ -324,9 +320,7 @@ async function clear(): Promise<void> {
                     </h4>
                     <table aria-labelledby="ap-fail-title">
                         <caption class="sr-only">
-                            {{
-                                tr('aperture.failuresCaption')
-                            }}
+                            {{ tr('aperture.failuresCaption') }}
                         </caption>
                         <thead>
                             <tr>

@@ -238,12 +238,8 @@ async function evaluate(): Promise<void> {
         >
             <table>
                 <caption class="sr-only">
-                    {{
-                        tr('fragments.glassSearchResults')
-                    }}
-                    {{
-                        pageText
-                    }}
+                    {{ tr('fragments.glassSearchResults') }}
+                    {{ pageText }}
                 </caption>
                 <thead>
                     <tr>

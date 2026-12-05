@@ -126,9 +126,7 @@ const CONFIGURATION_LIMIT = 64;
             >
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('cfg.caption')
-                        }}
+                        {{ tr('cfg.caption') }}
                     </caption>
                     <thead>
                         <tr>
