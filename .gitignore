@@ -1,7 +1,9 @@
 /node_modules/
 /dist/
 /src-tauri/target/
+/src/wasm-pkg/
 /reference/
 *.tsbuildinfo
 /site/dist/
 /site/.vitepress/cache/
+/.wrangler/

@@ -1463,9 +1463,27 @@ fn align_to_plane(
         let wt = (wu * c).hypot(wv * s);
         let ws = (wu * s).hypot(wv * c);
         if c >= s {
-            Ok((state.q_u, state.q_v, state.lam_u, state.lam_v, t_in, s_in, wt, ws))
+            Ok((
+                state.q_u,
+                state.q_v,
+                state.lam_u,
+                state.lam_v,
+                t_in,
+                s_in,
+                wt,
+                ws,
+            ))
         } else {
-            Ok((state.q_v, state.q_u, state.lam_v, state.lam_u, t_in, s_in, wt, ws))
+            Ok((
+                state.q_v,
+                state.q_u,
+                state.lam_v,
+                state.lam_u,
+                t_in,
+                s_in,
+                wt,
+                ws,
+            ))
         }
     } else {
         Ok((state.q_u, state.q_v, state.lam_u, state.lam_v, u, v, wu, wv))
@@ -1769,10 +1787,7 @@ fn envelope<'a>(
                         })
                         .collect();
                     if e.acceptance_f_number.is_some() || !rect_regions.is_empty() {
-                        let beam_f = [
-                            q_beam_f_number(qt, lt, n),
-                            q_beam_f_number(qs, ls, n),
-                        ];
+                        let beam_f = [q_beam_f_number(qt, lt, n), q_beam_f_number(qs, ls, n)];
                         let cone_status = e.acceptance_f_number.map(|af| {
                             [
                                 super::gaussian::cone_comparison(beam_f[0], Some(af)),
@@ -1992,14 +2007,18 @@ fn envelope<'a>(
     Ok(out)
 }
 
-#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveLensMode {
     Collimate,
     FocusAt,
 }
 
-#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveLensAxis {
     Mean,
@@ -2007,7 +2026,9 @@ pub enum SolveLensAxis {
     Sagittal,
 }
 
-#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[derive(
+    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, Serialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SolveLensBranch {
     Far,
@@ -2212,14 +2233,11 @@ pub(crate) fn solve_lens(
                 prev_d = d;
                 prev_re = qt.re;
             }
-            if let Some(&(mut a, mut b)) = brackets
-                .iter()
-                .min_by(|x, y| {
-                    ((0.5 * (x.0 + x.1)) - d_cur)
-                        .abs()
-                        .total_cmp(&((0.5 * (y.0 + y.1)) - d_cur).abs())
-                })
-            {
+            if let Some(&(mut a, mut b)) = brackets.iter().min_by(|x, y| {
+                ((0.5 * (x.0 + x.1)) - d_cur)
+                    .abs()
+                    .total_cmp(&((0.5 * (y.0 + y.1)) - d_cur).abs())
+            }) {
                 let mut fa = q_at_target(a).re;
                 for _ in 0..64 {
                     let mid = 0.5 * (a + b);
@@ -2282,7 +2300,10 @@ pub(crate) fn solve_lens(
         }
     }
     if approximate {
-        basis.assume(AssumptionCode::ApproximateCollimation, vec![elem.id.clone()]);
+        basis.assume(
+            AssumptionCode::ApproximateCollimation,
+            vec![elem.id.clone()],
+        );
     }
 
     Ok(SolveLensResult {
@@ -2433,7 +2454,18 @@ pub(crate) fn wavelength_sweep(
     };
     let _ = eval_at;
 
-    let sample_at = |w_nm: f64, target_hint: Option<&str>| -> Result<(BenchSweepPoint, Option<String>, Option<V3>, Option<[f64; 2]>, Option<f64>), String> {
+    let sample_at = |w_nm: f64,
+                     target_hint: Option<&str>|
+     -> Result<
+        (
+            BenchSweepPoint,
+            Option<String>,
+            Option<V3>,
+            Option<[f64; 2]>,
+            Option<f64>,
+        ),
+        String,
+    > {
         let mut b = base.clone();
         b.sources[src_idx].wavelength = w_nm;
         let trace = b.trace_resolved(system)?;
@@ -2529,8 +2561,7 @@ pub(crate) fn wavelength_sweep(
     };
 
     let ref_w = req.wavelength_min_nm
-        + (req.wavelength_max_nm - req.wavelength_min_nm) * (ref_idx as f64)
-            / ((n_pts - 1) as f64);
+        + (req.wavelength_max_nm - req.wavelength_min_nm) * (ref_idx as f64) / ((n_pts - 1) as f64);
     let (ref_pt, resolved_target, ref_dir, slit_size_mm, acceptance_f_number) =
         sample_at(ref_w, req.target_element_id.as_deref())?;
     let ref_local = ref_pt.local_hit_mm;
@@ -2578,18 +2609,18 @@ pub(crate) fn wavelength_sweep(
         ),
         slit_throughput: sweep_bounds(points.iter().filter_map(|p| p.slit_throughput)),
         beam_f_number_min: sweep_bounds(points.iter().filter_map(|p| {
-            p.beam_f_numbers
-                .and_then(|f| match (f[0], f[1]) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                })
+            p.beam_f_numbers.and_then(|f| match (f[0], f[1]) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            })
         })),
         min_clearance_ratio: sweep_bounds(points.iter().filter_map(|p| p.min_clearance_ratio)),
         max_angular_offset_deg: max_ang,
         off_axis_warning: max_ang > 5.0,
-        overfilled_any: points
-            .iter()
-            .any(|p| p.cone_status.is_some_and(|st| st.contains(&Some("overfilled")))),
+        overfilled_any: points.iter().any(|p| {
+            p.cone_status
+                .is_some_and(|st| st.contains(&Some("overfilled")))
+        }),
     };
 
     let mut basis = Basis::default();
@@ -11228,7 +11259,12 @@ mod tests {
             normal: None,
         }];
         slit.acceptance_f_number = Some(120.0); // Deliberately narrower acceptance cone -> overfill warning
-        let det = mount_element("D1", DETECTOR, [250. + f_blue + 50., 200., 75.], [1., 0., 0.]);
+        let det = mount_element(
+            "D1",
+            DETECTOR,
+            [250. + f_blue + 50., 200., 75.],
+            [1., 0., 0.],
+        );
         b.elements.push(lens);
         b.elements.push(slit);
         b.elements.push(det);

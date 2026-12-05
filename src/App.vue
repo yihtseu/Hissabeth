@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog';
+import {
+    activeWebModal,
+    closeWebModal,
+    openWebGlassCatalogs,
+    openWebSettings,
+} from './platform/modals';
+import { dismissToast, toasts } from './platform/toast';
 import { useWindowSize, useEventListener, useLocalStorage } from '@vueuse/core';
 import { Splitpanes, Pane, type SplitpanesResizedPayload } from 'splitpanes';
 import {
@@ -66,7 +73,7 @@ import {
 import { usePreferencesStore } from './stores/preferences';
 import { useAppearance } from './composables/useAppearance';
 import { tr } from './i18n';
-import { callTool, errorMessage } from './api';
+import { callTool, errorMessage, inDesktop } from './api';
 import { useWorkbench } from './composables/useWorkbench';
 import { hoverSurface } from './composables/useSurfaceSelection';
 import AnalysisPanel from './components/AnalysisPanel.vue';
@@ -378,15 +385,29 @@ async function showPathFallback(): Promise<void> {
     pathInput.value?.focus();
 }
 
+const SettingsModal = defineAsyncComponent(() => import('./SettingsApp.vue'));
+const GlassCatalogsModal = defineAsyncComponent(() => import('./GlassCatalogsApp.vue'));
+
 async function openSettings(section: unknown = 'general'): Promise<void> {
+    const target = section === 'agents' ? 'agents' : 'general';
+    if (!inDesktop()) {
+        openWebSettings();
+        settingsError.value = '';
+        return;
+    }
     try {
-        await invoke('open_settings', { section: section === 'agents' ? 'agents' : 'general' });
+        await invoke('open_settings', { section: target });
         settingsError.value = '';
     } catch (error) {
         settingsError.value = errorMessage(error);
     }
 }
 async function openGlassCatalogs(): Promise<void> {
+    if (!inDesktop()) {
+        openWebGlassCatalogs();
+        settingsError.value = '';
+        return;
+    }
     try {
         await invoke('open_glass_catalogs');
         settingsError.value = '';
@@ -536,7 +557,8 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                 ><MenubarItem @select="openExchange">{{
                                     tr('menu.importExport')
                                 }}</MenubarItem
-                                ><MenubarSeparator /><MenubarItem
+                                ><MenubarSeparator v-if="inDesktop()" /><MenubarItem
+                                    v-if="inDesktop()"
                                     @select="getCurrentWindow().close()"
                                     >{{ tr('menu.quit') }}</MenubarItem
                                 ></MenubarContent
@@ -608,7 +630,7 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                         ><MenubarTrigger>{{ tr('menu.tools') }}</MenubarTrigger
                         ><MenubarPortal
                             ><MenubarContent class="menu-popup"
-                                ><MenubarItem @select="openSettings('agents')">{{
+                                ><MenubarItem v-if="inDesktop()" @select="openSettings('agents')">{{
                                     tr('menu.agentConnections')
                                 }}</MenubarItem
                                 ><MenubarItem @select="openGlassCatalogs">{{
@@ -1028,7 +1050,7 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                                     role="tabpanel"
                                     :aria-label="tr(`tabs.${tab}`)"
                                 >
-                                    <div class="view-heading">
+                                    <div v-if="tab !== 'Layout'" class="view-heading">
                                         <h1>{{ tr(`tabs.${tab}`) }}</h1>
                                         <span role="status" class="connection-state"
                                             ><i
@@ -1482,6 +1504,37 @@ function onTabKey(e: KeyboardEvent, index: number): void {
                     ></DialogPortal
                 ></DialogRoot
             >
+            <DialogRoot
+                :open="activeWebModal !== null"
+                @update:open="
+                    (open) => {
+                        if (!open) closeWebModal();
+                    }
+                "
+                ><DialogPortal
+                    ><DialogOverlay class="drawer-overlay" /><DialogContent class="web-modal-dialog"
+                        ><SettingsModal v-if="activeWebModal === 'settings'" /><GlassCatalogsModal
+                            v-else-if="activeWebModal === 'glass'" /></DialogContent></DialogPortal
+            ></DialogRoot>
+            <div v-if="toasts.length" class="toast-stack" aria-live="polite">
+                <div
+                    v-for="item in toasts"
+                    :key="item.id"
+                    class="toast-item"
+                    :class="item.tone"
+                    role="status"
+                >
+                    <span>{{ item.message }}</span>
+                    <button
+                        type="button"
+                        class="toast-close"
+                        :aria-label="tr('common.close')"
+                        @click="dismissToast(item.id)"
+                    >
+                        <X :size="14" aria-hidden="true" />
+                    </button>
+                </div>
+            </div>
         </div>
     </TooltipProvider>
 </template>

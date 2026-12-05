@@ -1,0 +1,12 @@
+# Cloudflare static assets headers for bench.hissabeth.org.
+# Hashed build output never changes; the shell and service worker must revalidate.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache

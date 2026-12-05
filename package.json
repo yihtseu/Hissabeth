@@ -5,7 +5,11 @@
     "type": "module",
     "scripts": {
         "dev": "bun run build:agent && vite",
-        "build": "vue-tsc --noEmit && vite build && bun run build:agent",
+        "build": "vue-tsc --noEmit && vite build && bun run build:agent && bun run build:sw",
+        "build:sw": "bun build src/sw.ts --target=browser --minify --outfile=dist/sw.js",
+        "build:wasm": "cargo build --manifest-path src-tauri/Cargo.toml --target wasm32-unknown-unknown --no-default-features --lib --release && wasm-bindgen --target web --out-dir src/wasm-pkg src-tauri/target/wasm32-unknown-unknown/release/hissabeth_lib.wasm",
+        "build:bench": "bash scripts/build-bench.sh",
+        "build:pwa": "bun run build:wasm && vue-tsc --noEmit && vite build && bun run build:sw",
         "preview": "vite preview",
         "site:dev": "vitepress dev site",
         "site:build": "vitepress build site",
@@ -67,6 +71,7 @@
         "vite": "^8.3.5",
         "vitepress": "^1.6.4",
         "vitest": "^5.0.5",
-        "vue-tsc": "^3.3.13"
+        "vue-tsc": "^3.3.13",
+        "wrangler": "^4.171.0"
     }
 }

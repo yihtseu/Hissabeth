@@ -5,6 +5,8 @@ import { FolderOpen, SaveAll } from 'lucide-vue-next';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { callTool, errorMessage, inDesktop, type ToolResult } from '../api';
+import { saveFileWithPicker } from '../platform/files';
+import { notify } from '../platform/toast';
 import type { ImportFormat, OpticalSystem, ProjectListResult } from '../types';
 
 const props = defineProps<{
@@ -276,19 +278,18 @@ async function doExport(): Promise<void> {
     }
 }
 
-function download(): void {
+async function download(): Promise<void> {
     const name = downloadName.value;
     if (!text.value || !name) return;
-    const url = URL.createObjectURL(new Blob([text.value], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    status.value = tr('ie.savedFile', { name: name });
-    error.value = '';
+    const mime = name.toLowerCase().endsWith('.zmx') ? 'text/plain' : 'application/json';
+    try {
+        const saved = await saveFileWithPicker({ filename: name, content: text.value, mime });
+        if (!saved) return;
+        notify(tr('ie.savedFile', { name: saved }), 'ok');
+        error.value = '';
+    } catch (e) {
+        error.value = errorMessage(e);
+    }
 }
 
 async function onFile(e: Event): Promise<void> {

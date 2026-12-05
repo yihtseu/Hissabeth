@@ -14,6 +14,9 @@ import {
 } from 'lucide-vue-next';
 import { FocusScope } from 'reka-ui';
 import { tr } from '../i18n';
+import { errorMessage } from '../api';
+import { saveFileWithPicker } from '../platform/files';
+import { notify } from '../platform/toast';
 import { useFreshness, useStaleLabel } from '../composables/useFreshness';
 import type { ChatFigure } from '../stores/chat';
 
@@ -95,16 +98,16 @@ function move(event: PointerEvent): void {
 function up(): void {
     drag = null;
 }
-function download(): void {
+async function download(): Promise<void> {
     const { mime, filename } = props.figure;
     if (!data.value) return;
     const bytes = Uint8Array.from(atob(data.value), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+        const saved = await saveFileWithPicker({ filename, content: bytes, mime });
+        if (saved) notify(tr('benchLab.exported', { file: saved }), 'ok');
+    } catch (e) {
+        loadError.value = errorMessage(e);
+    }
 }
 function key(event: KeyboardEvent): void {
     if (event.key === 'Escape') {

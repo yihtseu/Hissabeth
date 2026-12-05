@@ -1,7 +1,17 @@
 import { defineStore } from 'pinia';
 import { computed, reactive, ref } from 'vue';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { errorMessage } from '../api';
+import { errorMessage, inDesktop } from '../api';
+import {
+    loadWebChatHistory,
+    runWebChatTurn,
+    saveWebChatHistory,
+    settleTranscript,
+    transcriptFromEntries,
+    userMessage,
+    type AssistantMessage,
+} from '../platform/webChat';
+import { AssistantError, assistantStatus, initAssistant } from '../platform/assistant';
 import { tr } from '../i18n';
 import type { AgentInfo } from '../types';
 import type { AgentTarget } from '../preferences';
@@ -125,6 +135,8 @@ export interface Conversation {
     messages: ChatEntry[];
     outcome: string;
     error: string;
+    /** PWA only: what the hosted assistant sees of this conversation. */
+    transcript?: AssistantMessage[];
 }
 interface ChatEvent {
     kind: 'text' | 'tool' | 'done' | 'error' | 'cancelled' | 'storage_error';
@@ -140,6 +152,18 @@ interface HistorySnapshot {
     conversations: Conversation[];
     activeId: string | null;
     activeConversationId: string | null;
+}
+/** The panel's wording for a refusal from the hosted assistant. */
+function assistantFailure(failure: unknown): string {
+    if (!(failure instanceof AssistantError)) return errorMessage(failure);
+    const key = {
+        unauthorized: 'chat.assistantSignIn',
+        insufficient_credits: 'chat.assistantCredits',
+        client_outdated: 'chat.assistantOutdated',
+        rate_limited: 'chat.assistantBusy',
+        context_too_long: 'chat.assistantTooLong',
+    }[failure.code];
+    return key ? tr(key) : failure.message;
 }
 export const useChatStore = defineStore('chat', () => {
     const provider = ref<ChatProvider>('codex');
@@ -229,15 +253,25 @@ export const useChatStore = defineStore('chat', () => {
         const key = draftKey.value;
         attachmentDrafts[key] = (attachmentDrafts[key] ?? []).filter((item) => item.id !== id);
     }
-    const ready = computed(
-        () =>
+    /** PWA only: the hosted assistant refused the last turn for want of credits. */
+    const assistantAccess = ref<'' | 'credits' | 'outdated'>('');
+    let webAbort: AbortController | null = null;
+    const ready = computed(() => {
+        if (!inDesktop()) return loaded.value && assistantStatus.value === 'signed-in';
+        return (
             loaded.value &&
             !!runtime.value?.js &&
             (provider.value === 'chatgpt'
                 ? !!account.value?.sharing && !!model.value.trim() && !accountAction.value
-                : !!runtime.value.agents.find((agent) => agent.name === provider.value)?.installed),
-    );
+                : !!runtime.value.agents.find((agent) => agent.name === provider.value)?.installed)
+        );
+    });
     async function detect(): Promise<void> {
+        if (!inDesktop()) {
+            runtime.value = null;
+            await initAssistant();
+            return;
+        }
         try {
             runtime.value = await invoke('chat_runtime');
         } catch (failure) {
@@ -247,6 +281,10 @@ export const useChatStore = defineStore('chat', () => {
     async function updateAccount(
         action: 'status' | 'install' | 'sign-in' | 'enable-plan' | 'disconnect' = 'status',
     ): Promise<void> {
+        if (!inDesktop()) {
+            account.value = { status: 'disconnected', sharing: false };
+            return;
+        }
         if (accountAction.value) return;
         accountAction.value = action;
         accountError.value = '';
@@ -271,6 +309,8 @@ export const useChatStore = defineStore('chat', () => {
     async function loadModels(force = false): Promise<void> {
         const target = provider.value;
         const catalog = catalogs[target];
+        // The hosted assistant chooses its own model.
+        if (!inDesktop()) return;
         if (target === 'chatgpt' && !account.value?.sharing) return;
         if (catalog.loading || (catalog.loaded && !force)) return;
         catalog.loading = true;
@@ -311,6 +351,12 @@ export const useChatStore = defineStore('chat', () => {
         error.value = '';
     }
     async function refresh(force = false): Promise<HistorySnapshot | null> {
+        if (!inDesktop()) {
+            const stored = await loadWebChatHistory();
+            if (!activeId.value || force) conversations.value = stored;
+            loaded.value = true;
+            return { conversations: stored, activeId: null, activeConversationId: null };
+        }
         try {
             const snapshot = await invoke<HistorySnapshot>('chat_history');
             if (!activeId.value || force) conversations.value = snapshot.conversations;
@@ -395,6 +441,64 @@ export const useChatStore = defineStore('chat', () => {
         error.value = '';
         drafts[previousDraftKey] = '';
         attachmentDrafts[previousDraftKey] = [];
+        if (!inDesktop()) {
+            const controller = new AbortController();
+            webAbort = controller;
+            assistantAccess.value = '';
+            const transcript =
+                selected.value!.transcript ?? transcriptFromEntries(entries.slice(0, -1));
+            selected.value!.transcript = transcript;
+            transcript.push(userMessage(prompt, images));
+            const handleEvent = (event: {
+                kind: 'text' | 'tool' | 'done' | 'cancelled' | 'error';
+                id?: string;
+                text?: string;
+                name?: string;
+                status?: string;
+                detail?: string;
+            }) => {
+                if (activeId.value !== turnId) return;
+                if (event.kind === 'text' || event.kind === 'tool') {
+                    const key = `${turnId}:${event.id ?? '0'}`;
+                    const previous = entries.find((item) => item.id === key);
+                    const update = Object.fromEntries(
+                        Object.entries(event).filter(([, value]) => value !== undefined),
+                    );
+                    if (previous) Object.assign(previous, update, { id: key });
+                    else entries.push({ ...event, id: key, kind: event.kind });
+                } else {
+                    if (event.kind === 'error') error.value = event.text || 'Agent request failed';
+                    settleTranscript(transcript);
+                    selected.value!.outcome = event.kind;
+                    selected.value!.error = error.value;
+                    selected.value!.updatedAt = Date.now();
+                    activeId.value = '';
+                    stopping.value = false;
+                    webAbort = null;
+                    void saveWebChatHistory(conversations.value);
+                }
+            };
+            try {
+                await runWebChatTurn(transcript, controller.signal, handleEvent);
+            } catch (failure) {
+                if (failure instanceof AssistantError)
+                    assistantAccess.value =
+                        failure.code === 'insufficient_credits'
+                            ? 'credits'
+                            : failure.code === 'client_outdated'
+                              ? 'outdated'
+                              : '';
+                const aborted =
+                    controller.signal.aborted ||
+                    (failure instanceof Error && failure.name === 'AbortError');
+                handleEvent(
+                    aborted
+                        ? { kind: 'cancelled' }
+                        : { kind: 'error', text: assistantFailure(failure) },
+                );
+            }
+            return;
+        }
         const channel = new Channel<ChatEvent>();
         // Tauri Channel delivers events through this SDK-defined setter.
         // eslint-disable-next-line unicorn/prefer-add-event-listener
@@ -453,6 +557,10 @@ export const useChatStore = defineStore('chat', () => {
     async function cancel(): Promise<void> {
         if (!activeId.value || stopping.value) return;
         stopping.value = true;
+        if (!inDesktop()) {
+            webAbort?.abort();
+            return;
+        }
         try {
             await invoke('chat_cancel', { id: activeId.value });
         } catch (failure) {
@@ -463,6 +571,7 @@ export const useChatStore = defineStore('chat', () => {
     return {
         provider,
         model,
+        assistantAccess,
         modelCatalog,
         account,
         accountAction,

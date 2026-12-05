@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
 #[cfg(test)]
 mod arch_tests;
@@ -7,6 +8,8 @@ pub mod compute;
 pub mod optics;
 pub mod preferences;
 pub mod service;
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
 #[cfg(feature = "desktop")]
 mod desktop {
     use super::*;

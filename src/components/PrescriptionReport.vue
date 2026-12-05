@@ -4,6 +4,8 @@ import { reportTableLabel, reportRowLabel, reportCellLabel } from '../reportLabe
 import { usePreferencesStore } from '../stores/preferences';
 import { computed, ref, watch } from 'vue';
 import { callTool, errorMessage } from '../api';
+import { saveFileWithPicker } from '../platform/files';
+import { notify } from '../platform/toast';
 import { checkRevision } from '../provenance';
 import type {
     OpticalSystem,
@@ -161,16 +163,21 @@ async function generate(): Promise<void> {
     }
 }
 
-function download(): void {
+async function download(): Promise<void> {
     const r = report.value;
     if (!r) return;
     const base = r.data.name.replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '') || 'system';
-    const url = URL.createObjectURL(new Blob([r.data.text], { type: 'text/plain' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${base}-revision-${r.data.revision}-prescription.txt`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    const filename = `${base}-revision-${r.data.revision}-prescription.txt`;
+    try {
+        const saved = await saveFileWithPicker({
+            filename,
+            content: r.data.text,
+            mime: 'text/plain',
+        });
+        if (saved) notify(tr('benchLab.exported', { file: saved }), 'ok');
+    } catch (e) {
+        error.value = errorMessage(e);
+    }
 }
 
 // ---- rendering ----------------------------------------------------------------------------------

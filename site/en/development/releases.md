@@ -71,6 +71,22 @@ or the workflow changes on `main`. It uses the repository Pages settings; set
 `SITE_BASE` in the workflow only if the site is served under a subpath instead of the
 custom domain.
 
+## Web version deployment
+
+Cloudflare Workers Builds deploys bench.hissabeth.org from `main`, configured in the
+Cloudflare dashboard rather than in GitHub Actions. The Worker is named `hissabeth-bench`,
+as in `wrangler.jsonc`, which serves `dist/` as static assets with single-page fallback on
+the `bench.hissabeth.org` custom domain. The build settings are:
+
+| Setting         | Value                          |
+| --------------- | ------------------------------ |
+| Build command   | `bash scripts/build-bench.sh`  |
+| Deploy command  | `npx wrangler deploy`          |
+| Preview command | `npx wrangler versions upload` |
+
+`public/_headers` caches hashed assets for a year and revalidates the page, service
+worker and manifest.
+
 ## License data
 
 `bun run licenses` regenerates the Rust and JavaScript license manifests used by the

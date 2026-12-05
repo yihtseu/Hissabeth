@@ -21,12 +21,8 @@ const en = {
     featureOptimizeTitle: 'Optimize, then check the tolerances',
     featureOptimizeBody:
         'Damped least squares optimization over the variables and merit operands you choose, sensitivity ranking, and seeded Monte Carlo trials with autofocus compensation.',
-    agentsTitle: 'Your agent works on the same project',
-    agentsBody:
-        'Talk to Codex or Claude Code inside the app, or connect any MCP client. Agents read the system, run analyses and propose changes, and revision checks stop an agent from overwriting an edit you just made.',
-    agentsItem1: 'Ask for an analysis in plain language and get the numbers with units.',
-    agentsItem2: 'Let an agent run an optimization and review the diff before you keep it.',
-    agentsItem3: 'Script benches and analyses headless from the command line.',
+    ctaDownload: 'Download',
+    ctaWeb: 'Open the web version',
     downloadTitle: 'Download Hissabeth',
     downloadLoading: 'Checking the latest release…',
     downloadFallback: 'Browse releases on GitHub',
@@ -36,21 +32,18 @@ const en = {
     downloadGet: 'Download',
     copyCommand: 'Copy',
     copiedCommand: 'Copied',
-    downloadGuideTitle: 'Choose a package',
-    downloadGuideWindows: 'Windows: install with winget, or download the .msi installer.',
-    downloadGuideMac:
-        'macOS: install with Homebrew, or download the Apple silicon disk image (.dmg).',
-    downloadGuideLinux:
-        'Linux: on Ubuntu install from the PPA; on Debian install the .deb package; on other distributions make the AppImage executable and run it.',
-    downloadArchArm: 'Apple silicon (arm64)',
+    downloadArchArm: 'Apple silicon',
     downloadArchIntel: 'Intel (x64)',
-    downloadBoxTitle: 'What is in the box',
-    downloadBoxApp: 'The desktop application, with the Rust optical engine compiled in.',
-    downloadBoxEngine: 'The headless engine executable used for MCP and batch scripts.',
-    downloadBoxAgent:
-        'The desktop assistant for Codex and Claude Code, once an agent CLI is installed.',
-    downloadBoxAgents:
-        'Agents need Node.js 22 or later (or Bun) and an authenticated Codex or Claude Code CLI.',
+    downloadWebTitle: 'Web version',
+    downloadWebBody:
+        'Run Hissabeth in the browser at bench.hissabeth.org, without installing anything. The optical engine runs locally in WebAssembly; projects and imported glass catalogs stay in the browser. Install it from the browser menu to use it offline as an app.',
+    downloadWebLimits:
+        'The web version has no GPU compute, MCP server, headless engine or in-app Codex and Claude Code agents.',
+    downloadWebShort: 'Open the web version',
+    downloadAllFiles: 'All files',
+    downloadMobileTitle: 'On a phone or tablet',
+    downloadMobileBody:
+        'The installers are for Windows, macOS and Linux. The web version runs in this browser.',
     downloadFor: 'Download for {os}',
     downloadVersion: 'Version {version}, released {date}',
     osWindows: 'Windows',
@@ -98,12 +91,8 @@ const zh: typeof en = {
     featureOptimizeTitle: '先优化，再查公差',
     featureOptimizeBody:
         '按你选定的变量与评价函数操作数做阻尼最小二乘优化，给出灵敏度排序，并支持带自动对焦补偿、可复现种子的蒙特卡洛公差分析。',
-    agentsTitle: '智能体与你共用一个项目',
-    agentsBody:
-        '在应用内与 Codex 或 Claude Code 对话，或接入任意 MCP 客户端。智能体可以读取系统、运行分析并提出修改；修订检查会阻止它覆盖你刚做的编辑。',
-    agentsItem1: '用自然语言要一个分析，拿到带单位的数字。',
-    agentsItem2: '让智能体跑一轮优化，先看差异再决定是否保留。',
-    agentsItem3: '在命令行中无界面地批量运行实验台和分析脚本。',
+    ctaDownload: '下载',
+    ctaWeb: '打开网页版',
     downloadTitle: '下载 Hissabeth',
     downloadLoading: '正在查询最新版本…',
     downloadFallback: '在 GitHub 上查看发布版本',
@@ -113,19 +102,17 @@ const zh: typeof en = {
     downloadGet: '下载',
     copyCommand: '复制',
     copiedCommand: '已复制',
-    downloadGuideTitle: '如何选择',
-    downloadGuideWindows: 'Windows：用 winget 安装，或下载 .msi 安装包。',
-    downloadGuideMac: 'macOS：用 Homebrew 安装，或下载 Apple 芯片版磁盘映像（.dmg）。',
-    downloadGuideLinux:
-        'Linux：Ubuntu 从 PPA 安装；Debian 安装 .deb 软件包；其他发行版给 AppImage 加上可执行权限后直接运行。',
-    downloadArchArm: 'Apple 芯片（arm64）',
+    downloadArchArm: 'Apple 芯片',
     downloadArchIntel: 'Intel（x64）',
-    downloadBoxTitle: '包含内容',
-    downloadBoxApp: '桌面应用，内置 Rust 光学引擎。',
-    downloadBoxEngine: '用于 MCP 和批处理脚本的无界面引擎可执行文件。',
-    downloadBoxAgent: '安装 Codex 或 Claude Code CLI 后，可在桌面中使用智能体助手。',
-    downloadBoxAgents:
-        '智能体需要 Node.js 22 或更高版本（或 Bun）以及已登录的 Codex 或 Claude Code CLI。',
+    downloadWebTitle: '网页版',
+    downloadWebBody:
+        '在浏览器中打开 bench.hissabeth.org 即可使用 Hissabeth，无需安装。光学引擎以 WebAssembly 在本地运行，项目和导入的玻璃库保存在浏览器中。从浏览器菜单安装后，可作为应用离线使用。',
+    downloadWebLimits:
+        '网页版不提供 GPU 计算、MCP 服务、无界面引擎以及应用内的 Codex 与 Claude Code 智能体。',
+    downloadWebShort: '打开网页版',
+    downloadAllFiles: '全部文件',
+    downloadMobileTitle: '在手机或平板上',
+    downloadMobileBody: '安装包适用于 Windows、macOS 和 Linux；网页版可直接在当前浏览器中运行。',
     downloadFor: '下载 {os} 版',
     downloadVersion: '版本 {version}，发布于 {date}',
     osWindows: 'Windows',

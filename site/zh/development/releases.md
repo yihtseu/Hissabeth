@@ -66,6 +66,21 @@ Windows 签名以及 macOS 签名和公证目前尚未配置。发布说明和[�
 `site/dist`。它使用仓库的 Pages 设置；只有当站点部署在子路径而不是自定义域名下时，
 才需要在工作流中设置 `SITE_BASE`。
 
+## 网页版部署
+
+bench.hissabeth.org 由 Cloudflare Workers Builds 从 `main` 部署，在 Cloudflare 控制台
+而不是 GitHub Actions 中配置。Worker 名为 `hissabeth-bench`，与 `wrangler.jsonc` 一致；
+该文件将 `dist/` 作为静态资源在 `bench.hissabeth.org` 自定义域名上提供，并回退到单页应用。
+构建设置：
+
+| 设置     | 值                             |
+| -------- | ------------------------------ |
+| 构建命令 | `bash scripts/build-bench.sh`  |
+| 部署命令 | `npx wrangler deploy`          |
+| 预览命令 | `npx wrangler versions upload` |
+
+`public/_headers` 让带哈希的资源缓存一年，页面、Service Worker 和清单每次重新验证。
+
 ## 许可数据
 
 `bun run licenses` 重新生成关于页使用的 Rust 和 JavaScript 许可清单。

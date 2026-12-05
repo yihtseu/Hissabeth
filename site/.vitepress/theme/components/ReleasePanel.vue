@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { VPButton } from 'vitepress/theme';
 import { format, useSiteI18n, type Key } from '../i18n';
 
 const REPO = 'yihtseu/Hissabeth';
@@ -172,6 +171,38 @@ const groups = computed<Group[]>(() => {
 
 const primaryText = computed(() => format(t('downloadFor'), { os: osLabel.value }));
 
+const primaryTitle = computed(() => {
+    const kind = primary.value?.asset.kind;
+    if (!kind) return '';
+    const meta = KIND_META[kind];
+    return `${groupOsLabel(meta.os)} · ${archLabel(meta.arch)}`;
+});
+
+const versionText = computed(() =>
+    ready.value
+        ? format(t('downloadVersion'), { version: ready.value.version, date: released.value })
+        : '',
+);
+
+const rows = computed(() =>
+    groups.value.flatMap((group) =>
+        group.assets.map((asset) => ({ os: group.os, arch: group.arch, asset })),
+    ),
+);
+
+// `.vp-doc a` underlines and colours every link; the buttons opt out.
+const muted = 'tw:mt-4 tw:text-sm tw:text-(--vp-c-text-2)';
+const hero =
+    'tw:flex tw:flex-col tw:gap-5 tw:rounded-2xl tw:border tw:border-(--vp-c-divider) tw:bg-(--vp-c-bg-soft) tw:p-6 tw:sm:flex-row tw:sm:items-center tw:sm:justify-between';
+const table =
+    'tw:divide-y tw:divide-(--vp-c-divider) tw:overflow-hidden tw:rounded-xl tw:border tw:border-(--vp-c-divider)';
+const brandButton =
+    'tw:inline-flex tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-(--vp-button-brand-bg) tw:px-6 tw:py-2.5 tw:text-[15px] tw:font-semibold tw:text-(--vp-button-brand-text) tw:no-underline tw:transition-colors tw:hover:bg-(--vp-button-brand-hover-bg) tw:hover:text-(--vp-button-brand-text)';
+const altButton =
+    'tw:shrink-0 tw:rounded-full tw:border tw:border-(--vp-c-divider) tw:px-4 tw:py-1 tw:text-sm tw:font-medium tw:text-(--vp-c-text-1) tw:no-underline tw:transition-colors tw:hover:border-(--vp-c-brand-1) tw:hover:text-(--vp-c-brand-1)';
+const badge =
+    'tw:rounded-full tw:bg-(--vp-c-brand-soft) tw:px-2 tw:py-px tw:text-xs tw:font-medium tw:text-(--vp-c-brand-1)';
+
 onMounted(() => {
     os.value = detectOs();
     const userAgentData = (
@@ -233,66 +264,74 @@ async function loadRelease(): Promise<void> {
 
 <template>
     <div aria-live="polite">
-        <p v-if="release.state === 'loading'" class="release-meta">
+        <div v-if="release.state === 'loading'" :class="muted">
             {{ t('downloadLoading') }}
-        </p>
+        </div>
 
         <template v-else-if="ready">
-            <div v-if="primary" class="tw:flex tw:flex-col tw:items-start tw:gap-2">
-                <VPButton
-                    theme="brand"
-                    size="big"
-                    tag="a"
-                    :href="primary.asset.url"
-                    :text="primaryText"
-                />
-                <span class="release-file">{{ t(primary.label) }}</span>
+            <div :class="hero">
+                <div class="tw:min-w-0">
+                    <div class="tw:text-lg tw:font-semibold tw:text-(--vp-c-text-1)">
+                        {{ primary ? primaryTitle : t('downloadMobileTitle') }}
+                    </div>
+                    <div class="tw:mt-1 tw:text-sm tw:text-(--vp-c-text-2)">
+                        <template v-if="primary">
+                            {{ t(KIND_META[primary.asset.kind].short) }} ·
+                            {{ megabytes(primary.asset.size) }}
+                        </template>
+                        <template v-else>{{ t('downloadMobileBody') }}</template>
+                    </div>
+                    <div class="tw:mt-1 tw:text-sm tw:text-(--vp-c-text-3)">{{ versionText }}</div>
+                </div>
+                <a v-if="primary" :class="brandButton" :href="primary.asset.url">
+                    {{ primaryText }}
+                </a>
+                <a v-else :class="brandButton" href="https://bench.hissabeth.org/">
+                    {{ t('downloadWebShort') }}
+                </a>
             </div>
-            <p class="release-meta">
-                {{
-                    format(t('downloadVersion'), {
-                        version: ready.version,
-                        date: released,
-                    })
-                }}
-            </p>
-            <div class="release-groups">
-                <section v-for="group in groups" :key="`${group.os}-${group.arch}`">
-                    <h3 class="release-group-title">
-                        {{ groupOsLabel(group.os) }} · {{ archLabel(group.arch) }}
-                    </h3>
-                    <div class="release-cards">
+
+            <div class="tw:mt-8 tw:mb-3 tw:text-sm tw:font-semibold tw:text-(--vp-c-text-2)">
+                {{ t('downloadAllFiles') }}
+            </div>
+            <div :class="table">
+                <div
+                    v-for="row in rows"
+                    :key="row.asset.url"
+                    class="tw:flex tw:flex-wrap tw:items-center tw:gap-x-4 tw:gap-y-1 tw:px-4 tw:py-3 tw:sm:flex-nowrap"
+                >
+                    <div class="tw:w-full tw:text-sm tw:font-semibold tw:sm:w-52 tw:sm:shrink-0">
+                        {{ groupOsLabel(row.os) }}
+                        <span class="tw:font-normal tw:text-(--vp-c-text-2)">
+                            {{ archLabel(row.arch) }}
+                        </span>
+                    </div>
+                    <div class="tw:min-w-0 tw:flex-1">
+                        <div class="tw:flex tw:items-center tw:gap-2 tw:text-sm">
+                            {{ t(KIND_META[row.asset.kind].short) }}
+                            <span v-if="isRecommended(row.asset)" :class="badge">
+                                {{ t('downloadRecommended') }}
+                            </span>
+                        </div>
                         <div
-                            v-for="asset in group.assets"
-                            :key="asset.url"
-                            class="release-card"
-                            :class="{ recommended: isRecommended(asset) }"
+                            class="tw:truncate tw:font-mono tw:text-xs tw:text-(--vp-c-text-3)"
+                            :title="row.asset.name"
                         >
-                            <div class="release-card-head">
-                                <span>{{ t(KIND_META[asset.kind].short) }}</span>
-                                <span v-if="isRecommended(asset)" class="release-badge">
-                                    {{ t('downloadRecommended') }}
-                                </span>
-                            </div>
-                            <span class="release-card-file">{{ asset.name }}</span>
-                            <div class="release-card-foot">
-                                <span class="size">{{ megabytes(asset.size) }}</span>
-                                <VPButton
-                                    theme="alt"
-                                    size="medium"
-                                    tag="a"
-                                    :href="asset.url"
-                                    :text="t('downloadGet')"
-                                />
-                            </div>
+                            {{ row.asset.name }}
                         </div>
                     </div>
-                </section>
+                    <div
+                        class="tw:w-16 tw:text-right tw:text-sm tw:text-(--vp-c-text-2) tw:tabular-nums"
+                    >
+                        {{ megabytes(row.asset.size) }}
+                    </div>
+                    <a :class="altButton" :href="row.asset.url">{{ t('downloadGet') }}</a>
+                </div>
             </div>
         </template>
 
-        <p v-else class="release-meta">
+        <div v-else :class="muted">
             <a :href="RELEASES_URL">{{ t('downloadFallback') }}</a>
-        </p>
+        </div>
     </div>
 </template>

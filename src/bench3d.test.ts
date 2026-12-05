@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Bench, BenchElement, BenchSegment, Vec3 } from './bench';
 import { elementSolid, litSide, type SolidView } from './bench3d';
 
+const parseRgb = (s: string) => s.match(/\d+/g)!.map(Number) as [number, number, number];
+const isSilver = ([r, g, b]: [number, number, number]) => b > r && (r + g + b) / 3 > 140;
+const isBrass = ([r, _g, b]: [number, number, number]) => r > b + 40;
+
 function mirror(id: string, position: Vec3, yaw: number): BenchElement {
     return {
         id,
@@ -65,9 +69,6 @@ describe('bench3d litSide and one-sided orientation', () => {
         };
         const unflipped = elementSolid(m, 75, view, 1);
         const flipped = elementSolid(m, 75, view, -1);
-        const parseRgb = (s: string) => s.match(/\d+/g)!.map(Number) as [number, number, number];
-        const isSilver = ([r, g, b]: [number, number, number]) => b > r && (r + g + b) / 3 > 140;
-        const isBrass = ([r, _g, b]: [number, number, number]) => r > b + 40;
 
         const topFlipped = parseRgb(flipped[flipped.length - 1]!.fill);
         const topUnflipped = parseRgb(unflipped[unflipped.length - 1]!.fill);

@@ -1,5 +1,21 @@
 # Installation
 
+## Web version
+
+Open [bench.hissabeth.org](https://bench.hissabeth.org/) to use Hissabeth in the browser
+without installing anything. The optical engine runs locally in WebAssembly, and
+projects, preferences and glass catalogs are stored in the browser. Use the browser's
+install option to add it as an app that also works offline.
+
+Compared with the desktop application, the web version:
+
+- Imports glass catalogs from AGF or ZIP files you download from each vendor's site:
+  drop them on the window, pick them together in **Glass catalogs**, or open them with the
+  installed app. Files are matched to their catalog by name.
+- Computes on the CPU only; there is no compute device setting.
+- Has no MCP server, headless engine, or in-app Codex and Claude Code agents. Its hosted
+  assistant is not available yet.
+
 ## Package managers
 
 On Windows, macOS and Ubuntu you can install and update Hissabeth with the system
