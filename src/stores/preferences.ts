@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 import { errorMessage, inDesktop } from '../api';
+import { emitWebEvent, listenEvent } from '../platform/events';
+import { kvGet, kvSet } from '../platform/storage';
 import {
     asPreferencesRejection,
     defaultPreferences,
@@ -36,15 +38,40 @@ export const usePreferencesStore = defineStore('preferences', () => {
     }
     async function load(): Promise<void> {
         if (!inDesktop()) {
-            status.value = 'error';
-            loadError.value = 'desktop_required';
+            if (!unlisten) {
+                unlisten = await listenEvent<PreferencesSnapshot>(
+                    'preferences-changed',
+                    (payload) => {
+                        if (!loaded.value) {
+                            if (!early || payload.revision > early.revision) early = payload;
+                        } else adopt(payload);
+                    },
+                );
+            }
+            try {
+                const stored = await kvGet<PreferencesSnapshot>('preferences');
+                const snapshot: PreferencesSnapshot = stored ?? {
+                    preferences: defaultPreferences(),
+                    revision: 1,
+                };
+                adopt(snapshot);
+                if (early) adopt(early);
+                early = undefined;
+                status.value = 'ready';
+                loadError.value = '';
+                saveError.value = '';
+                conflictMessage.value = '';
+            } catch (error) {
+                status.value = 'error';
+                loadError.value = errorMessage(error);
+            }
             return;
         }
         if (!unlisten) {
             try {
-                unlisten = await listen<PreferencesSnapshot>(
+                unlisten = await listenEvent<PreferencesSnapshot>(
                     'preferences-changed',
-                    ({ payload }) => {
+                    (payload) => {
                         if (!loaded.value) {
                             if (!early || payload.revision > early.revision) early = payload;
                         } else adopt(payload);
@@ -78,6 +105,21 @@ export const usePreferencesStore = defineStore('preferences', () => {
     async function write(next: Preferences, expectedRevision: number): Promise<boolean> {
         saveError.value = '';
         conflictMessage.value = '';
+        if (!inDesktop()) {
+            try {
+                const snapshot: PreferencesSnapshot = {
+                    preferences: clone(next),
+                    revision: Math.max(revision.value, expectedRevision) + 1,
+                };
+                await kvSet('preferences', snapshot);
+                adopt(snapshot);
+                emitWebEvent('preferences-changed', snapshot);
+                return true;
+            } catch (error) {
+                saveError.value = errorMessage(error);
+                return false;
+            }
+        }
         try {
             adopt(
                 await invoke<PreferencesSnapshot>('set_preferences', {

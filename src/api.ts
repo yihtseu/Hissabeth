@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { wasmCallTool } from './platform/wasmClient';
 import type {
     AgentInfo,
     AgentRegistration,
@@ -442,9 +443,12 @@ export type ToolArgs<N extends ToolName> = ToolMap[N]['args'];
 export type ToolResult<N extends ToolName> = ToolMap[N]['result'];
 
 export const inDesktop = (): boolean => isTauri();
+/** True in Tauri desktop or any browser environment capable of running the WASM Worker. */
+export const hasBackend = (): boolean => isTauri() || typeof Worker !== 'undefined';
 
 export function callTool<N extends ToolName>(name: N, args: ToolArgs<N>): Promise<ToolResult<N>> {
-    return invoke<ToolResult<N>>('optical_call', { name, args });
+    if (isTauri()) return invoke<ToolResult<N>>('optical_call', { name, args });
+    return wasmCallTool<ToolResult<N>>(name, args);
 }
 
 /** Polls a background artifact until it is done, failed or cancelled. */
@@ -455,11 +459,12 @@ export async function settleArtifact(id: string): Promise<import('./bench').Arti
     return settleArtifact(id);
 }
 
-export const detectAgents = (): Promise<AgentInfo[]> => invoke<AgentInfo[]>('detect_agents');
+export const detectAgents = (): Promise<AgentInfo[]> =>
+    isTauri() ? invoke<AgentInfo[]>('detect_agents') : Promise.resolve([]);
 export const detectComputeDevice = (): Promise<ComputeDeviceInfo> =>
     invoke<ComputeDeviceInfo>('detect_compute_device');
 export const configureAgents = (agents: ('codex' | 'claude')[]): Promise<AgentRegistration[]> =>
-    invoke<AgentRegistration[]>('configure_agents', { agents });
+    isTauri() ? invoke<AgentRegistration[]>('configure_agents', { agents }) : Promise.resolve([]);
 
 export function errorMessage(e: unknown): string {
     return e instanceof Error ? e.message : String(e);

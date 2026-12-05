@@ -2,8 +2,10 @@
 import { tr } from '../i18n';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { callTool, errorMessage, inDesktop } from '../api';
+import type { UnlistenFn } from '@tauri-apps/api/event';
+import { callTool, errorMessage, hasBackend, inDesktop } from '../api';
+import { listenEvent } from '../platform/events';
+import { openWebGlassCatalogs } from '../platform/modals';
 import type { CatalogWarning, MaterialSearchResult, OpticalSystem } from '../types';
 import { selectedSurfaceIndex } from '../composables/useSurfaceSelection';
 import { fmt } from '../chart';
@@ -51,9 +53,9 @@ onMounted(() => void search());
 let stopCatalogs: UnlistenFn | undefined;
 let unmounted = false;
 onMounted(async () => {
-    if (!inDesktop()) return;
+    if (!hasBackend()) return;
     try {
-        const stop = await listen('glass-catalogs-changed', () => void search(offset.value));
+        const stop = await listenEvent('glass-catalogs-changed', () => void search(offset.value));
         if (unmounted) stop();
         else stopCatalogs = stop;
     } catch {
@@ -67,7 +69,8 @@ onBeforeUnmount(() => {
 const catalogsError = ref('');
 async function manageCatalogs(): Promise<void> {
     try {
-        await invoke('open_glass_catalogs');
+        if (inDesktop()) await invoke('open_glass_catalogs');
+        else openWebGlassCatalogs();
         catalogsError.value = '';
     } catch (e) {
         catalogsError.value = errorMessage(e);
@@ -175,7 +178,7 @@ async function evaluate(): Promise<void> {
         <div class="panel-head">
             <h3 id="mat-title">{{ tr('mats.title') }}</h3>
             <span>{{ tr('mats.subtitle') }}</span>
-            <button v-if="inDesktop()" type="button" @click="manageCatalogs">
+            <button v-if="hasBackend()" type="button" @click="manageCatalogs">
                 {{ tr('mats.manageCatalogs') }}
             </button>
         </div>

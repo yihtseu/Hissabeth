@@ -19,7 +19,16 @@ import 'markstream-vue/index.css';
 import { tr } from '../i18n';
 import { usePreferencesStore } from '../stores/preferences';
 import { chatProviderNames, useChatStore, type BenchTarget } from '../stores/chat';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { inDesktop } from '../api';
+import { openExternalUrl as openUrl } from '../platform/files';
+import {
+    assistantAccount,
+    assistantError,
+    assistantStatus,
+    openAssistantConsole,
+    signInAssistant,
+    signOutAssistant,
+} from '../platform/assistant';
 import chatgptBlack from '../assets/chatgpt-button-black-21.svg';
 import chatgptWhite from '../assets/chatgpt-button-white-21.svg';
 
@@ -109,6 +118,20 @@ const accountDisabled = computed(
 const blocked = computed(
     () => !chat.ready || (!isChatGPT.value && (!props.online || props.dirty || props.locked)),
 );
+const creditFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const assistantBalance = computed(() =>
+    assistantAccount.value
+        ? tr('chat.assistantBalance', {
+              credits: creditFormat.format(assistantAccount.value.credits.balance),
+          })
+        : '',
+);
+const assistantName = computed(
+    () => assistantAccount.value?.account.name || assistantAccount.value?.account.email || '',
+);
+function reloadApp(): void {
+    location.reload();
+}
 async function openUsage(): Promise<void> {
     try {
         await openUrl('https://chatgpt.com/settings/usage');
@@ -118,7 +141,9 @@ async function openUsage(): Promise<void> {
 }
 const installAccepted = ref(false);
 /** What the selected provider still needs on this computer, or nothing. */
+const desktop = inDesktop();
 const runtimeNotice = computed(() => {
+    if (!desktop) return '';
     const runtime = chat.runtime;
     if (!runtime) return '';
     if (!isChatGPT.value)
@@ -244,6 +269,7 @@ onMounted(async () => {
                     <Plus :size="14" aria-hidden="true" />
                 </button>
                 <button
+                    v-if="desktop"
                     type="button"
                     class="chat-dock-btn"
                     :aria-label="tr('chat.connections')"
@@ -264,7 +290,46 @@ onMounted(async () => {
             </div>
         </header>
 
-        <div class="chat-config">
+        <div v-if="!desktop" class="chat-config">
+            <p v-if="assistantStatus === 'unavailable'" class="chat-inline-note" role="status">
+                {{ tr('chat.assistantUnavailable') }}
+            </p>
+            <div v-else-if="assistantStatus === 'signed-out'" class="chat-account-actions">
+                <span class="chat-inline-note">{{ tr('chat.assistantSignIn') }}</span>
+                <button type="button" class="primary" @click="signInAssistant()">
+                    {{ tr('chat.assistantSignInAction') }}
+                </button>
+            </div>
+            <div v-else-if="assistantStatus === 'signed-in'" class="chat-account-actions">
+                <span class="chat-inline-note" role="status">
+                    <template v-if="assistantName">{{ assistantName }} · </template
+                    >{{ assistantBalance }}
+                </span>
+                <span class="tw:flex tw:gap-2">
+                    <button
+                        type="button"
+                        :class="{ primary: chat.assistantAccess === 'credits' }"
+                        @click="openAssistantConsole()"
+                    >
+                        {{ tr('chat.assistantBuyCredits') }}
+                    </button>
+                    <button type="button" :disabled="chat.busy" @click="signOutAssistant()">
+                        {{ tr('chat.assistantSignOut') }}
+                    </button>
+                </span>
+            </div>
+            <div v-if="chat.assistantAccess === 'outdated'" class="chat-account-actions">
+                <span class="chat-inline-note">{{ tr('chat.assistantOutdated') }}</span>
+                <button type="button" class="primary" @click="reloadApp">
+                    {{ tr('chat.assistantReload') }}
+                </button>
+            </div>
+            <p v-if="assistantError" class="chat-inline-note is-error" role="alert">
+                {{ assistantError }}
+            </p>
+        </div>
+
+        <div v-else class="chat-config">
             <div class="chat-config-row">
                 <div class="chat-field">
                     <label for="chat-provider">{{ tr('chat.provider') }}</label>
@@ -479,7 +544,11 @@ onMounted(async () => {
                         >
                             <span class="chat-history-title">{{ record.title }}</span>
                             <small class="chat-history-meta">
-                                <span>{{ chatProviderNames[record.provider] }}</span>
+                                <span>{{
+                                    desktop
+                                        ? chatProviderNames[record.provider]
+                                        : tr('chat.assistantSpeaker')
+                                }}</span>
                                 <span aria-hidden="true">·</span>
                                 <time>{{ new Date(record.updatedAt).toLocaleString() }}</time>
                             </small>
@@ -554,7 +623,9 @@ onMounted(async () => {
                         <strong class="chat-entry-role">{{
                             entry.kind === 'user'
                                 ? tr('chat.you')
-                                : chatProviderNames[chat.provider]
+                                : desktop
+                                  ? chatProviderNames[chat.provider]
+                                  : tr('chat.assistantSpeaker')
                         }}</strong>
                     </div>
                     <MarkdownRender

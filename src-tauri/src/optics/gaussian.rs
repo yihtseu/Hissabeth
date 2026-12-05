@@ -86,7 +86,9 @@ impl Beam {
         self.q.radius(self.index, self.wavelength_mm)
     }
     fn radius_at(&self, z_rel: f64) -> f64 {
-        self.q.transfer(z_rel).radius(self.index, self.wavelength_mm)
+        self.q
+            .transfer(z_rel)
+            .radius(self.index, self.wavelength_mm)
     }
     fn image(&self) -> ImageBeam {
         let q = self.q;
@@ -381,7 +383,13 @@ pub(crate) struct FiberCoupling {
     model: &'static str,
 }
 
-fn overlap_1d(beam: f64, fiber: f64, wavelength_mm: f64, curvature: Option<f64>, offset: f64) -> f64 {
+fn overlap_1d(
+    beam: f64,
+    fiber: f64,
+    wavelength_mm: f64,
+    curvature: Option<f64>,
+    offset: f64,
+) -> f64 {
     let phase_term = match curvature {
         Some(r) => (std::f64::consts::PI * beam * fiber / (wavelength_mm * r)).powi(2),
         None => 0.,
@@ -486,7 +494,10 @@ pub(crate) fn fiber_coupling_report_with_options(
     let beam_y = image_y.radius();
     let fiber = mode_field_diameter / 2.;
     let (dx, dy) = if opts.offset_x_mm.is_some() || opts.offset_y_mm.is_some() {
-        (opts.offset_x_mm.unwrap_or(0.), opts.offset_y_mm.unwrap_or(0.))
+        (
+            opts.offset_x_mm.unwrap_or(0.),
+            opts.offset_y_mm.unwrap_or(0.),
+        )
     } else {
         (opts.offset_mm, 0.)
     };
@@ -524,9 +535,19 @@ pub(crate) fn fiber_coupling_report_with_options(
         }
         (0.5 * (lo + hi)).exp()
     };
-    let optimal_efficiency =
-        overlap_1d(beam_x, optimal_fiber, wavelength_mm, image_x.q.curvature(), 0.)
-            * overlap_1d(beam_y, optimal_fiber, wavelength_mm, image_y.q.curvature(), 0.);
+    let optimal_efficiency = overlap_1d(
+        beam_x,
+        optimal_fiber,
+        wavelength_mm,
+        image_x.q.curvature(),
+        0.,
+    ) * overlap_1d(
+        beam_y,
+        optimal_fiber,
+        wavelength_mm,
+        image_y.q.curvature(),
+        0.,
+    );
 
     let accept_f = opts.acceptance_na.and_then(acceptance_f_number);
     let min_beam_f = match (img_x.beam_f_number, img_y.beam_f_number) {
@@ -927,9 +948,7 @@ mod tests {
         let first = gaussian_beam_report(&s, 486.1327, 1.0, 0.0).unwrap();
         assert!((sweep.points[0].image_radius_mm - first.image.radius).abs() < 1e-12);
         let last_fc = fiber_coupling_report(&s, 656.2725, 1.0, 0.0, 0.05).unwrap();
-        assert!(
-            (sweep.points[10].coupling_efficiency.unwrap() - last_fc.efficiency).abs() < 1e-12
-        );
+        assert!((sweep.points[10].coupling_efficiency.unwrap() - last_fc.efficiency).abs() < 1e-12);
         assert!(sweep.summary.slit_throughput.is_some());
     }
 }

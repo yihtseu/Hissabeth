@@ -217,17 +217,28 @@ impl Artifacts {
                 output.filename
             ));
         }
-        let dir = path.parent().ok_or("Export path has no parent directory")?;
-        let mut file =
-            tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        std::io::Write::write_all(&mut file, &output.bytes).map_err(|e| e.to_string())?;
-        file.persist(path)
-            .map_err(|e| format!("{}: {}", path.display(), e.error))?;
-        Ok(Exported {
-            id: id.to_owned(),
-            path: path.display().to_string(),
-            bytes: output.bytes.len(),
-        })
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (path, output);
+            return Err(
+                "Direct file export is unavailable in WebAssembly; fetch the artifact bytes instead"
+                    .into(),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = path.parent().ok_or("Export path has no parent directory")?;
+            let mut file = tempfile::NamedTempFile::new_in(dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            std::io::Write::write_all(&mut file, &output.bytes).map_err(|e| e.to_string())?;
+            file.persist(path)
+                .map_err(|e| format!("{}: {}", path.display(), e.error))?;
+            Ok(Exported {
+                id: id.to_owned(),
+                path: path.display().to_string(),
+                bytes: output.bytes.len(),
+            })
+        }
     }
 
     pub(super) fn cancel(&mut self, id: &str) -> Result<Status, String> {
@@ -369,6 +380,33 @@ pub(super) fn start(
 }
 
 /// Runs an inserted job's generator unless it was cancelled while queued.
+#[cfg(target_arch = "wasm32")]
+fn spawn(
+    store: &Shared,
+    number: u64,
+    work: impl FnOnce() -> Result<Output, String> + Send + 'static,
+) -> Result<(), String> {
+    let run = store
+        .lock()
+        .is_ok_and(|mut artifacts| match artifacts.jobs.get_mut(&number) {
+            Some(job) if job.state == State::Queued => {
+                job.state = State::Running;
+                true
+            }
+            _ => false,
+        });
+    let result = run.then(work);
+    if let Ok(mut artifacts) = store.lock() {
+        artifacts.active -= 1;
+        if let Some(result) = result {
+            artifacts.finish(number, result);
+        }
+    }
+    Ok(())
+}
+
+/// Runs an inserted job's generator unless it was cancelled while queued.
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn(
     store: &Shared,
     number: u64,

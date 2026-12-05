@@ -1,14 +1,29 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { Library } from 'lucide-vue-next';
+import { ExternalLink, FileUp, Library } from 'lucide-vue-next';
 import { useAppearance } from './composables/useAppearance';
 import { i18n, tr } from './i18n';
-import { errorMessage } from './api';
+import { errorMessage, inDesktop } from './api';
+import { listenEvent } from './platform/events';
+import { openExternalUrl, pickBinaryFile } from './platform/files';
+import {
+    GLASS_FILE_ACCEPT,
+    importGlassFiles,
+    installGlassFileAs,
+    launchedGlassFiles,
+    type GlassFileOutcome,
+} from './platform/glassImport';
+import { closeWebModal } from './platform/modals';
+import {
+    wasmDismissGlassPrompt,
+    wasmGlassCatalogsStatus,
+    wasmInstallGlassCatalogBytes,
+    wasmRemoveGlassCatalog,
+} from './platform/wasmClient';
 import type { CatalogWarning } from './types';
 
 /** Mirrors `glass_catalogs::Status` in src-tauri. */
@@ -27,6 +42,7 @@ type Vendor = {
 type Status = { prompt: boolean; vendors: Vendor[]; error: string | null };
 
 useAppearance();
+const desktop = inDesktop();
 const status = ref<Status>();
 const loadError = ref('');
 const acknowledged = ref(false);
@@ -37,7 +53,9 @@ const closeError = ref('');
 
 async function refresh(): Promise<void> {
     try {
-        status.value = await invoke<Status>('glass_catalogs');
+        status.value = inDesktop()
+            ? await invoke<Status>('glass_catalogs')
+            : ((await wasmGlassCatalogsStatus()) as Status);
         loadError.value = '';
     } catch (error) {
         loadError.value = errorMessage(error);
@@ -49,7 +67,7 @@ let disposed = false;
 onMounted(async () => {
     await refresh();
     try {
-        const stop = await listen('glass-catalogs-changed', () => void refresh());
+        const stop = await listenEvent('glass-catalogs-changed', () => void refresh());
         if (disposed) stop();
         else stopChanged = stop;
     } catch (error) {
@@ -118,6 +136,11 @@ async function downloadAll(): Promise<void> {
 
 function importFile(vendor: Vendor): Promise<void> {
     return run(vendor, 'import', async () => {
+        if (!inDesktop()) {
+            const picked = await pickBinaryFile('.agf,.AGF,.zip');
+            if (!picked) return;
+            return wasmInstallGlassCatalogBytes(vendor.catalog, picked.name, picked.bytes);
+        }
         const path = await openDialog({
             multiple: false,
             directory: false,
@@ -130,16 +153,78 @@ function importFile(vendor: Vendor): Promise<void> {
     });
 }
 
+/** PWA: what became of each file handed in, newest batch first. */
+const outcomes = ref<GlassFileOutcome[]>([]);
+const importingFiles = ref(false);
+const dragging = ref(false);
+const filePicker = ref<HTMLInputElement>();
+/** Catalog chosen for each unidentified file, by its index in `outcomes`. */
+const chosen = reactive<Record<number, string>>({});
+
+async function importFiles(files: readonly File[]): Promise<void> {
+    if (!files.length || importingFiles.value) return;
+    importingFiles.value = true;
+    try {
+        outcomes.value = [...(await importGlassFiles(files)), ...outcomes.value];
+        for (const key of Object.keys(chosen)) delete chosen[Number(key)];
+    } finally {
+        importingFiles.value = false;
+        await refresh();
+    }
+}
+
+async function installUnknown(index: number): Promise<void> {
+    const outcome = outcomes.value[index];
+    const catalog = chosen[index];
+    if (outcome?.kind !== 'unknown' || !catalog) return;
+    importingFiles.value = true;
+    try {
+        outcomes.value[index] = await installGlassFileAs(catalog, outcome.file, outcome.bytes);
+    } finally {
+        importingFiles.value = false;
+        await refresh();
+    }
+}
+
+function dropped(event: DragEvent): void {
+    dragging.value = false;
+    void importFiles([...(event.dataTransfer?.files ?? [])]);
+}
+
+function filesPicked(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    void importFiles(files);
+}
+
+function vendorName(catalog: string): string {
+    return status.value?.vendors.find((v) => v.catalog === catalog)?.name ?? catalog;
+}
+
+// Files the OS opened the installed app with arrive here.
+watch(
+    launchedGlassFiles,
+    (files) => {
+        if (!files.length || desktop) return;
+        launchedGlassFiles.value = [];
+        void importFiles(files);
+    },
+    { immediate: true },
+);
+
 function remove(vendor: Vendor): Promise<void> {
     return run(vendor, 'remove', () =>
-        invoke<void>('glass_catalog_remove', { catalog: vendor.catalog }),
+        inDesktop()
+            ? invoke<void>('glass_catalog_remove', { catalog: vendor.catalog })
+            : wasmRemoveGlassCatalog(vendor.catalog),
     );
 }
 
 async function visit(vendor: Vendor, url: string): Promise<void> {
     failures[vendor.catalog] = '';
     try {
-        await openUrl(url);
+        await openExternalUrl(url);
     } catch (error) {
         failures[vendor.catalog] = tr('glass.openFailed', { url, message: errorMessage(error) });
     }
@@ -148,8 +233,13 @@ async function visit(vendor: Vendor, url: string): Promise<void> {
 async function close(skip: boolean): Promise<void> {
     closeError.value = '';
     try {
-        if (skip) await invoke('glass_catalogs_dismiss');
-        await getCurrentWindow().close();
+        if (inDesktop()) {
+            if (skip) await invoke('glass_catalogs_dismiss');
+            await getCurrentWindow().close();
+        } else {
+            if (skip) await wasmDismissGlassPrompt();
+            closeWebModal();
+        }
     } catch (error) {
         closeError.value = errorMessage(error);
     }
@@ -180,7 +270,7 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
         <header class="settings-heading tw:items-center">
             <Library :size="18" />
             <h1>{{ tr('glass.title') }}</h1>
-            <span>{{ tr('glass.subtitle') }}</span>
+            <span>{{ tr(desktop ? 'glass.subtitle' : 'glass.webSubtitle') }}</span>
         </header>
         <div v-if="loadError" class="banner error" role="alert">
             {{ tr('glass.loadFailed', { message: loadError })
@@ -193,15 +283,117 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
             <section class="glass-notice" aria-labelledby="glass-notice-title">
                 <h2 id="glass-notice-title">{{ tr('glass.noticeTitle') }}</h2>
                 <p>{{ tr('glass.noticeOwnership') }}</p>
-                <p>{{ tr('glass.noticeDirect') }}</p>
+                <p>{{ tr(desktop ? 'glass.noticeDirect' : 'glass.webNoticeDirect') }}</p>
                 <p>{{ tr('glass.noticeTerms') }}</p>
-                <label class="glass-ack">
+                <label v-if="desktop" class="glass-ack">
                     <input v-model="acknowledged" type="checkbox" />
                     <span>{{ tr('glass.acknowledge') }}</span>
                 </label>
             </section>
 
-            <section v-if="status" class="glass-all">
+            <section
+                v-if="!desktop"
+                class="tw:grid tw:max-w-[720px] tw:gap-2"
+                :aria-label="tr('glass.dropTitle')"
+            >
+                <input
+                    ref="filePicker"
+                    type="file"
+                    multiple
+                    :accept="GLASS_FILE_ACCEPT"
+                    class="tw:hidden"
+                    @change="filesPicked"
+                />
+                <button
+                    type="button"
+                    class="tw:flex tw:min-h-28 tw:w-full tw:flex-col tw:items-center tw:justify-center tw:gap-1.5 tw:rounded-app tw:border-2 tw:border-dashed tw:border-border tw:bg-panel tw:p-4 tw:text-center tw:transition-colors tw:hover:border-accent"
+                    :class="dragging ? 'tw:border-accent tw:text-accent' : ''"
+                    :disabled="importingFiles"
+                    @click="filePicker?.click()"
+                    @dragenter.prevent="dragging = true"
+                    @dragover.prevent="dragging = true"
+                    @dragleave.prevent="dragging = false"
+                    @drop.prevent="dropped"
+                >
+                    <FileUp :size="22" aria-hidden="true" />
+                    <span class="tw:text-sm tw:font-semibold">{{
+                        tr(importingFiles ? 'glass.importingFiles' : 'glass.dropTitle')
+                    }}</span>
+                    <span class="tw:text-xs tw:text-muted">{{ tr('glass.dropHint') }}</span>
+                </button>
+                <ol
+                    class="tw:m-0 tw:list-decimal tw:pl-5 tw:text-xs tw:leading-relaxed tw:text-muted"
+                >
+                    <li>{{ tr('glass.webStepOpen') }}</li>
+                    <li>{{ tr('glass.webStepDownload') }}</li>
+                    <li>{{ tr('glass.webStepReturn') }}</li>
+                </ol>
+                <ul
+                    v-if="outcomes.length"
+                    class="tw:m-0 tw:grid tw:list-none tw:gap-1.5 tw:p-0 tw:text-xs"
+                    role="status"
+                >
+                    <li
+                        v-for="(outcome, index) in outcomes"
+                        :key="index"
+                        class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:rounded-app tw:border tw:border-border tw:px-3 tw:py-2"
+                    >
+                        <code class="tw:break-all">{{ outcome.file }}</code>
+                        <span
+                            v-if="outcome.kind === 'installed'"
+                            class="tw:text-[var(--positive)]"
+                            >{{
+                                tr('glass.resultInstalled', {
+                                    vendor: vendorName(outcome.catalog),
+                                    n: outcome.glasses,
+                                    warnings: outcome.warnings.length,
+                                })
+                            }}</span
+                        >
+                        <span
+                            v-else-if="outcome.kind === 'failed'"
+                            class="tw:text-danger tw:[overflow-wrap:anywhere]"
+                            >{{
+                                outcome.catalog
+                                    ? tr('glass.resultFailedAs', {
+                                          vendor: vendorName(outcome.catalog),
+                                          message: outcome.message,
+                                      })
+                                    : outcome.message
+                            }}</span
+                        >
+                        <template v-else>
+                            <span class="tw:text-muted">{{ tr('glass.resultUnknown') }}</span>
+                            <select
+                                v-model="chosen[index]"
+                                :aria-label="tr('glass.chooseCatalog')"
+                                :disabled="importingFiles"
+                            >
+                                <option :value="undefined" disabled>
+                                    {{ tr('glass.chooseCatalog') }}
+                                </option>
+                                <option
+                                    v-for="vendor in status?.vendors ?? []"
+                                    :key="vendor.catalog"
+                                    :value="vendor.catalog"
+                                >
+                                    {{ vendor.name }}
+                                </option>
+                            </select>
+                            <button
+                                type="button"
+                                class="primary"
+                                :disabled="!chosen[index] || importingFiles"
+                                @click="installUnknown(index)"
+                            >
+                                {{ tr('glass.installAs') }}
+                            </button>
+                        </template>
+                    </li>
+                </ul>
+            </section>
+
+            <section v-if="status && desktop" class="glass-all">
                 <button
                     class="primary"
                     :disabled="!acknowledged || anyBusy || !pending.length"
@@ -276,10 +468,16 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
                                       : tr('glass.download')
                             }}
                         </button>
-                        <button @click="visit(vendor, vendor.page)">
-                            {{ tr('glass.openPage') }}
+                        <button
+                            :class="
+                                desktop ? '' : 'primary tw:inline-flex tw:items-center tw:gap-1.5'
+                            "
+                            @click="visit(vendor, vendor.page)"
+                        >
+                            {{ tr('glass.openPage')
+                            }}<ExternalLink v-if="!desktop" :size="13" aria-hidden="true" />
                         </button>
-                        <button :disabled="anyBusy" @click="importFile(vendor)">
+                        <button :disabled="anyBusy || importingFiles" @click="importFile(vendor)">
                             {{
                                 busy[vendor.catalog] === 'import'
                                     ? tr('glass.importing')
@@ -294,7 +492,7 @@ const link = 'tw:text-accent tw:underline-offset-2 tw:hover:underline';
                             {{ tr('glass.remove') }}
                         </button>
                     </div>
-                    <p v-if="!vendor.download" class="glass-hint">
+                    <p v-if="desktop && !vendor.download" class="glass-hint">
                         {{ tr('glass.noDirectLink') }}
                     </p>
                     <p v-if="notes[vendor.catalog]" class="glass-note" role="status">

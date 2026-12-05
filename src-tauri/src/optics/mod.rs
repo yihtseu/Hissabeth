@@ -12,6 +12,7 @@ pub mod epsilon;
 pub mod focus;
 pub mod gaussian;
 pub mod gpu;
+#[cfg(not(target_arch = "wasm32"))]
 mod gpu_shaders;
 pub mod inspection;
 pub mod interval;
