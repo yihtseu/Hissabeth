@@ -71,3 +71,24 @@ jobs:
                   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
                   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
                   CF_SEND_TELEMETRY: 'false'
+            # Prints only HTTP statuses, so a refused deploy shows which
+            # permission the token lacks.
+            - name: Check the Cloudflare token's access
+              if: failure()
+              env:
+                  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+                  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+              run: |
+                  api=https://api.cloudflare.com/client/v4
+                  check() { printf '%-36s %s\n' "$1" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api$2")"; }
+                  check 'token (user-owned)' /user/tokens/verify
+                  check 'token (account-owned)' "/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify"
+                  check 'account' "/accounts/$CLOUDFLARE_ACCOUNT_ID"
+                  check 'Workers scripts' "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts"
+                  check 'Workers subdomain' "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+                  check 'Workers custom domains' "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains"
+                  check 'zone hissabeth.org' '/zones?name=hissabeth.org'
+                  zone=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/zones?name=hissabeth.org" | jq -r '.result[0].id // empty')
+                  [ -n "$zone" ] && check 'zone DNS records' "/zones/$zone/dns_records?name=bench.hissabeth.org"
+                  [ -n "$zone" ] && check 'zone Workers routes' "/zones/$zone/workers/routes"
+                  true
