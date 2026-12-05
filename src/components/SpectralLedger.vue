@@ -28,9 +28,7 @@ const totalEffective = computed(() => props.rows.reduce((a, r) => a + r.effectiv
 <template>
     <table class="wide-table ledger">
         <caption>
-            {{
-                caption
-            }}
+            {{ caption }}
         </caption>
         <thead>
             <tr>

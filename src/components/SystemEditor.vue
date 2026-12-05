@@ -376,9 +376,7 @@ const objectNote = computed(() =>
             <div class="table-scroll" role="region" aria-labelledby="wl-title" tabindex="0">
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('sys.wlCaption')
-                        }}
+                        {{ tr('sys.wlCaption') }}
                     </caption>
                     <thead>
                         <tr>
@@ -466,9 +464,7 @@ const objectNote = computed(() =>
             <div class="table-scroll" role="region" aria-labelledby="fl-title" tabindex="0">
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('sys.fieldsCaption')
-                        }}
+                        {{ tr('sys.fieldsCaption') }}
                     </caption>
                     <thead>
                         <tr>
@@ -555,9 +551,7 @@ const objectNote = computed(() =>
             <div class="table-scroll cg" role="region" aria-labelledby="cg-title" tabindex="0">
                 <table>
                     <caption class="sr-only">
-                        {{
-                            tr('sys.cgCaption')
-                        }}
+                        {{ tr('sys.cgCaption') }}
                     </caption>
                     <thead>
                         <tr>

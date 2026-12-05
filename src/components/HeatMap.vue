@@ -120,8 +120,7 @@ watch(
         />
         <div class="ramp" :style="{ background: ramp }" aria-hidden="true"></div>
         <div class="ramp-labels">
-            <span>{{ log ? '10^' : '' }}{{ fmt(range[0]) }}</span
-            ><span>{{ unit }}</span
+            <span>{{ log ? '10^' : '' }}{{ fmt(range[0]) }}</span><span>{{ unit }}</span
             ><span>{{ log ? '10^' : '' }}{{ fmt(range[1]) }}</span>
         </div>
         <ul class="legend" :aria-label="tr('result.heatMask', { title: title })">

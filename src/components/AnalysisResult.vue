@@ -648,9 +648,7 @@ const raw = computed(() =>
             </dl>
             <table class="wide-table ledger">
                 <caption>
-                    {{
-                        tr('result.spheroCaption')
-                    }}
+                    {{ tr('result.spheroCaption') }}
                 </caption>
                 <thead>
                     <tr>
@@ -745,9 +743,7 @@ const raw = computed(() =>
                     >
                         <table class="wide-table">
                             <caption>
-                                {{
-                                    tr('result.failuresRegion')
-                                }}
+                                {{ tr('result.failuresRegion') }}
                             </caption>
                             <thead>
                                 <tr>
@@ -1104,9 +1100,7 @@ const raw = computed(() =>
             </dl>
             <table class="wide-table">
                 <caption class="sr-only">
-                    {{
-                        tr('result.zernikeCaption')
-                    }}
+                    {{ tr('result.zernikeCaption') }}
                 </caption>
                 <thead>
                     <tr>
@@ -1187,9 +1181,7 @@ const raw = computed(() =>
             </dl>
             <table class="wide-table">
                 <caption class="sr-only">
-                    {{
-                        tr('result.gaussCaption')
-                    }}
+                    {{ tr('result.gaussCaption') }}
                 </caption>
                 <thead>
                     <tr>
@@ -1291,9 +1283,7 @@ const raw = computed(() =>
             }}</strong>
             <table class="wide-table">
                 <caption class="sr-only">
-                    {{
-                        tr('result.invalidCaption')
-                    }}
+                    {{ tr('result.invalidCaption') }}
                 </caption>
                 <thead>
                     <tr>

@@ -318,7 +318,8 @@ function setNormal(region: BenchRegion, on: boolean): void {
                             edit(
                                 () =>
                                     (element.substrate!.coated_face = text($event) as
-                                        'front' | 'back'),
+                                        | 'front'
+                                        | 'back'),
                             )
                         "
                     >
