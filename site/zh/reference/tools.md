@@ -71,6 +71,7 @@
 | `huygens_mtf`             | 读   | 由惠更斯 PSF 得到的 MTF。                     |
 | `encircled_energy`        | 读   | 几何包围能量。                                |
 | `gaussian_beam`           | 读   | 近轴高斯光束传播。                            |
+| `gaussian_sweep`          | 读   | 跨波长的高斯光束、耦合与狭缝扫描。             |
 | `fiber_coupling`          | 读   | 高斯重叠耦合效率。                            |
 | `chromatic_focus`         | 读   | 波长区间内的近轴焦点偏移。                    |
 | `aperture_report`         | 读   | 参考波长的绘图包络。                          |
@@ -110,6 +111,8 @@
 | `bench_catalog`          | 读   | 实验室光学件和安装组件。         |
 | `bench_template`         | 写   | 预览或保存安装好的实验台模板。   |
 | `bench_auto_aim`         | 写   | 求解旋转和发射方向。             |
+| `bench_solve_lens`       | 写   | 沿入射光轴求解透镜或曲面镜位置。 |
+| `bench_wavelength_sweep` | 读   | 逐波长的光斑、走离与透过率扫描。 |
 | `bench_lab_check`        | 读   | 位移台、支路路径、断言和诊断。   |
 | `bench_drawing`          | 读   | 共享俯视图。                     |
 | `bench_field`            | 读   | 支路或端口的复场。               |

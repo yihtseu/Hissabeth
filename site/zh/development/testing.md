@@ -24,9 +24,8 @@ CI 还会检查 Linux 桌面目标。无界面构建省略 Tauri 外壳，保留
 
 ## 光学参考语料
 
-参考语料位于 `src-tauri/tests/oracle/cases`。目前在 Rust 内和通过
-`hissabeth --engine --run` 都通过 **12 个用例中的 54/58 项检查**。四项 Geopter 光瞳
-比较是预期失败。
+参考语料位于 `src-tauri/tests/oracle/cases`，同时在 Rust 内和通过
+`hissabeth --engine --run` 运行。四项 Geopter 光瞳比较标记为 `xfail`。
 
 进程内运行：
 

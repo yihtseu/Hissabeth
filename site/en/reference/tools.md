@@ -71,6 +71,7 @@ schema returned by `capabilities` is authoritative; this page groups the tools b
 | `huygens_mtf`             | Read   | MTF from the Huygens PSF.                                     |
 | `encircled_energy`        | Read   | Geometric encircled energy.                                   |
 | `gaussian_beam`           | Read   | Paraxial Gaussian beam propagation.                           |
+| `gaussian_sweep`          | Read   | Gaussian beam, coupling and slit sweep across wavelengths.    |
 | `fiber_coupling`          | Read   | Gaussian overlap coupling efficiency.                         |
 | `chromatic_focus`         | Read   | Paraxial focus shift over a wavelength interval.              |
 | `aperture_report`         | Read   | Reference-wavelength drawing envelopes.                       |
@@ -110,6 +111,8 @@ schema returned by `capabilities` is authoritative; this page groups the tools b
 | `bench_catalog`          | Read   | Lab optics and mounting assemblies.               |
 | `bench_template`         | Write  | Preview or save a mounted bench template.         |
 | `bench_auto_aim`         | Write  | Solve rotations and launch directions.            |
+| `bench_solve_lens`       | Write  | Solve a lens or curved mirror position for a Gaussian beam. |
+| `bench_wavelength_sweep` | Read   | Per-wavelength footprints, walk-off and transmission sweep. |
 | `bench_lab_check`        | Read   | Stages, branch paths, assertions and diagnostics. |
 | `bench_drawing`          | Read   | Shared plan-view drawing.                         |
 | `bench_field`            | Read   | Complex field at a branch or port.                |

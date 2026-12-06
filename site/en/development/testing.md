@@ -26,9 +26,8 @@ keeps the optical engine and service.
 
 ## Optical reference corpus
 
-The oracle corpus lives in `src-tauri/tests/oracle/cases`. It currently passes **54/58
-checks across 12 cases** in Rust and through `hissabeth --engine --run`. Four Geopter
-pupil comparisons are expected failures.
+The oracle corpus lives in `src-tauri/tests/oracle/cases` and runs both in Rust and
+through `hissabeth --engine --run`. Four Geopter pupil comparisons are marked `xfail`.
 
 Run it in-process:
 
