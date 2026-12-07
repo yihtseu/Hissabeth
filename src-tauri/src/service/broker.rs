@@ -290,11 +290,13 @@ mod tests {
             .map(|spec| spec.name)
             .collect();
         let source = include_str!("broker.rs");
-        let start =
-            source.find("\"instructions\":\"").expect("mcp instructions") + "\"instructions\":\"".len();
+        let start = source
+            .find("\"instructions\":\"")
+            .expect("mcp instructions")
+            + "\"instructions\":\"".len();
         let end = start + source[start..].find('"').expect("instructions terminator");
-        for token in
-            source[start..end].split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+        for token in source[start..end]
+            .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
         {
             if !token.contains('_') || token.is_empty() {
                 continue;

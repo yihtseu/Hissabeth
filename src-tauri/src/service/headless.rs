@@ -494,7 +494,10 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let documented_in_code = code_table(&rustdoc);
-        assert!(!documented_in_code.is_empty(), "rustdoc exit table not parsed");
+        assert!(
+            !documented_in_code.is_empty(),
+            "rustdoc exit table not parsed"
+        );
 
         // And it must equal the match arms of `exit_code`.
         let arms: std::collections::BTreeSet<(i32, String)> = {
@@ -517,7 +520,11 @@ mod tests {
         // The published pages must tell the same story.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let en = std::fs::read_to_string(root.join("site/en/agents/headless.md")).unwrap();
-        assert_eq!(code_table(&en), arms, "en headless.md exit table drifted from the code");
+        assert_eq!(
+            code_table(&en),
+            arms,
+            "en headless.md exit table drifted from the code"
+        );
         let zh = std::fs::read_to_string(root.join("site/zh/agents/headless.md")).unwrap();
         for (code, name) in &arms {
             assert!(

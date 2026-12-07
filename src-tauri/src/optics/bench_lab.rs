@@ -1444,12 +1444,16 @@ fn initial_transverse(dir: V3) -> (V3, V3) {
     (u, v)
 }
 
+/// `align_to_plane` result: the two q parameters and wavelengths carried onto
+/// the plane, its tangent and sagittal directions, and the beam radii along them.
+type PlaneBeam = (Q, Q, f64, f64, V3, V3, f64, f64);
+
 fn align_to_plane(
     state: BeamState<'_>,
     d_in: V3,
     normal: V3,
     n: f64,
-) -> Result<(Q, Q, f64, f64, V3, V3, f64, f64), String> {
+) -> Result<PlaneBeam, String> {
     let u = relay::carry(state.dir, d_in, state.u);
     let v = relay::carry(state.dir, d_in, state.v);
     let wu = state.q_u.radius(state.lam_u, n)?;
@@ -2076,7 +2080,7 @@ pub(crate) fn solve_lens(
     if let Some(stage) = bench
         .stages
         .iter()
-        .find(|s| s.members.iter().any(|m| *m == req.lens_id))
+        .find(|s| s.members.contains(&req.lens_id))
     {
         return Err(format!(
             "Element {} is mounted on stage {}; adjust the stage instead",
@@ -2368,6 +2372,16 @@ pub(crate) struct BenchSweepPoint {
     pub segments: Vec<[V3; 2]>,
 }
 
+/// One wavelength sample: its sweep point, the resolved target element, the
+/// arrival direction, and the target coupling's slit size and acceptance f-number.
+type SweepSample = (
+    BenchSweepPoint,
+    Option<String>,
+    Option<V3>,
+    Option<[f64; 2]>,
+    Option<f64>,
+);
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct BenchSweepSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2456,16 +2470,7 @@ pub(crate) fn wavelength_sweep(
 
     let sample_at = |w_nm: f64,
                      target_hint: Option<&str>|
-     -> Result<
-        (
-            BenchSweepPoint,
-            Option<String>,
-            Option<V3>,
-            Option<[f64; 2]>,
-            Option<f64>,
-        ),
-        String,
-    > {
+     -> Result<SweepSample, String> {
         let mut b = base.clone();
         b.sources[src_idx].wavelength = w_nm;
         let trace = b.trace_resolved(system)?;

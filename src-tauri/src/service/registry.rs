@@ -965,7 +965,9 @@ mod tests {
 
     /// A repository file, read from the workspace root above this crate.
     fn repo_file(path: &str) -> String {
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(path);
         std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
     }
 
@@ -998,7 +1000,9 @@ mod tests {
 
     fn assert_names_are_tools(text: &str) {
         let registered: HashSet<&str> = registry().iter().map(|spec| spec.name).collect();
-        for token in text.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')) {
+        for token in
+            text.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+        {
             if !token.contains('_') || token.is_empty() {
                 continue;
             }
@@ -1037,15 +1041,23 @@ mod tests {
         // The zh page must name every tool; only the prose is translated.
         let zh = repo_file("site/zh/reference/tools.md");
         for name in &registered {
-            assert!(zh.contains(&format!("`{name}`")), "zh tools.md lost `{name}`");
+            assert!(
+                zh.contains(&format!("`{name}`")),
+                "zh tools.md lost `{name}`"
+            );
         }
     }
 
     #[test]
     fn bridge_instructions_name_registered_tools() {
         let bridge = repo_file("scripts/agent-bridge.ts");
-        let start = bridge.find("const instructions").expect("instructions const");
-        let end = bridge[start..].find(";\n").expect("instructions terminator") + start;
+        let start = bridge
+            .find("const instructions")
+            .expect("instructions const");
+        let end = bridge[start..]
+            .find(";\n")
+            .expect("instructions terminator")
+            + start;
         assert_names_are_tools(&bridge[start..end]);
     }
 }

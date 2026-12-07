@@ -97,7 +97,9 @@ mod tests {
 
     /// A repository file, read from the workspace root above this crate.
     fn repo_file(path: &str) -> String {
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(path);
         std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
     }
 
@@ -165,7 +167,8 @@ mod tests {
 
     #[test]
     fn mcp_error_table_matches_error_code_enum() {
-        let variants: BTreeSet<String> = enum_variants(SRC).into_iter().map(|v| snake(&v)).collect();
+        let variants: BTreeSet<String> =
+            enum_variants(SRC).into_iter().map(|v| snake(&v)).collect();
         assert!(!variants.is_empty(), "ErrorCode variants not parsed");
 
         // The enum's serde names are the wire codes; the error table lists them.
