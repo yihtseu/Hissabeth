@@ -207,6 +207,49 @@ fn headless_exit_table_matches_outcome() {
     }
 }
 
+/// Identifiers the embedded agent instructions use that are arguments, kinds,
+/// formats or warning codes rather than tool names.
+const NOT_TOOLS: [&str; 9] = [
+    "op_id",
+    "input_hashes",
+    "pending_input",
+    "lens_group",
+    "hidden_line",
+    "layout3d",
+    "field_index",
+    "element_id",
+    "modal_hybrid",
+];
+
+#[test]
+fn embedded_agent_instructions_name_real_tools() {
+    let registered: BTreeSet<&str> =
+        service::registry::registry().iter().map(|spec| spec.name).collect();
+
+    // The instruction text shipped to the in-app assistant and every MCP
+    // client must not name a tool that no longer exists.
+    let bridge = read("scripts/agent-bridge.ts");
+    let start = bridge.find("const instructions").expect("instructions const");
+    let end = bridge[start..].find(";\n").expect("instructions terminator") + start;
+    let instructions = &bridge[start..end];
+
+    let broker = read("src-tauri/src/service/broker.rs");
+    let start = broker.find("\"instructions\":\"").expect("mcp instructions") + "\"instructions\":\"".len();
+    let end = start + broker[start..].find('"').expect("instructions terminator");
+
+    for text in [instructions, &broker[start..end]] {
+        for token in text.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')) {
+            if !token.contains('_') || token.is_empty() {
+                continue;
+            }
+            assert!(
+                registered.contains(token) || NOT_TOOLS.contains(&token),
+                "agent instructions name `{token}`, which is neither a tool nor a known argument/kind"
+            );
+        }
+    }
+}
+
 #[test]
 fn error_code_serde_names_are_the_documented_wire_codes() {
     // Guard the snake_case assumption the other tests make about the wire.
