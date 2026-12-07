@@ -30,15 +30,17 @@ stay, kept terse).
 
 | Surface                                                         | Bytes | Class                                             | Disposition                                                                                                                         |
 | --------------------------------------------------------------- | ----: | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/agent-bridge.ts` `instructions` const                  | 5,092 | JDG (procedural policy for the desktop assistant) | Kept; tool names it references are now checked against `registry()` by `docs_sync.rs::embedded_agent_instructions_name_real_tools`. |
+| `scripts/agent-bridge.ts` `instructions` const                  | 5,092 | JDG (procedural policy for the desktop assistant) | Kept; tool names it references are now checked against `registry()` by `registry.rs::bridge_instructions_name_registered_tools + broker.rs::initialize_instructions_name_registered_tools`. |
 | `src-tauri/src/service/broker.rs` MCP `initialize.instructions` |   393 | JDG                                               | Kept; same tool-name check.                                                                                                         |
 
 ## What enforcement replaced
 
-- `src-tauri/tests/docs_sync.rs` (new, runs in CI): five tests making the
-  code authoritative over the tool catalog, the MCP error table, the
-  headless exit-code table (doc ⇄ rustdoc ⇄ match arms), the zh mirrors,
-  and the tool names named by the embedded agent instructions.
+- Five tests now live with the code they guard (all run under `cargo test
+  --lib`, which CI already runs), making the code authoritative over the
+  tool catalog and the bridge instructions (`registry.rs`), the MCP error
+  table and its wire names (`error.rs`), the headless exit-code table
+  (doc ⇄ rustdoc ⇄ match arms, `headless.rs`), the broker's `initialize`
+  instructions (`broker.rs`), and the zh mirrors.
 - Stale numeric claims deleted from `development/testing.md`.
 - Root instructions: none existed; none added. The ablation
   (PREGISTRATION.md) decides whether any text earns injection into agent

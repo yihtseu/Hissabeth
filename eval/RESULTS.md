@@ -75,7 +75,7 @@ agent-context cost; the experiment says the text buys nothing there. Deleting
 published product documentation on that evidence would remove value it was
 never measuring. The three documents that restate code (`tools.md`, the MCP
 error table, the headless exit table) are now guaranteed accurate by
-`docs_sync.rs` rather than by trust, so keeping them carries no drift risk.
+module tests rather than by trust, so keeping them carries no drift risk.
 
 ## What the audit found and fixed
 

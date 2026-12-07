@@ -962,4 +962,90 @@ mod tests {
             assert_eq!(response["result"]["content"][0]["text"], error);
         }
     }
+
+    /// A repository file, read from the workspace root above this crate.
+    fn repo_file(path: &str) -> String {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
+        std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+    }
+
+    /// Every `…` span in `text`.
+    fn backticks(text: &str) -> Vec<&str> {
+        let mut spans = Vec::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('`') {
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('`') else { break };
+            spans.push(&after[..close]);
+            rest = &after[close + 1..];
+        }
+        spans
+    }
+
+    /// Identifiers the agent instructions use that are arguments, kinds,
+    /// formats or warning codes rather than tool names.
+    const NOT_TOOLS: [&str; 9] = [
+        "op_id",
+        "input_hashes",
+        "pending_input",
+        "lens_group",
+        "hidden_line",
+        "layout3d",
+        "field_index",
+        "element_id",
+        "modal_hybrid",
+    ];
+
+    fn assert_names_are_tools(text: &str) {
+        let registered: HashSet<&str> = registry().iter().map(|spec| spec.name).collect();
+        for token in text.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')) {
+            if !token.contains('_') || token.is_empty() {
+                continue;
+            }
+            assert!(
+                registered.contains(token) || NOT_TOOLS.contains(&token),
+                "agent instructions name `{token}`, which is neither a tool nor a known argument/kind"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_catalog_matches_registry() {
+        let registered: HashSet<&str> = registry().iter().map(|spec| spec.name).collect();
+
+        let en = repo_file("site/en/reference/tools.md");
+        let documented: std::collections::BTreeSet<String> = backticks(&en)
+            .into_iter()
+            .map(str::to_string)
+            // Non-tool spans in this page: access labels and an argument example.
+            .filter(|token| !["Read", "Write", "apply", "apply: true"].contains(&token.as_str()))
+            .collect();
+
+        let missing: Vec<_> = registered
+            .iter()
+            .filter(|name| !documented.contains(**name))
+            .collect();
+        let stale: Vec<_> = documented
+            .iter()
+            .filter(|token| !registered.contains(token.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "tools.md drifted from registry(): missing {missing:?}, not tools {stale:?}"
+        );
+
+        // The zh page must name every tool; only the prose is translated.
+        let zh = repo_file("site/zh/reference/tools.md");
+        for name in &registered {
+            assert!(zh.contains(&format!("`{name}`")), "zh tools.md lost `{name}`");
+        }
+    }
+
+    #[test]
+    fn bridge_instructions_name_registered_tools() {
+        let bridge = repo_file("scripts/agent-bridge.ts");
+        let start = bridge.find("const instructions").expect("instructions const");
+        let end = bridge[start..].find(";\n").expect("instructions terminator") + start;
+        assert_names_are_tools(&bridge[start..end]);
+    }
 }

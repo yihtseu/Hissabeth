@@ -276,3 +276,33 @@ pub fn relay(scope: Scope) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    #[test]
+    fn initialize_instructions_name_registered_tools() {
+        // The initialize handshake ships instructions to every MCP client; a
+        // renamed tool must not leave stale guidance behind in it.
+        let registered: HashSet<&str> = crate::service::registry::registry()
+            .iter()
+            .map(|spec| spec.name)
+            .collect();
+        let source = include_str!("broker.rs");
+        let start =
+            source.find("\"instructions\":\"").expect("mcp instructions") + "\"instructions\":\"".len();
+        let end = start + source[start..].find('"').expect("instructions terminator");
+        for token in
+            source[start..end].split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+        {
+            if !token.contains('_') || token.is_empty() {
+                continue;
+            }
+            assert!(
+                registered.contains(token) || ["field_index"].contains(&token),
+                "MCP initialize instructions name `{token}`, which is not a tool"
+            );
+        }
+    }
+}

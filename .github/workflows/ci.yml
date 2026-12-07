@@ -50,8 +50,6 @@ jobs:
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib
             - name: Test headless bench script
               run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test batch_script
-            - name: Test documentation matches code
-              run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test docs_sync
             - uses: ./.github/actions/bun-install
             - name: Build desktop assets
               run: bun run build

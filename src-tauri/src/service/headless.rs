@@ -437,4 +437,93 @@ mod tests {
             assert_eq!(outcome.exit_code(), code);
         }
     }
+
+    fn snake(name: &str) -> String {
+        let mut out = String::new();
+        for c in name.chars() {
+            if c.is_ascii_uppercase() {
+                if !out.is_empty() {
+                    out.push('_');
+                }
+                out.push(c.to_ascii_lowercase());
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// Every `…` span in `text`.
+    fn backticks(text: &str) -> Vec<&str> {
+        let mut spans = Vec::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('`') {
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('`') else { break };
+            spans.push(&after[..close]);
+            rest = &after[close + 1..];
+        }
+        spans
+    }
+
+    /// Rows of a Markdown table as (`| code | `name` |`) pairs: leading
+    /// integer cell plus the first backticked word in the row.
+    fn code_table(doc: &str) -> std::collections::BTreeSet<(i32, String)> {
+        doc.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if !line.starts_with('|') {
+                    return None;
+                }
+                let mut cells = line.split('|').map(str::trim).skip(1);
+                let code: i32 = cells.next()?.parse().ok()?;
+                let name = backticks(cells.next()?).into_iter().next()?.to_string();
+                Some((code, name))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn exit_table_matches_outcome_and_published_page() {
+        // The module rustdoc table is the in-code statement of the contract.
+        let source = include_str!("headless.rs");
+        let rustdoc: String = source
+            .lines()
+            .take_while(|line| line.starts_with("//!"))
+            .map(|line| line.trim_start_matches("//!"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let documented_in_code = code_table(&rustdoc);
+        assert!(!documented_in_code.is_empty(), "rustdoc exit table not parsed");
+
+        // And it must equal the match arms of `exit_code`.
+        let arms: std::collections::BTreeSet<(i32, String)> = {
+            let start = source.find("pub fn exit_code").unwrap();
+            source[start..]
+                .lines()
+                .filter_map(|line| {
+                    let line = line.trim();
+                    let (variant, code) = line.strip_prefix("Self::")?.split_once(" => ")?;
+                    let code: i32 = code.trim_end_matches(',').parse().ok()?;
+                    Some((code, snake(variant)))
+                })
+                .collect()
+        };
+        assert_eq!(
+            documented_in_code, arms,
+            "headless.rs rustdoc table disagrees with Outcome::exit_code"
+        );
+
+        // The published pages must tell the same story.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let en = std::fs::read_to_string(root.join("site/en/agents/headless.md")).unwrap();
+        assert_eq!(code_table(&en), arms, "en headless.md exit table drifted from the code");
+        let zh = std::fs::read_to_string(root.join("site/zh/agents/headless.md")).unwrap();
+        for (code, name) in &arms {
+            assert!(
+                zh.contains(&code.to_string()) && zh.contains(&format!("`{name}`")),
+                "zh headless.md lost exit {code} `{name}`"
+            );
+        }
+    }
 }
