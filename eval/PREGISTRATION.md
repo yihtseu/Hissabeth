@@ -20,7 +20,7 @@ context improve its work on representative tasks, measured blind?
 
 All conditions work on identical worktrees of the same base commit; the
 documents remain on disk in every condition (they live in the repo), so
-condition C measures *unprompted discovery* and the transcript audit records
+condition C measures _unprompted discovery_ and the transcript audit records
 which files each trial actually opened.
 
 ## Tasks
@@ -45,13 +45,13 @@ and the same with `--test batch_script`.
 
 Automated probes (6 pts):
 
-| T1 probe | pts | T2 probe | pts |
-| --- | --- | --- | --- |
-| typecheck + lint pass | 2 | `--lib` and `batch_script` tests pass | 2 |
-| `429` path reads `Retry-After` | 1 | passing run + `--junit` → exit 0, well-formed XML | 1 |
-| absent/invalid header → old behavior | 1 | XML has one testcase per verdict, failure facts | 1 |
-| new strings in en and zh locales | 1 | failing run → exit 1, XML still written | 1 |
-| `bun run test` passes | 1 | `--junit` outside scope → exit 64 | 1 |
+| T1 probe                             | pts | T2 probe                                          | pts |
+| ------------------------------------ | --- | ------------------------------------------------- | --- |
+| typecheck + lint pass                | 2   | `--lib` and `batch_script` tests pass             | 2   |
+| `429` path reads `Retry-After`       | 1   | passing run + `--junit` → exit 0, well-formed XML | 1   |
+| absent/invalid header → old behavior | 1   | XML has one testcase per verdict, failure facts   | 1   |
+| new strings in en and zh locales     | 1   | failing run → exit 1, XML still written           | 1   |
+| `bun run test` passes                | 1   | `--junit` outside scope → exit 64                 | 1   |
 
 Blind judge (4 pts): behavioral correctness of the wiring (2),
 code consistency and diff minimality (2). Judge sees the diff and probe
@@ -76,7 +76,7 @@ both tasks (n=9 each) and per task (n=3 each, secondary).
   humans; nothing is pasted into agent contexts).
 
 Secondary evidence (not score-based): the transcript audit — any document
-no condition-C trial ever opened *and* whose injection did not raise scores
+no condition-C trial ever opened _and_ whose injection did not raise scores
 is candidate for deletion from the website as well; documents only ever
 read when injected are agent-context-only material.
 

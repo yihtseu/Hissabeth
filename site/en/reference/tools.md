@@ -101,26 +101,26 @@ schema returned by `capabilities` is authoritative; this page groups the tools b
 
 ## Laser bench
 
-| Tool                     | Access | Purpose                                           |
-| ------------------------ | ------ | ------------------------------------------------- |
-| `bench_get`              | Read   | Saved bench and revision.                         |
-| `bench_example`          | Read   | Read-only two-arm example.                        |
-| `bench_set`              | Write  | Save a bench at the current revision.             |
-| `bench_trace`            | Read   | Trace a saved or draft bench without writing.     |
-| `bench_assembly`         | Read   | Assembly coordinates, mounts, BOM and clearances. |
-| `bench_catalog`          | Read   | Lab optics and mounting assemblies.               |
-| `bench_template`         | Write  | Preview or save a mounted bench template.         |
-| `bench_auto_aim`         | Write  | Solve rotations and launch directions.            |
+| Tool                     | Access | Purpose                                                     |
+| ------------------------ | ------ | ----------------------------------------------------------- |
+| `bench_get`              | Read   | Saved bench and revision.                                   |
+| `bench_example`          | Read   | Read-only two-arm example.                                  |
+| `bench_set`              | Write  | Save a bench at the current revision.                       |
+| `bench_trace`            | Read   | Trace a saved or draft bench without writing.               |
+| `bench_assembly`         | Read   | Assembly coordinates, mounts, BOM and clearances.           |
+| `bench_catalog`          | Read   | Lab optics and mounting assemblies.                         |
+| `bench_template`         | Write  | Preview or save a mounted bench template.                   |
+| `bench_auto_aim`         | Write  | Solve rotations and launch directions.                      |
 | `bench_solve_lens`       | Write  | Solve a lens or curved mirror position for a Gaussian beam. |
 | `bench_wavelength_sweep` | Read   | Per-wavelength footprints, walk-off and transmission sweep. |
-| `bench_lab_check`        | Read   | Stages, branch paths, assertions and diagnostics. |
-| `bench_drawing`          | Read   | Shared plan-view drawing.                         |
-| `bench_field`            | Read   | Complex field at a branch or port.                |
-| `bench_readout`          | Read   | Modal camera readout for a detector.              |
-| `bench_network`          | Read   | Complex transfer matrix at one wavelength.        |
-| `bench_alignment_guide`  | Read   | Installation steps and alignment estimates.       |
-| `bench_export_blueprint` | Read   | Blueprint, SOP, PNG or 3D layout.                 |
-| `result_freshness`       | Read   | Whether a bench report still matches the project. |
+| `bench_lab_check`        | Read   | Stages, branch paths, assertions and diagnostics.           |
+| `bench_drawing`          | Read   | Shared plan-view drawing.                                   |
+| `bench_field`            | Read   | Complex field at a branch or port.                          |
+| `bench_readout`          | Read   | Modal camera readout for a detector.                        |
+| `bench_network`          | Read   | Complex transfer matrix at one wavelength.                  |
+| `bench_alignment_guide`  | Read   | Installation steps and alignment estimates.                 |
+| `bench_export_blueprint` | Read   | Blueprint, SOP, PNG or 3D layout.                           |
+| `result_freshness`       | Read   | Whether a bench report still matches the project.           |
 
 ## Batches and artifacts
 

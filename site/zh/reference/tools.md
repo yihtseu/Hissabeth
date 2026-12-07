@@ -71,7 +71,7 @@
 | `huygens_mtf`             | 读   | 由惠更斯 PSF 得到的 MTF。                     |
 | `encircled_energy`        | 读   | 几何包围能量。                                |
 | `gaussian_beam`           | 读   | 近轴高斯光束传播。                            |
-| `gaussian_sweep`          | 读   | 跨波长的高斯光束、耦合与狭缝扫描。             |
+| `gaussian_sweep`          | 读   | 跨波长的高斯光束、耦合与狭缝扫描。            |
 | `fiber_coupling`          | 读   | 高斯重叠耦合效率。                            |
 | `chromatic_focus`         | 读   | 波长区间内的近轴焦点偏移。                    |
 | `aperture_report`         | 读   | 参考波长的绘图包络。                          |
