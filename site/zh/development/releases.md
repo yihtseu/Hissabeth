@@ -44,9 +44,13 @@ git push origin v0.1.0
   并且该 token 所属账号下要有 `microsoft/winget-pkgs` 的 fork。
 - **Ubuntu PPA**：Launchpad 只接受带签名的源码包上传，因此 publish job 用
   `scripts/ppa/build-source.sh` 把构建出的 `.deb` 重打包成 Debian 源码包，签名后用
-  `dput` 上传到 `ppa:yihtseu/hissabeth`，覆盖 `resolute`、`noble` 和 `jammy` 三个系列。它需要
-  `PPA_GPG_PRIVATE_KEY` secret（ASCII-armored 格式），如果密钥有口令则还需要
-  `PPA_GPG_PASSPHRASE`。公钥必须登记在拥有该 PPA 的 Launchpad 账号上。
+  `dput` 上传到 `ppa:yihtseu/hissabeth`，覆盖 `resolute`、`noble` 和 `jammy` 三个系列，
+  每次构建并上传一个系列。上传经由 `scripts/ppa/dput.cf` 配置的
+  `upload.ppa.launchpad.net`，因为默认的 `ppa.launchpad.net` 端点会间歇性地以 550
+  错误中断上传。`scripts/ppa/is-published.sh` 查出已进入归档的版本会跳过，所以重跑
+  发布时只上传缺少的系列。它需要 `PPA_GPG_PRIVATE_KEY` secret（ASCII-armored 格式），
+  如果密钥有口令则还需要 `PPA_GPG_PASSPHRASE`。公钥必须登记在拥有该 PPA 的
+  Launchpad 账号上。
 
 预发布版会跳过这两个渠道。
 

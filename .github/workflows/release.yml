@@ -273,10 +273,24 @@ jobs:
                   fi
 
                   for series in resolute noble jammy; do
+                      source_version="${version}-1~${series}1"
+                      # A rerun must not re-upload a series that already made it:
+                      # Launchpad answers that with 550 "already exists". Skip
+                      # whatever the archive already has and build the rest.
+                      if scripts/ppa/is-published.sh \
+                          yihtseu/hissabeth hissabeth "$series" "$source_version"; then
+                          echo "hissabeth ${source_version} is already in the PPA"
+                          continue
+                      fi
                       scripts/ppa/build-source.sh "$deb" "$version" "$series" ppa-out
+                      changes="ppa-out/hissabeth_${source_version}_source.changes"
+                      debsign -k"$key_id" "$changes"
+                      # dput's packaged ppa profile uploads to ppa.launchpad.net,
+                      # whose ftp front end intermittently fails halfway through an
+                      # upload (Launchpad question 824525); scripts/ppa/dput.cf
+                      # points the same ppa profile at upload.ppa.launchpad.net.
+                      dput -c scripts/ppa/dput.cf ppa:yihtseu/hissabeth "$changes"
                   done
-                  debsign -k"$key_id" ppa-out/*_source.changes
-                  dput ppa:yihtseu/hissabeth ppa-out/*_source.changes
 
             # Runs last: the first submission must be manual, so this step fails
             # until yihtseu.Hissabeth exists in microsoft/winget-pkgs.

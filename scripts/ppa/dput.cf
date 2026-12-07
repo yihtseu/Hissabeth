@@ -1,0 +1,15 @@
+# dput host profile for the Hissabeth PPA. The release workflow passes this
+# file with -c so the fqdn override below applies.
+#
+# dput's packaged `ppa` profile points at ppa.launchpad.net, whose ftp front
+# end intermittently answers "550 Requested action not taken: internal server
+# error" in the middle of an upload; Launchpad directs uploads at
+# upload.ppa.launchpad.net until that is fixed
+# (https://answers.launchpad.net/launchpad/+question/824525). Everything else
+# matches the packaged profile, including the ~OWNER/NAME path that takes the
+# argument of `dput ppa:OWNER/NAME`.
+[ppa]
+fqdn = upload.ppa.launchpad.net
+method = ftp
+incoming = ~%(ppa)s
+login = anonymous
