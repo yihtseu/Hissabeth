@@ -378,7 +378,7 @@ try {
     await text.fill('Newer typed text');resumeAnalysis();await expect(exportButton).toBeEnabled();
     await expect(text).toHaveValue('Newer typed text');
     analysisGate={stage:'after',name:'project_export'};await exportButton.click();await expect.poll(()=>!!gatedAnalysis).toBe(true);
-    await format.selectOption('geopter');await format.selectOption('hissabeth');resumeAnalysis();
+    await format.selectOption('zmx');await format.selectOption('hissabeth');resumeAnalysis();
     await expect(exportButton).toBeEnabled();await expect(text).toHaveValue('Newer typed text');await expect(downloadButton).toBeDisabled();
     // Engine-ahead data must not be stamped with the old name before polling catches up.
     holdUiReads=true;await expect.poll(()=>dispatchingUiReads).toBe(0);
@@ -396,7 +396,7 @@ try {
     await holdFile('typing.json');await pick('typing.json','obsolete file');await held('typing.json');
     await text.fill('Typed during read');await releaseFile('typing.json');await expect(text).toHaveValue('Typed during read');await expect(status).not.toContainText('Reading');
     await holdFile('format.json');await pick('format.json','obsolete format');await held('format.json');
-    await format.selectOption('geopter');await releaseFile('format.json');await expect(text).toHaveValue('Typed during read');await expect(downloadButton).toBeDisabled();
+    await format.selectOption('zmx');await releaseFile('format.json');await expect(text).toHaveValue('Typed during read');await expect(downloadButton).toBeDisabled();
     await format.selectOption('hissabeth');
     await holdFile('before-export.json');await pick('before-export.json','earlier read');await held('before-export.json');
     await exportButton.click();await expect.poll(async()=>{try{return JSON.parse(await text.inputValue()).name;}catch{return null;}}).toBe('Current saved export');
@@ -599,11 +599,7 @@ try {
     let saved=await optical('system_get');
     const initialSystem=structuredClone(saved.system);
     const native=structuredClone(initialSystem);native.name='Recovered from repair text';
-    const exchange=structuredClone(saved.system);
-    Object.assign(exchange,{pupil_mapping:'reference_entrance_pupil',object_distance:1e10,temperature:25});
-    const exchanged=await optical('system_set',{system:exchange,revision:saved.revision});
-    await expect.poll(()=>lastUiResult('system_get')?.revision).toBe(exchanged.revision);
-    const geopter=(await optical('project_export',{format:'geopter'})).text;
+    const zmx=(await optical('project_export',{format:'zmx'})).text;
     async function restartWith(bytes: string | Buffer) {
       engine.kill('SIGTERM');await new Promise(r=>engine.once('exit',r));
       await expect(page.getByText('Engine offline',{exact:true})).toBeVisible();
@@ -628,14 +624,14 @@ try {
     await optical('workspace_retry',{revision:(await optical('workspace_status')).revision});
     await expect(panel).toHaveCount(0);
     await expect.poll(()=>lastUiResult('system_get')?.system.name).toBe(native.name);
-    // Binary sources are preserved byte for byte, and Geopter text restores the project.
+    // Binary sources are preserved byte for byte, and ZMX text restores the project.
     await restartWith(Buffer.from([255,254,0,123]));
-    const binary=await recover({kind:'project',format:'geopter',text:geopter});
+    const binary=await recover({kind:'project',format:'zmx',text:zmx});
     await expect(panel).toHaveCount(0);
     assert.equal((await optical('system_get')).system.name,initialSystem.name);
     assert.deepEqual(await readFile(binary.preserved_path),Buffer.from([255,254,0,123]));
     assert.deepEqual(errors,[]);
-    console.log('PASS: connected recovery panel; tool-driven repair with failed-text atomicity, explicit new system, byte preservation, dirty draft across restart, external retry, binary source and Geopter restore');
+    console.log('PASS: connected recovery panel; tool-driven repair with failed-text atomicity, explicit new system, byte preservation, dirty draft across restart, external retry, binary source and ZMX restore');
   } else
   if (process.argv.includes('--prescription-report')) {
     await page.locator('.view-list').getByRole('tab',{name:'Prescription report',exact:true}).click();
@@ -976,10 +972,6 @@ try {
     await page.getByRole('button',{name:'Paraxial focus',exact:true}).click();
     await expect.poll(async()=>(await optical('system_get')).system.surfaces[0].thickness).toBeCloseTo(300,8);
     await openExchange();
-    await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
-    await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeDisabled();
-    await expect(page.getByText(/Geopter supports refracting surfaces only:/)).toBeVisible();
-    await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('hissabeth');
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const native=page.getByRole('textbox',{name:'Project text',exact:true});
     await expect.poll(async()=>(await native.inputValue()).length).toBeGreaterThan(100);
@@ -1024,7 +1016,7 @@ try {
     await page.locator('.view-list').getByRole('tab',{name:'Optical layout',exact:true}).click();
     await expect(page.locator('.metrics')).toContainText('image light → +z');
     assert.deepEqual(errors,[]);
-    console.log('PASS: reflection draft/type changes preserve stored gaps/materials, retained-medium cells, signed direction cues, physical arrows on real/virtual paths, nullable finite-object afocal metrics/focus, native exchange/Geopter preflight, signed edge solve/profile updates, actual PSF and restart recovery, two-mirror parity');
+    console.log('PASS: reflection draft/type changes preserve stored gaps/materials, retained-medium cells, signed direction cues, physical arrows on real/virtual paths, nullable finite-object afocal metrics/focus, native exchange, signed edge solve/profile updates, actual PSF and restart recovery, two-mirror parity');
   } else if (process.argv.includes('--endpoints')) {
     let saved=await optical('system_get');
     saved.system.object_distance=300;saved.system.temperature=25;saved.system.pupil_mapping='reference_entrance_pupil';
@@ -1062,35 +1054,16 @@ try {
     await expect(layout).toContainText('curved image surface');
     await page.screenshot({path:resolve(target,'endpoint-layout.png'),fullPage:true});
     await openExchange();
-    await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const projectText=page.getByRole('textbox',{name:'Project text',exact:true});
     await expect.poll(async()=>(await projectText.inputValue()).length).toBeGreaterThan(100);
     const exported=JSON.parse(await projectText.inputValue());
-    assert.equal(exported.Assembly['0'].Curvature,.02);
-    assert.equal(exported.Assembly['3'].Type,'ASP');assert.deepEqual(exported.Assembly['3'].Coefs,[.0001,...Array(9).fill(0)]);
+    assert.equal(exported.object_surface.radius,50);
+    assert.deepEqual(exported.image_surface.even,[.0001]);
     await page.getByRole('button',{name:'Import & replace',exact:true}).click();
-    await expect(page.getByRole('status').filter({hasText:'Imported geopter project'})).toBeVisible();
+    await expect(page.getByRole('status').filter({hasText:'Imported hissabeth project'})).toBeVisible();
     let current=await optical('system_get');
-    for(const key of ['object_surface','image_surface']){
-      const expected=structuredClone(saved.system[key]);
-      for(const terms of ['even','odd'])if(expected[terms].length)expected[terms].push(...Array(10-expected[terms].length).fill(0));
-      assert.deepEqual(current.system[key],expected);
-    }
-    const exchangeState=structuredClone(current.system);
-    for(const [label,key] of [['Object','object_surface'],['Image','image_surface'],['Surface 1',null]]){
-      const trial=structuredClone(exchangeState);const shape=key?trial[key]:trial.surfaces[0];
-      shape.even=Array(11).fill(0);shape.odd=[];
-      current=await optical('system_get');await optical('system_set',{system:trial,revision:current.revision});
-      await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
-      await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeDisabled();
-      await expect(exchangeDialog().locator('p.note',{hasText:new RegExp(`${label}.*10|10.*${label}`,'i')})).toBeVisible();
-      await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('hissabeth');
-      await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeEnabled();
-      await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
-    }
-    current=await optical('system_get');await optical('system_set',{system:exchangeState,revision:current.revision});
-    await expect.poll(()=>lastUiResult('system_get')?.revision).toBeGreaterThan(current.revision);
+    for(const key of ['object_surface','image_surface'])assert.deepEqual(current.system[key],saved.system[key]);
     await tab('Edit');
     await openEndpoint('Object');await openEndpoint('Image');
     await page.getByRole('checkbox',{name:'Object at infinity',exact:true}).check();
@@ -1151,7 +1124,7 @@ try {
     current=await optical('system_get');await optical('system_set',{system:stable.system,revision:current.revision});
     await expect.poll(()=>lastUiResult('system_get')?.system.image_surface.radius).toBe(20);
     assert.deepEqual(errors,[]);
-    console.log('PASS: real endpoint editor/draft/apply, actual source/sensor coordinates, full-distance layout toggle, curved Geopter exchange, infinity correction without reset, endpoint coverage/failures, final image-edge solve/profile reapplication, strict JSON, planar FFT disclosure and saved-geometry restart recovery');
+    console.log('PASS: real endpoint editor/draft/apply, actual source/sensor coordinates, full-distance layout toggle, curved native exchange, infinity correction without reset, endpoint coverage/failures, final image-edge solve/profile reapplication, strict JSON, planar FFT disclosure and saved-geometry restart recovery');
   } else if (process.argv.includes('--duplicate-analysis')) {
     const saved=await optical('system_get');
     saved.system.wavelengths=[{value:486.133,weight:1,color:[0,0,1,1]},
@@ -1187,19 +1160,19 @@ try {
     await openExchange();
     const format=page.getByRole('combobox',{name:'Format',exact:true});
     const button=page.getByRole('button',{name:'Export saved system',exact:true});
-    await format.selectOption('geopter');
+    await format.selectOption('zmx');
     await expect(button).toBeDisabled();
-    await expect(page.locator('.note').filter({hasText:/Object material.*FUSED_SILICA/})).toBeVisible();
+    await expect(page.locator('.note').filter({hasText:/FUSED_SILICA entry for the object material/})).toBeVisible();
     const current=await optical('system_get');current.system.object_material='AIR';current.system.surfaces[0].material='FUSED_SILICA';
     await optical('system_set',{system:current.system,revision:current.revision});
-    await expect(page.locator('.note').filter({hasText:/Surface 1 material.*FUSED_SILICA/})).toBeVisible();
+    await expect(page.locator('.note').filter({hasText:/FUSED_SILICA entry for surface 1/})).toBeVisible();
     await expect(button).toBeDisabled();
     assert.equal(uiCalls.get('project_export')||0,0);
     await format.selectOption('hissabeth');
     await expect(button).toBeEnabled();await button.click();
     await expect.poll(()=>page.getByRole('textbox',{name:'Project text',exact:true}).inputValue()).toContain('FUSED_SILICA');
     assert.deepEqual(errors,[]);
-    console.log('PASS: silica object/surface Geopter export preflight identifies the medium and prevents dispatch; native export remains available');
+    console.log('PASS: silica object/surface ZMX export preflight identifies the medium and prevents dispatch; native export remains available');
   } else if (process.argv.includes('--sphero-clipping')) {
     const saved=await optical('system_get');
     saved.system.pupil.value=4;saved.system.surfaces[0].aperture=.6;
@@ -1322,15 +1295,13 @@ try {
     assert.equal(saved.system.object_label,'Submerged emitter');
     assert.deepEqual(saved.system.wavelengths.map((w: any)=>w.color),rgba);
     await openExchange();
-    await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
     await page.getByRole('button',{name:'Export saved system',exact:true}).click();
     const text=page.getByRole('textbox',{name:'Project text',exact:true});
     await expect.poll(async()=>(await text.inputValue()).length).toBeGreaterThan(100);
     await page.getByRole('button',{name:'Import & replace',exact:true}).click();
-    await expect(page.getByRole('status').filter({hasText:'Imported geopter project'})).toBeVisible();
-    let current=await optical('system_get');
+    await expect(page.getByRole('status').filter({hasText:'Imported hissabeth project'})).toBeVisible();
+    const current=await optical('system_get');
     for(const key of ['object_material','object_label','image_label','fields','wavelengths']) assert.deepEqual(current.system[key],saved.system[key]);
-    await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('hissabeth');
     for(const key of ['object_material','color']) {
       const broken=structuredClone(current.system);
       if(key==='object_material')delete broken.object_material;else broken.fields[0].color=[0,0,0,1.1];
@@ -1339,13 +1310,8 @@ try {
       await expect(page.getByRole('alert').filter({hasText:'Import failed'})).toBeVisible();
       assert.deepEqual(await optical('system_get'),current);
     }
-    current.system.temperature=20;
-    await optical('system_set',{system:current.system,revision:current.revision});
-    await expect.poll(()=>uiResults.findLast(r=>r.name==='system_get')?.result.system.temperature).toBe(20);
-    await page.getByRole('combobox',{name:'Format',exact:true}).selectOption('geopter');
-    await expect(page.getByRole('button',{name:'Export saved system',exact:true})).toBeDisabled();
     assert.deepEqual(errors,[]);
-    console.log('PASS: real project editor draft/save, RGB edit with alpha/precision retention, indexed duplicate-field layout colors, duplicate spectral colors, four sphero curves/common reference/zero-weight styling, late-response and revision rejection, offline/restart, Geopter exchange and atomic invalid native imports');
+    console.log('PASS: real project editor draft/save, RGB edit with alpha/precision retention, indexed duplicate-field layout colors, duplicate spectral colors, four sphero curves/common reference/zero-weight styling, late-response and revision rejection, offline/restart, native exchange and atomic invalid native imports');
   } else if (process.argv.includes('--spectrum-sampling') || process.argv.includes('--spectrum-maximum') || process.argv.includes('--spot-aspect')) {
     const spotSvg = () => page.getByRole('img', {name:/^Spot diagram of/});
     const polySvg = () => page.getByRole('img', {name:/^Polychromatic spot diagram/});

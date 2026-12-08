@@ -1159,7 +1159,6 @@ pub(super) fn project_import(
 ) -> Result<Revision, String> {
     target.edit(args.revision, |e| {
         let next = match args.format {
-            p::ProjectFormat::Geopter => project::import(&args.text)?,
             p::ProjectFormat::Zmx => zmx::import(&args.text)?,
             p::ProjectFormat::Hissabeth => {
                 serde_json::from_str(&args.text).map_err(|e| e.to_string())?
@@ -1175,7 +1174,6 @@ pub(super) fn project_export(
 ) -> Result<Export, String> {
     target.system(|s, revision| {
         let text = match args.format {
-            p::ProjectFormat::Geopter => serde_json::to_string_pretty(&project::export(s)?),
             p::ProjectFormat::Hissabeth => {
                 serde_json::to_string_pretty(&serde_json::to_value(s).map_err(|e| e.to_string())?)
             }
@@ -1674,7 +1672,7 @@ pub(super) fn capabilities(target: &Target<'_>, _: p::Empty) -> Result<Capabilit
         pupil_mappings: &["reference_entrance_pupil", "real_stop"],
         weighted_polychromatic_mtf: true,
         analysis_revisions: true,
-        project_exchange: &["hissabeth", "geopter", "zmx"],
+        project_exchange: &["hissabeth", "zmx"],
         folded_coordinates: true,
         polarization: false,
         nonsequential: false,

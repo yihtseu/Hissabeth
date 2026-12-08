@@ -1,8 +1,9 @@
-// A small meridional ray tracer for the landing page hero. It traces the double Gauss
-// from the Geopter examples (the lens in the app screenshots) with Snell's law at each
-// spherical surface, so the picture on the page is a real trace, not an illustration.
+// A small meridional ray tracer for the landing page hero. It traces the 100 mm f/2
+// double Gauss (the lens in the app screenshots) with Snell's law at each
+// spherical surface, so the rays on the page are traced, not drawn. The F and C indices are
+// approximated (see `index`), so the colour spread is illustrative, not catalog dispersion.
 
-/** Glass by catalog nd and Abbe number; F and C indices follow from the partial dispersion. */
+/** Glass by catalog nd and Abbe number. */
 const GLASS: Record<string, { nd: number; vd: number }> = {
     'N-SSK2': { nd: 1.62229, vd: 53.27 },
     'N-SK2': { nd: 1.60738, vd: 56.65 },
@@ -21,6 +22,8 @@ export type Line = (typeof WAVELENGTHS)[number]['name'];
 function index(material: string | null, line: Line): number {
     if (!material) return 1;
     const { nd, vd } = GLASS[material]!;
+    // Vd fixes only nF − nC. The 70/30 split around nd is an empirical assumption standing in
+    // for the glass's partial dispersion; it is not derived from the catalog nd and Vd.
     const dispersion = (nd - 1) / vd; // nF − nC
     if (line === 'F') return nd + 0.7 * dispersion;
     if (line === 'C') return nd - 0.3 * dispersion;

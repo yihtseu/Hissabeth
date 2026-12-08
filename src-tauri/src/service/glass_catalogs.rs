@@ -408,6 +408,7 @@ pub fn extract_agf(vendor: &Vendor, bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// Whether `name` (a file stem, any case) names `vendor`: one of its entries
 /// stands alone in it, not run into other letters, so `OHARA_261118`,
 /// `HOYA20230801` and `nikon_zemax_data` match while `SCHOTTKY` does not.
+#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
 fn names_vendor(vendor: &Vendor, name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     vendor.entries.iter().any(|entry| {
@@ -420,6 +421,7 @@ fn names_vendor(vendor: &Vendor, name: &str) -> bool {
     })
 }
 
+#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
 fn stem(name: &str) -> &str {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)

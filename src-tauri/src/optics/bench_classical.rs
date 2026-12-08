@@ -26,8 +26,7 @@ use super::super::super::super::{
     bench::{Bench, Kind, Source},
 };
 use super::{
-    C, DISTINCT_MODE, Detected, Keep, Network, Pol, RESOLUTION, detected, launch, rotate, round,
-    scattered,
+    C, DISTINCT_MODE, Detected, Keep, Network, Pol, RESOLUTION, detected, launch, round, scattered,
 };
 use crate::optics::epsilon::TOLERANCES;
 use serde::Serialize;
@@ -116,42 +115,10 @@ fn alone(bench: &Bench, id: &str) -> Bench {
     one
 }
 
-/// ∫ f_a f_b* over the face for unit-norm Gaussians
-/// f = exp(−g·|ρ − ρ₀|² + iκ·(ρ − ρ₀)), κ the transverse wavevector.
+/// Complex overlap, including the phase between the two chief hits.
 pub(super) fn field_overlap(a: &Detected, b: &Detected) -> C {
-    let r = a.detector.rotation();
-    (0..2)
-        .map(|axis| {
-            let e = rotate(
-                if axis == 0 {
-                    [0., 1., 0.]
-                } else {
-                    [0., 0., 1.]
-                },
-                r,
-            );
-            axis_amplitude(
-                a.gauss,
-                b.gauss,
-                b.point[axis] - a.point[axis],
-                a.k * super::dot(a.direction, e),
-                b.k * super::dot(b.direction, e),
-            )
-        })
-        .fold(C::new(1., 0.), |p, o| p * o)
-}
-
-/// ∫ f₁ f₂* dx / (‖f₁‖‖f₂‖) for f₁ = exp(−g₁x² + iκ₁x) and
-/// f₂ = exp(−g₂(x − d)² + iκ₂(x − d)).
-fn axis_amplitude(g1: C, g2: C, d: f64, kappa1: f64, kappa2: f64) -> C {
-    let g2c = g2.conj();
-    let a = g1 + g2c;
-    let b = g2c.scale(2. * d) + C::new(0., kappa1 - kappa2);
-    let constant = C::new(0., kappa2 * d) - g2c.scale(d * d);
-    let exponent = super::div(b * b, a.scale(4.)) + constant;
-    let norm = (4. * g1.re * g2.re).powf(0.25);
-    let root = C::cis(a.im.atan2(a.re) / 2.).scale(a.norm2().powf(0.25));
-    super::div(C::cis(exponent.im).scale(norm * exponent.re.exp()), root)
+    a.gauss
+        .amplitude(b.gauss, [b.point[0] - a.point[0], b.point[1] - a.point[1]])
 }
 
 /// A traced launch: the polarization forced on the source (None keeps the

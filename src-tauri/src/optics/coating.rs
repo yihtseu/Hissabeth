@@ -4,6 +4,11 @@
 /// Unpolarized reflectance at a bare interface for |cos incidence|.
 /// None means total internal reflection (reflectance 1).
 pub fn fresnel(n1: f64, n2: f64, cos_i: f64) -> Option<f64> {
+    // An index-matched interface has no optical contrast at any angle,
+    // including exact grazing incidence where s² would round to 1.
+    if n1 == n2 {
+        return Some(0.);
+    }
     let ci = cos_i.abs().clamp(0., 1.);
     let s2 = (n1 / n2).powi(2) * (1. - ci * ci);
     if s2 >= 1. {
@@ -46,6 +51,12 @@ pub fn stack(
     let indices: Vec<f64> = layers.iter().map(|l| l.0).collect();
     let mut cosines = Vec::with_capacity(indices.len() + 1);
     for n in indices.iter().chain([&substrate]) {
+        // A medium matching the incident air keeps the incident angle; at
+        // grazing incidence sin0 rounds to 1 and must not read as TIR.
+        if *n == 1. {
+            cosines.push(ci);
+            continue;
+        }
         let s = sin0 / n;
         if s >= 1. {
             return None;
@@ -59,7 +70,7 @@ pub fn stack(
         let eta_s = admittance(substrate, cosines[indices.len()]);
         // M = product of layer matrices, applied to [1; eta_s].
         let (mut b, mut c) = ([1., 0.], [eta_s, 0.]);
-        for (k, &n) in indices.iter().enumerate() {
+        for (k, &n) in indices.iter().enumerate().rev() {
             let eta = admittance(n, cosines[k]);
             let delta = std::f64::consts::TAU * n * layers[k].1 * cosines[k] / wavelength;
             let (cd, sd) = (delta.cos(), delta.sin());
@@ -89,6 +100,21 @@ pub fn stack(
 mod tests {
     use super::*;
     #[test]
+    fn index_matched_interface_never_reflects() {
+        for ci in [0., 0.3, 1.] {
+            assert_eq!(fresnel(1.5, 1.5, ci), Some(0.));
+        }
+        assert_eq!(fresnel(1.5, 1.0, 0.), None);
+        assert!((fresnel(1.0, 1.5, 0.).unwrap() - 1.).abs() < 1e-12);
+    }
+    #[test]
+    fn empty_stack_into_air_transmits_at_grazing_incidence() {
+        for ci in [0., 1e-9, 0.5, 1.] {
+            let (r, t) = stack(550., ci, &[], 1.).unwrap();
+            assert!(r.abs() < 1e-12 && (t - 1.).abs() < 1e-12, "{ci}: {r} {t}");
+        }
+    }
+    #[test]
     fn bare_interface_matches_closed_form_and_reciprocity() {
         let r = fresnel(1., 1.5, 1.).unwrap();
         assert!((r - 0.04).abs() < 1e-15);
@@ -117,5 +143,15 @@ mod tests {
         assert!((r + t - 1.).abs() < 1e-9);
         let (r0, _) = stack(550., 1., &[(1.38, 0.), (2.1, 0.)], 1.5).unwrap();
         assert!((r0 - 0.04).abs() < 1e-12);
+    }
+    #[test]
+    fn two_quarter_wave_layers_match_closed_form_in_incident_side_order() {
+        let (n1, n2, ns) = (1.38, 2.1, 1.5);
+        let layers = [(n1, 550. / 4. / n1), (n2, 550. / 4. / n2)];
+        let (r, t) = stack(550., 1., &layers, ns).unwrap();
+        let expected = ((n2 * n2 - n1 * n1 * ns) / (n2 * n2 + n1 * n1 * ns)).powi(2);
+        assert!((expected - 0.04569872597).abs() < 1e-11);
+        assert!((r - expected).abs() < 1e-12);
+        assert!((r + t - 1.).abs() < 1e-12);
     }
 }

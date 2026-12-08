@@ -2,11 +2,7 @@
 use hissabeth_lib::service::Engine;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::{
-    fs,
-    path::{Component, Path, PathBuf},
-    process::Command,
-};
+use std::{fs, path::Path, process::Command};
 
 const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -18,35 +14,17 @@ struct Case {
     checks: Vec<Check>,
 }
 
+/// A native prescription, stated inline so the corpus depends on no
+/// external checkout.
 #[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum Prescription {
-    File { file: PathBuf },
-    Inline { system: Value },
+#[serde(deny_unknown_fields)]
+struct Prescription {
+    system: Value,
 }
 
 impl Prescription {
-    fn upstream_path(file: &Path) -> PathBuf {
-        assert!(
-            !file.as_os_str().is_empty()
-                && file
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_))),
-            "Expected a path relative to reference/upstream: {file:?}"
-        );
-        Path::new(MANIFEST).join("../reference/upstream").join(file)
-    }
-
     fn import_args(&self) -> Value {
-        match self {
-            Self::File { file } => {
-                let path = Self::upstream_path(file);
-                let text = fs::read_to_string(&path)
-                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-                json!({"format": "geopter", "text": text})
-            }
-            Self::Inline { system } => json!({"format": "hissabeth", "text": system.to_string()}),
-        }
+        json!({"format": "hissabeth", "text": self.system.to_string()})
     }
 }
 
@@ -58,7 +36,6 @@ struct Check {
     expected: Expected,
     tolerance: Tolerance,
     source: String,
-    xfail: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,7 +197,7 @@ fn cases() -> Vec<Case> {
 fn run_corpus(mut execute: impl FnMut(Value) -> Result<Value, String>) {
     let cases = cases();
     let total: usize = cases.iter().map(|case| case.checks.len()).sum();
-    let (mut passed, mut xfailed) = (0, 0);
+    let mut passed = 0;
     for case in &cases {
         let mut steps =
             vec![json!({"command": "project_import", "args": case.prescription.import_args()})];
@@ -260,77 +237,27 @@ fn run_corpus(mut execute: impl FnMut(Value) -> Result<Value, String>) {
             let limit = check.tolerance.limit(&check.expected);
             let result = &report["results"][index]["result"];
             let actual = check.actual(result).unwrap_or(Value::Null);
-            match (check.matches(&actual, limit), &check.xfail) {
-                (Some(true), None) => passed += 1,
-                (Some(true), Some(reason)) => eprintln!("XPASS {label}: {reason}"),
-                (Some(false), Some(reason)) => {
-                    xfailed += 1;
-                    eprintln!(
-                        "XFAIL {label}: {reason} (got {actual}, expected {:?}, tolerance {limit})",
-                        check.expected
-                    );
-                }
-                _ => eprintln!(
+            if check.matches(&actual, limit) == Some(true) {
+                passed += 1;
+            } else {
+                eprintln!(
                     "FAIL {label}: got {actual}, expected {:?}, tolerance {limit}",
                     check.expected
-                ),
+                );
             }
         }
     }
-    let failed = total - passed - xfailed;
+    let failed = total - passed;
     println!(
-        "Oracle: {passed}/{total} passed across {} cases ({xfailed} xfail, {failed} failed)",
+        "Oracle: {passed}/{total} passed across {} cases ({failed} failed)",
         cases.len()
     );
     assert_eq!(failed, 0, "{failed} unexpected oracle failures");
 }
 
-/// Installs the vendor catalogs that ship with the Geopter checkout into a
-/// fresh data directory, the way the Glass Catalogs window records an import,
-/// so the corpus reads the same glass data as the Geopter reference values.
-fn install_upstream_catalogs(data_dir: &Path) {
-    let source = Path::new(MANIFEST).join("../reference/upstream/data/AGF");
-    let glass = data_dir.join("glass");
-    fs::create_dir_all(&glass).unwrap();
-    let mut catalogs = Map::new();
-    for entry in
-        fs::read_dir(&source).unwrap_or_else(|error| panic!("{}: {error}", source.display()))
-    {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let Some(catalog) = name
-            .rsplit_once('.')
-            .filter(|(_, ext)| ext.eq_ignore_ascii_case("agf"))
-            .map(|(stem, _)| stem.to_uppercase())
-        else {
-            continue;
-        };
-        if hissabeth_lib::service::glass_catalogs::vendor(&catalog).is_err() {
-            continue;
-        }
-        fs::copy(&path, glass.join(format!("{catalog}.agf"))).unwrap();
-        catalogs.insert(
-            catalog,
-            json!({"origin": {"file": {"name": name}}, "installed_at": 0, "glasses": 0}),
-        );
-    }
-    assert!(
-        !catalogs.is_empty(),
-        "No vendor AGF in {}",
-        source.display()
-    );
-    fs::write(
-        glass.join("catalogs.json"),
-        json!({"dismissed": true, "catalogs": catalogs}).to_string(),
-    )
-    .unwrap();
-}
-
 #[test]
 fn oracle_in_process() {
     let dir = tempfile::tempdir().unwrap();
-    install_upstream_catalogs(dir.path());
-    hissabeth_lib::service::glass_catalogs::reload(dir.path()).unwrap();
     let mut engine = Engine::open(dir.path().join("system.json")).unwrap();
     run_corpus(|batch| engine.call("batch", batch));
 }
@@ -339,7 +266,6 @@ fn oracle_in_process() {
 #[ignore = "run the same corpus through the headless executable"]
 fn oracle_headless() {
     let dir = tempfile::tempdir().unwrap();
-    install_upstream_catalogs(dir.path());
     let script = dir.path().join("oracle.json");
     run_corpus(|batch| {
         fs::write(&script, batch.to_string()).map_err(|error| error.to_string())?;

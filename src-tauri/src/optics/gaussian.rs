@@ -35,7 +35,7 @@ impl Q {
     }
     fn radius(self, n: f64, wavelength_mm: f64) -> f64 {
         let squared = self.re * self.re + self.im * self.im;
-        (wavelength_mm * squared / (std::f64::consts::PI * n.abs() * self.im)).sqrt()
+        (wavelength_mm * squared / (std::f64::consts::PI * n * self.im)).sqrt()
     }
     fn curvature(self) -> Option<f64> {
         if self.re.abs() < 1e-15 {
@@ -92,15 +92,16 @@ impl Beam {
     }
     fn image(&self) -> ImageBeam {
         let q = self.q;
-        let waist = (self.wavelength_mm * q.im / (std::f64::consts::PI * self.index.abs())).sqrt();
+        let waist = (self.wavelength_mm * q.im / (std::f64::consts::PI * self.index)).sqrt();
         let divergence = self.wavelength_mm / (std::f64::consts::PI * self.index.abs() * waist);
+        let rayleigh_range = q.im.abs();
         ImageBeam {
             radius: self.radius(),
             curvature: q.curvature(),
             waist,
             waist_offset: -q.re,
-            rayleigh_range: q.im,
-            confocal_length: 2. * q.im,
+            rayleigh_range,
+            confocal_length: 2. * rayleigh_range,
             divergence,
             beam_f_number: beam_f_number(divergence),
         }
@@ -108,7 +109,7 @@ impl Beam {
     /// Axial 1/e² beam radius profile near the image plane (`z_rel = 0` at image).
     fn axial_profile(&self) -> Vec<AxialSample> {
         let waist_z = -self.q.re;
-        let zr = self.q.im.max(1e-9);
+        let zr = self.q.im.abs().max(1e-9);
         let span_lo = 0_f64.min(waist_z - zr);
         let span_hi = 0_f64.max(waist_z + zr);
         let pad = (span_hi - span_lo).max(2. * zr) * 0.08;
@@ -275,13 +276,11 @@ pub(crate) fn gaussian_beam_report_elliptical(
     let axes = if elliptical {
         let (table_x, image_x) = propagate_axis(s, w, wx, wzx, ParaxialAxis::X)?;
         // Share one axial span across X and Y so plots align on identical z_rel bounds.
-        let zr_max = image_x.q.im.max(image_y.q.im).max(1e-9);
-        let lo = 0_f64
-            .min(-image_x.q.re - image_x.q.im)
-            .min(-image_y.q.re - image_y.q.im);
-        let hi = 0_f64
-            .max(-image_x.q.re + image_x.q.im)
-            .max(-image_y.q.re + image_y.q.im);
+        let zr_x = image_x.q.im.abs();
+        let zr_y = image_y.q.im.abs();
+        let zr_max = zr_x.max(zr_y).max(1e-9);
+        let lo = 0_f64.min(-image_x.q.re - zr_x).min(-image_y.q.re - zr_y);
+        let hi = 0_f64.max(-image_x.q.re + zr_x).max(-image_y.q.re + zr_y);
         let pad = (hi - lo).max(2. * zr_max) * 0.08;
         let sample_axis = |beam: &Beam| {
             let (z_lo, z_hi) = (lo - pad, hi + pad);
@@ -381,6 +380,43 @@ pub(crate) struct FiberCoupling {
     cone_status_xy: Option<[Option<&'static str>; 2]>,
     units: &'static str,
     model: &'static str,
+}
+
+/// Fiber mode radius maximizing the product of the X and Y overlaps of
+/// beams (radius, wavefront radius of curvature) with a flat-phase fiber mode.
+fn optimal_fiber_radius(axes: [(f64, Option<f64>); 2], wavelength_mm: f64) -> f64 {
+    // Single-axis optimum w_f = w / (1 + p)^¼ with p = (π w² / (λ R))².
+    let [(opt_x, p_x), (opt_y, p_y)] = axes.map(|(beam, curvature)| {
+        let p = curvature.map_or(0., |r| {
+            (std::f64::consts::PI * beam * beam / (wavelength_mm * r)).powi(2)
+        });
+        (beam / (1. + p).sqrt().sqrt(), p)
+    });
+    // One axis's optimum is the joint optimum only when radius and curvature agree.
+    let same = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.);
+    if same(axes[0].0, axes[1].0) && same(p_x, p_y) {
+        return opt_y;
+    }
+    // Each factor rises below its own optimum and falls above it, so the
+    // product's maximum lies between the two; golden-section in log(w_f).
+    let (mut lo, mut hi) = (opt_x.min(opt_y).ln(), opt_x.max(opt_y).ln());
+    let phi = 0.5 * (5_f64.sqrt() - 1.);
+    let eval = |log_wf: f64| {
+        let wf = log_wf.exp();
+        axes.iter()
+            .map(|&(beam, curvature)| overlap_1d(beam, wf, wavelength_mm, curvature, 0.))
+            .product::<f64>()
+    };
+    for _ in 0..80 {
+        let m1 = hi - phi * (hi - lo);
+        let m2 = lo + phi * (hi - lo);
+        if eval(m1) < eval(m2) {
+            lo = m1;
+        } else {
+            hi = m2;
+        }
+    }
+    (0.5 * (lo + hi)).exp()
 }
 
 fn overlap_1d(
@@ -506,35 +542,13 @@ pub(crate) fn fiber_coupling_report_with_options(
     let eff_y = overlap_1d(beam_y, fiber, wavelength_mm, image_y.q.curvature(), dy);
     let efficiency = eff_x * eff_y;
 
-    let optimal_fiber = if !elliptical || (beam_x - beam_y).abs() < 1e-12 * beam_y.max(1.) {
-        beam_y
-            / (1.
-                + (std::f64::consts::PI * beam_y * beam_y
-                    / (wavelength_mm * image_y.q.curvature().unwrap_or(f64::INFINITY)))
-                .powi(2))
-            .sqrt()
-            .sqrt()
-    } else {
-        // Golden-section search over log(w_f) around the geometric mean of beam_x and beam_y.
-        let center = (beam_x * beam_y).sqrt();
-        let (mut lo, mut hi) = ((center * 0.1).ln(), (center * 10.).ln());
-        let phi = 0.5 * (5_f64.sqrt() - 1.);
-        let eval = |log_wf: f64| {
-            let wf = log_wf.exp();
-            overlap_1d(beam_x, wf, wavelength_mm, image_x.q.curvature(), 0.)
-                * overlap_1d(beam_y, wf, wavelength_mm, image_y.q.curvature(), 0.)
-        };
-        for _ in 0..48 {
-            let m1 = hi - phi * (hi - lo);
-            let m2 = lo + phi * (hi - lo);
-            if eval(m1) < eval(m2) {
-                lo = m1;
-            } else {
-                hi = m2;
-            }
-        }
-        (0.5 * (lo + hi)).exp()
-    };
+    let optimal_fiber = optimal_fiber_radius(
+        [
+            (beam_x, image_x.q.curvature()),
+            (beam_y, image_y.q.curvature()),
+        ],
+        wavelength_mm,
+    );
     let optimal_efficiency = overlap_1d(
         beam_x,
         optimal_fiber,
@@ -738,7 +752,15 @@ pub(crate) fn gaussian_sweep_report(
             let slit_throughput = req.slit_width_mm.map(|sw| {
                 super::bench_lab::gaussian_slit_transmission(beam.image.radius, req.offset_mm, sw)
             });
-            let cone_status = cone_comparison(beam.image.beam_f_number, accept_f);
+            // The faster axis decides overfilling, as in the single-point report.
+            let beam_f_number = match beam.axes.as_ref() {
+                Some(a) => match (a.x.image.beam_f_number, a.y.image.beam_f_number) {
+                    (Some(fx), Some(fy)) => Some(fx.min(fy)),
+                    (fx, fy) => fx.or(fy),
+                },
+                None => beam.image.beam_f_number,
+            };
+            let cone_status = cone_comparison(beam_f_number, accept_f);
             Ok(GaussianSweepPoint {
                 wavelength_nm: w,
                 image_radius_mm: beam.image.radius,
@@ -746,7 +768,7 @@ pub(crate) fn gaussian_sweep_report(
                 waist_mm: beam.image.waist,
                 waist_offset_mm: beam.image.waist_offset,
                 rayleigh_range_mm: beam.image.rayleigh_range,
-                beam_f_number: beam.image.beam_f_number,
+                beam_f_number,
                 coupling_efficiency,
                 slit_throughput,
                 cone_status,
@@ -815,6 +837,79 @@ mod tests {
         assert!((r["image"]["radius"].as_f64().unwrap() - analytic(65.)).abs() < 1e-9);
         assert!((r["image"]["waist"].as_f64().unwrap() - waist).abs() < 1e-12);
         assert!((r["image"]["waist_offset"].as_f64().unwrap() + 65.).abs() < 1e-9);
+    }
+    #[test]
+    fn optimal_fiber_handles_equal_radii_with_different_curvatures() {
+        // p_X = 1, p_Y = 0 for w = 1 mm: R_X = π w² / λ.
+        let (w, lambda) = (1., 1e-3);
+        let r_x = std::f64::consts::PI * w * w / lambda;
+        let axes = [(w, Some(r_x)), (w, None)];
+        let wf = optimal_fiber_radius(axes, lambda);
+        let total = |wf: f64| {
+            axes.iter()
+                .map(|&(b, c)| overlap_1d(b, wf, lambda, c, 0.))
+                .product::<f64>()
+        };
+        // η(t) = 4t / √([(1+t)² + t²](1+t)²), maximized where 2t³ + t² − t − 1 = 0.
+        let t = wf * wf / (w * w);
+        assert!((2. * t.powi(3) + t * t - t - 1.).abs() < 1e-6, "{t}");
+        assert!((total(wf) - 0.9028479938680206).abs() < 1e-12);
+        assert!((total(w) - 0.894427190999916).abs() < 1e-12);
+        // Matching axes keep the closed form.
+        let round = optimal_fiber_radius([(w, Some(r_x)); 2], lambda);
+        assert!((round - w / 2_f64.sqrt().sqrt()).abs() < 1e-15);
+    }
+    #[test]
+    fn plane_reflection_matches_free_space_beam_growth() {
+        let mut s = System::default();
+        s.surfaces.truncate(1);
+        s.surfaces[0].radius = 0.;
+        s.surfaces[0].interaction = Interaction::Reflect;
+        s.surfaces[0].thickness = -50.;
+        s.update().unwrap();
+        let w = s.reference();
+        let waist = 0.2;
+        let waist_z = -20.;
+        let lambda = w * 1e-6;
+        let z_r = std::f64::consts::PI * waist * waist / lambda;
+        let analytic = |distance: f64| waist * (1. + (distance / z_r).powi(2)).sqrt();
+
+        let r = gaussian_beam(&s, w, waist, waist_z).unwrap();
+        let surface_radius = r["surfaces"][0]["radius"].as_f64().unwrap();
+        assert!(surface_radius.is_finite());
+        assert!((surface_radius - analytic(20.)).abs() < 1e-12);
+        let image_radius = r["image"]["radius"].as_f64().unwrap();
+        assert!(image_radius.is_finite());
+        assert!((image_radius - analytic(70.)).abs() < 1e-12);
+        assert!((r["image"]["waist"].as_f64().unwrap() - waist).abs() < 1e-12);
+        assert!((r["image"]["rayleigh_range"].as_f64().unwrap() - z_r).abs() < 1e-9);
+        assert!((r["image"]["confocal_length"].as_f64().unwrap() - 2. * z_r).abs() < 1e-9);
+        assert!(r["image_profile"].as_array().unwrap().iter().all(|p| {
+            p["z_rel"].as_f64().unwrap().is_finite() && p["radius"].as_f64().unwrap().is_finite()
+        }));
+
+        let coupling = fiber_coupling(&s, w, waist, waist_z, 2. * image_radius).unwrap();
+        let efficiency = coupling["efficiency"].as_f64().unwrap();
+        assert!(efficiency.is_finite() && (0. ..=1.).contains(&efficiency));
+
+        let elliptical =
+            gaussian_beam_report_elliptical(&s, w, waist, waist_z, Some(0.3), Some(-10.)).unwrap();
+        let axes = elliptical.axes.unwrap();
+        for axis in [&axes.x, &axes.y] {
+            assert!(axis.image.rayleigh_range > 0.);
+            assert!(axis.image.confocal_length > 0.);
+            assert!(
+                axis.image_profile
+                    .iter()
+                    .all(|p| p.z_rel.is_finite() && p.radius.is_finite())
+            );
+            let min_radius = axis
+                .image_profile
+                .iter()
+                .map(|p| p.radius)
+                .fold(f64::INFINITY, f64::min);
+            assert!((min_radius - axis.image.waist).abs() < 1e-12);
+        }
     }
     #[test]
     fn single_surface_matches_analytic_q_law() {
@@ -922,6 +1017,49 @@ mod tests {
             .map(|p| p.radius)
             .fold(f64::INFINITY, f64::min);
         assert!((min_r - report.image.waist).abs() / report.image.waist < 1e-6);
+    }
+    #[test]
+    fn elliptical_sweep_judges_overfilling_by_the_faster_axis() {
+        let mut s = System::default();
+        s.update().unwrap();
+        let (wavelengths, waist, waist_x) = ([486.1327, 656.2725], 0.2, 2.0);
+        let f_numbers = wavelengths.map(|w| {
+            let beam =
+                gaussian_beam_report_elliptical(&s, w, waist, 0., Some(waist_x), None).unwrap();
+            let axes = beam.axes.unwrap();
+            [
+                axes.x.image.beam_f_number.unwrap(),
+                axes.y.image.beam_f_number.unwrap(),
+            ]
+        });
+        // An acceptance cone between the two axes at every sample: only the
+        // fast X axis overfills it.
+        let fast = f_numbers.iter().map(|f| f[0]).fold(0., f64::max);
+        let slow = f_numbers.iter().map(|f| f[1]).fold(f64::INFINITY, f64::min);
+        assert!(fast < slow);
+        let tan = 0.5 / (fast * slow).sqrt();
+        let sweep = gaussian_sweep_report(
+            &s,
+            GaussianSweepRequest {
+                wavelength_min_nm: wavelengths[0],
+                wavelength_max_nm: wavelengths[1],
+                samples: 2,
+                waist,
+                waist_z: 0.0,
+                waist_x: Some(waist_x),
+                waist_z_x: None,
+                mode_field_diameter: None,
+                slit_width_mm: None,
+                offset_mm: 0.0,
+                acceptance_na: Some(tan / (1. + tan * tan).sqrt()),
+            },
+        )
+        .unwrap();
+        for (point, f) in sweep.points.iter().zip(f_numbers) {
+            assert_eq!(point.beam_f_number, Some(f[0]));
+            assert_eq!(point.cone_status, Some("overfilled"));
+        }
+        assert!(sweep.summary.overfilled_any);
     }
     #[test]
     fn gaussian_sweep_matches_single_wavelength_endpoints() {

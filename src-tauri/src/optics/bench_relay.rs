@@ -3,8 +3,8 @@
 use super::super::{
     System,
     bench::{
-        Bench, BranchPath, BranchReport, Element, Kind, PathBreak, Port, Relay, RelayCheckKind,
-        Trace, cross,
+        Bench, BranchPath, BranchReport, Element, Flight, Kind, PathBreak, Port, Relay,
+        RelayCheckKind, Trace, cross,
     },
     math::{Matrix, V3, dot, scale, sub, unit},
 };
@@ -131,7 +131,7 @@ pub(crate) fn frames_along(
     let mut v = cross(d, u);
     let mut reflections = 0;
     let mut frames = Vec::with_capacity(indices.len());
-    for (i, &index) in indices.iter().enumerate() {
+    for &index in indices {
         let Some(next) = direction(trace, index) else {
             // A zero-length flight keeps the frame, so frames stay aligned with `indices`.
             frames.push(Frame {
@@ -142,29 +142,9 @@ pub(crate) fn frames_along(
             continue;
         };
         let flight = trace.segments[index].flight.as_ref()?;
-        let normals = bench
-            .elements
-            .iter()
-            .find(|e| e.id == flight.from_element)
-            .map(|e| e.surface_normals(&flight.from_port))
-            .unwrap_or_default();
-        // An action tilt turns the ray after the element's own reflection or
-        // refraction: transport onto the untilted ray, then carry onto the tilt.
-        let tilted = exit_tilt(bench, trace, indices, i);
-        let plain = tilted
-            .and_then(|(e, [ty, tz])| super::super::bench::deflect(next, e.rotation(), [-ty, -tz]))
-            .unwrap_or(next);
-        if is_reflection(d, plain, &normals) {
-            let n = unit(sub(plain, d)).ok()?;
-            u = reflect(u, n);
-            v = reflect(v, n);
-            reflections += 1;
-        } else {
-            u = carry(d, plain, u);
-            v = carry(d, plain, v);
-        }
-        u = carry(plain, next, u);
-        v = carry(plain, next, v);
+        let (basis, reflected) = turn(bench, flight, d, next, [u, v]);
+        [u, v] = basis;
+        reflections += u32::from(reflected);
         d = next;
         // Re-orthonormalise against drift, keeping v's side.
         u = unit(sub(u, scale(d, dot(u, d)))).ok()?;
@@ -177,6 +157,40 @@ pub(crate) fn frames_along(
         });
     }
     Some(frames)
+}
+
+/// Carry transverse axes from direction `d` onto `next` across the turn the
+/// flight makes as it leaves its element: a reflection mirrors them, a
+/// refraction rotates them by the smallest rotation, and an action tilt then
+/// carries them onto the tilted ray. Reports whether the turn reflected.
+pub(crate) fn turn(
+    bench: &Bench,
+    flight: &Flight,
+    d: V3,
+    next: V3,
+    [mut u, mut v]: [V3; 2],
+) -> ([V3; 2], bool) {
+    let element = bench.elements.iter().find(|e| e.id == flight.from_element);
+    let normals = element
+        .map(|e| e.surface_normals(&flight.from_port))
+        .unwrap_or_default();
+    let tilt = flight.tilt_mrad;
+    let plain = element
+        .filter(|_| tilt != [0.; 2])
+        .and_then(|e| super::super::bench::deflect(next, e.rotation(), [-tilt[0], -tilt[1]]))
+        .unwrap_or(next);
+    let reflected = is_reflection(d, plain, &normals);
+    match unit(sub(plain, d)) {
+        Ok(n) if reflected => {
+            u = reflect(u, n);
+            v = reflect(v, n);
+        }
+        _ => {
+            u = carry(d, plain, u);
+            v = carry(d, plain, v);
+        }
+    }
+    ([carry(plain, next, u), carry(plain, next, v)], reflected)
 }
 
 fn single(report: &BranchReport) -> Option<&BranchPath> {

@@ -25,7 +25,7 @@ CI 还会检查 Linux 桌面目标。无界面构建省略 Tauri 外壳，保留
 ## 光学参考语料
 
 参考语料位于 `src-tauri/tests/oracle/cases`，同时在 Rust 内和通过
-`hissabeth --engine --run` 运行。四项 Geopter 光瞳比较标记为 `xfail`。
+`hissabeth --engine --run` 运行。每个用例自成一体，无需外部检出。
 
 进程内运行：
 
@@ -44,24 +44,15 @@ Sasián Cooke 三片式讲义中的公开处方。
 
 ## 用例格式
 
-用例接受内联原生 `prescription.system`，或相对 `reference/upstream` 的 Geopter
-`prescription.file`。检查使用工具的实参：
+用例给出内联原生 `prescription.system`。公开的模型玻璃处方使用其参考条件
+20 °C 与 101325 Pa。检查使用工具的实参：
 
 - `geometric_mtf` 用 `frequency`（周期/毫米）选择采样。
 - `exact` 直接比较计数和字符串。
 - `tight` 默认 `abs = 1e-12, rel = 1e-9`。
 - `loose` 默认 `abs = 1e-6, rel = 1e-3`。
 
-数值上限为 `max(abs, rel * |expected|)`，可逐检查覆盖。非预期失败和 `xfail` 检查的
-非预期通过都会让运行失败。
-
-如果缺少 `reference/upstream`，获取固定处方：
-
-```sh
-git clone --filter=blob:none --no-checkout https://github.com/heterophyllus/Geopter reference/upstream
-git -C reference/upstream sparse-checkout set example
-git -C reference/upstream checkout --detach 0edfbf52fcf0e3fc660e5ae33c354fd7a6be80d7
-```
+数值上限为 `max(abs, rel * |expected|)`，可逐检查覆盖。任一检查失败都会让运行失败。
 
 ## 文档站点
 

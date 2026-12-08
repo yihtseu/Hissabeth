@@ -99,18 +99,83 @@ async function optical<T>(name: string, args: unknown = {}): Promise<T> {
     });
 }
 
-// The double Gauss from the Geopter examples plus the example free-space bench.
+// A 100 mm f/2 double Gauss plus the example free-space bench.
 const status = await optical<{ state: string; revision: number }>('workspace_status');
 if (status.state === 'recovery')
     await optical('workspace_recover', { revision: status.revision, source: { kind: 'default' } });
-const lens = await readFile(resolve(root, 'reference/upstream/example/dbgauss.json'), 'utf8');
+const plane = {
+    radius: 0,
+    conic: 0,
+    even: [],
+    odd: [],
+    aperture: 1,
+    clear_aperture: false,
+    semi_diameter: 0,
+};
+const color = [0, 0, 0, 1];
+// Radius (mm, 0 for a plane), the medium after the surface and the gap after it (mm).
+const rows: [number, string, number][] = [
+    [56.20238, 'N-SSK2_SCHOTT', 8.75],
+    [152.2858, 'AIR', 0.5],
+    [37.68262, 'N-SK2_SCHOTT', 12.5],
+    [0, 'F5_SCHOTT', 3.8],
+    [24.2313, 'AIR', 16.369445],
+    [0, 'AIR', 13.747957],
+    [-28.37731, 'F5_SCHOTT', 3.8],
+    [0, 'N-SK16_SCHOTT', 11],
+    [-37.92546, 'AIR', 0.5],
+    [177.41176, 'N-SK16_SCHOTT', 7],
+    [-79.41143, 'AIR', 61.487536],
+];
+const lens = {
+    bench: null,
+    name: 'Double Gauss 100 mm f/2',
+    note: '',
+    surfaces: rows.map(([radius, material, thickness], i) => ({
+        radius,
+        conic: 0,
+        even: [],
+        odd: [],
+        aperture: 1,
+        clear_aperture: false,
+        semi_diameter: 0,
+        label: i === 5 ? 'Stop' : '',
+        thickness,
+        material,
+        interaction: 'refract',
+        gap_solve: { kind: 'fixed' },
+    })),
+    fields: [
+        [0, 0, 0],
+        [10, 0.2, 0.25],
+        [14, 0.4, 0.4],
+    ].map(([y, upper, lower]) => ({ x: 0, y, weight: 1, vignetting: [upper, lower, 0, 0], color })),
+    wavelengths: [
+        { value: 656.273, weight: 1, color: [1, 0, 0, 1] },
+        { value: 587.6, weight: 1, color },
+        { value: 486.133, weight: 1, color: [0, 1, 1, 1] },
+    ],
+    reference_wavelength: 1,
+    field_type: 'angle',
+    pupil: { kind: 'entrance_pupil_diameter', value: 50 },
+    pupil_mapping: 'reference_entrance_pupil',
+    object_distance: null,
+    object_material: 'AIR',
+    object_label: 'Object',
+    image_label: 'Image',
+    object_surface: plane,
+    image_surface: plane,
+    stop_index: 5,
+    temperature: 25,
+    pressure: 101325,
+    custom_glasses: [],
+};
 await optical('project_import', {
-    format: 'geopter',
-    text: lens,
+    format: 'hissabeth',
+    text: JSON.stringify(lens),
     revision: (await optical<Snapshot>('system_get')).revision,
 });
 const initial = await optical<Snapshot>('system_get');
-initial.system.name = 'Double Gauss 100 mm f/2';
 initial.system.bench = (await optical<{ bench: unknown }>('bench_example')).bench;
 const named = await optical<{ revision: number }>('system_set', {
     system: initial.system,

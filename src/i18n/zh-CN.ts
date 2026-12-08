@@ -1216,23 +1216,6 @@ export default {
         importFailed: '导入失败；见上方错误横幅。',
         created: '已创建空白系统；已保存系统已被替换。请在“处方”下命名并设置元数据。',
         createFailed: '创建空白系统失败；见上方错误横幅。',
-        geopter: {
-            builtIn:
-                '{where}为 FUSED_SILICA，是无法存入 Geopter 项目的内置材料。请使用 {app} 项目格式。',
-            builtInObject: '物方材料',
-            builtInSurface: '面 {n} 材料',
-            nonRefract: 'Geopter 仅支持折射面：请将面 {n} 设为折射，或使用 {app} 项目格式。',
-            mixedAsphere:
-                'Geopter 无法在同一面上同时保存偶次与奇次非球面系数：请清空{where}的一个列表，或使用 {app} 项目格式。',
-            whereSurface: '面 {n}',
-            whereObject: '物面',
-            whereImage: '像面',
-            tooManyTerms:
-                '{where}有超过 10 个{kind}非球面系数；Geopter 最多保存 10 个。请移除高阶项，或使用 {app} 项目格式。',
-            whereProfileSurface: '面 {n}',
-            kindEven: '偶次',
-            kindOdd: '奇次',
-        },
         zmx: {
             bench: 'ZMX 无法保存自由空间光学平台。请使用 {app} 项目格式。',
             imageNa: 'ZMX 没有像方 NA 孔径：请将光瞳切换为 F 数，或使用 {app} 项目格式。',
@@ -1466,8 +1449,6 @@ export default {
         notFieldLocalCommonPhysicalFrequenciesIn: '（非视场局部轴）· 公共物理频率：',
         imageOriginWeightedCentroid: '像面原点（加权质心）',
         newSystem: '新建系统：',
-        geopterFilesKeepTheObjectMediumEndpointLabelsEndpointProfilesAndAperturesAndFieldAndW:
-            'Geopter 文件保留物方介质、端面标签、面型和孔径，以及视场和波长颜色；要求有限物距、参考入瞳光线映射和标准环境，无法保存间隔求解或自定义目录。Hissabeth 项目格式可保存全部这些数据。',
         downloadWillBeNamed: '下载文件名为',
         assembledFromTheSavedSystemRevision: '根据已保存的系统生成 · 修订',
         resultsUseTheSavedSystemRevision: '结果使用已保存的系统（修订',
@@ -1612,8 +1593,6 @@ export default {
         m61: '表面数量必须为 1–128。',
         m60: '备注超过 100,000 个字符。',
         m59: '名称超过 256 个字符。',
-        m2: '无限远物体不能裁切光线：请关闭物面的光线裁切。',
-        m1: '无限远物体要求平面物面（曲率半径为 0，非球面系数均为 0）。',
     },
     descriptions: {
         samplingGrid: '网格，瞳直径方向 {count} 个点',
@@ -1752,11 +1731,6 @@ export default {
     },
     remaining: {
         m0: 'Hissabeth 项目',
-        m1: 'Geopter 使用参考入瞳映射。请先应用“参考入瞳”映射，或导出 Hissabeth 项目。',
-        m2: 'Geopter 要求有限物距。无限远物体请使用 Hissabeth 项目格式。',
-        m3: 'Geopter 无法保存自定义玻璃目录，请使用 Hissabeth 项目格式。',
-        m4: 'Geopter 要求标准环境：25 °C、101325 Pa；其他环境请使用 Hissabeth 项目格式。',
-        m5: 'Geopter 无法保存间隔求解，请使用 Hissabeth 项目格式。',
         m6: '多波长光斑',
         m9: '搜索结果',
         m10: '前方 n',
@@ -1769,10 +1743,6 @@ export default {
     },
     workbench: {
         m0: '恢复前请输入或加载项目文本。',
-        m1: '上次改动已保存，视图尚未刷新。请等待重新连接后再执行操作。',
-        m2: '系统已在其他位置更改。执行此操作前请丢弃草稿并重新加载。',
-        m3: '执行此操作前请应用或撤销草稿改动。',
-        m4: '请启动桌面应用以连接 Rust 光学引擎。',
     },
     nav: {
         inspect: '分析与检查',

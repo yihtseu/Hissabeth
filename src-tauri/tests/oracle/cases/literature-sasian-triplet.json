@@ -1,7 +1,67 @@
 {
-  "name": "Sasi\u00e1n Cooke triplet after Geiser",
+  "name": "Sasián Cooke triplet after Geiser",
   "prescription": {
-    "file": "example/book/sasian_triplet.json"
+    "system": {
+      "bench": null,
+      "name": "Sasián Cooke triplet after Geiser",
+      "note": "Published at the model glasses' reference conditions, 20 °C and 101325 Pa.",
+      "surfaces": [
+        {
+          "radius": 23.713, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 4.831, "material": "1.691:54.71",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": 7331.288, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 5.86, "material": "AIR",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": -24.456, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 0.975, "material": "1.67271:32.25",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": 21.896, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 4.822, "material": "AIR",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": 86.759, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 3.127, "material": "1.691:54.71",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": -20.4942, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 41.2365, "material": "AIR",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        }
+      ],
+      "fields": [
+        {"x": 0, "y": 0, "weight": 1, "vignetting": [0, 0, 0, 0], "color": [0, 0, 0, 1]},
+        {"x": 0, "y": 14, "weight": 1, "vignetting": [0, 0, 0, 0], "color": [0, 0, 0, 1]},
+        {"x": 0, "y": 20, "weight": 1, "vignetting": [0, 0, 0, 0], "color": [0, 0, 0, 1]}
+      ],
+      "wavelengths": [
+        {"value": 656.273, "weight": 1, "color": [0, 0, 0, 1]},
+        {"value": 587.562, "weight": 1, "color": [0, 0, 0, 1]},
+        {"value": 486.133, "weight": 1, "color": [0, 0, 0, 1]}
+      ],
+      "reference_wavelength": 1,
+      "field_type": "angle",
+      "pupil": {"kind": "entrance_pupil_diameter", "value": 12.5},
+      "pupil_mapping": "reference_entrance_pupil",
+      "object_distance": null,
+      "object_material": "AIR",
+      "object_label": "Object",
+      "image_label": "Image",
+      "object_surface": {"radius": 0, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false, "semi_diameter": 0},
+      "image_surface": {"radius": 0, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false, "semi_diameter": 0},
+      "stop_index": 2,
+      "temperature": 20,
+      "pressure": 101325,
+      "custom_glasses": []
+    }
   },
   "checks": [
     {"quantity": "efl", "args": {}, "expected": 50, "tolerance": {"class": "tight", "abs": 0.005}, "source": "literature:José Sasián, University of Arizona OPTI 517, Cooke Triplet, prescription table; https://wp.optics.arizona.edu/jsasian/wp-content/uploads/sites/33/2016/03/L20_OPTI517_Cooke_triplet.pdf"},

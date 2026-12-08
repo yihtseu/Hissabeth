@@ -12,8 +12,8 @@ saved projects and recent paths.
 
 ## Import and export
 
-`project_import` replaces the current prescription from native or Geopter project text.
-`project_export` returns native or Geopter JSON text. Use `project_open` for a file on
+`project_import` replaces the current prescription from native or ZMX project text.
+`project_export` returns native JSON or ZMX text. Use `project_open` for a file on
 disk and `project_save_as` for a new linked project.
 
 ## ZMX

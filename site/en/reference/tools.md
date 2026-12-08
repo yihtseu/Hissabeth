@@ -90,14 +90,14 @@ schema returned by `capabilities` is authoritative; this page groups the tools b
 
 ## Projects
 
-| Tool              | Access | Purpose                                               |
-| ----------------- | ------ | ----------------------------------------------------- |
-| `project_list`    | Read   | Active file, saved projects and recent paths.         |
-| `project_open`    | Write  | Open and link a native or ZMX file.                   |
-| `project_save_as` | Write  | Save native JSON and link future saves.               |
-| `project_new`     | Write  | Replace the project with a blank prescription.        |
-| `project_import`  | Write  | Replace the prescription from native or Geopter text. |
-| `project_export`  | Read   | Export native or Geopter JSON text.                   |
+| Tool              | Access | Purpose                                           |
+| ----------------- | ------ | ------------------------------------------------- |
+| `project_list`    | Read   | Active file, saved projects and recent paths.     |
+| `project_open`    | Write  | Open and link a native or ZMX file.               |
+| `project_save_as` | Write  | Save native JSON and link future saves.           |
+| `project_new`     | Write  | Replace the project with a blank prescription.    |
+| `project_import`  | Write  | Replace the prescription from native or ZMX text. |
+| `project_export`  | Read   | Export native JSON or ZMX text.                   |
 
 ## Laser bench
 

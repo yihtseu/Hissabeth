@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sequential optical tolerancing: sensitivity table and parallel Monte Carlo yield analysis.
-use super::{CoordinateTransform, PupilSampling, System, analysis, material, parallel, solve};
+use super::{
+    CoordinateTransform, PupilSampling, System, analysis, coord, material, parallel, solve,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(schemars::JsonSchema, Clone, Debug, Serialize, Deserialize)]
@@ -297,6 +299,18 @@ fn validate_tolerances(s: &System, list: &[ToleranceOperand]) -> Result<(), Stri
                 {
                     return Err("Invalid ElementTilt range or delta_deg".into());
                 }
+                // The rigid rotation is built in the element's entering frame.
+                if s.surfaces[first..=last].iter().any(|surface| {
+                    surface
+                        .transform
+                        .as_ref()
+                        .is_some_and(|t| !t.is_identity() && (!t.return_after || t.tilt_first))
+                }) {
+                    return Err(
+                        "ElementTilt needs element surfaces without frame-changing or tilt-first coordinate transforms"
+                            .into(),
+                    );
+                }
             }
         }
     }
@@ -340,6 +354,72 @@ fn add_local_perturbation(s: &mut System, surface: usize, dx: f64, dy: f64, rx: 
     tr.tilt[1] += ry;
 }
 
+/// Rotate surfaces first..=last as one rigid body about the vertex of `first`
+/// by R = Rx(rx) Ry(ry) in the element's entering frame (the order-0 Euler
+/// convention, so a single-axis tilt matches a surface Tilt). A vertex at
+/// offset (dx, dy, z) from the pivot moves to R·(dx, dy, z): the lateral part
+/// becomes the new local decenter and the axial change is taken out of the
+/// bounding gaps, so the surfaces after the element keep their nominal
+/// positions. Each surface's own tilt Rt becomes R·Rt.
+fn rigid_element_tilt(s: &mut System, first: usize, last: usize, [rx, ry]: [f64; 2]) {
+    let r = coord::order_zero_rotation([rx, ry, 0.]);
+    let decenter = |s: &System, idx: usize| {
+        s.surfaces[idx]
+            .transform
+            .as_ref()
+            .map_or([0., 0.], |t| t.decenter)
+    };
+    let pivot = decenter(s, first);
+    let mut z = 0.;
+    let mut previous_dz = 0.;
+    for idx in first..=last {
+        let [dx, dy] = decenter(s, idx);
+        let moved = coord::rotate(r, [dx - pivot[0], dy - pivot[1], z]);
+        let dz = moved[2] - z;
+        if idx > first {
+            s.surfaces[idx - 1].thickness += dz - previous_dz;
+        }
+        let tr = s.surfaces[idx].transform.get_or_insert_default();
+        if tr.is_identity() {
+            // An identity transform's flags have no effect yet; a new tilt
+            // must not leak into the frames after the element.
+            tr.tilt_first = false;
+            tr.return_after = true;
+        }
+        tr.decenter = [pivot[0] + moved[0], pivot[1] + moved[1]];
+        tr.tilt =
+            coord::order_zero_angles(coord::compose_axes(r, coord::order_zero_rotation(tr.tilt)));
+        previous_dz = dz;
+        z += s.surfaces[idx].thickness;
+    }
+    s.surfaces[last].thickness -= previous_dz;
+}
+
+/// Apply one Monte Carlo draw of `tol`, taking one factor per axis from `draw`.
+/// Both tilt axes of one element compose into a single rigid rotation;
+/// applying them one after the other would not.
+fn perturb_trial(
+    s: &mut System,
+    tol: &ToleranceOperand,
+    mut draw: impl FnMut() -> f64,
+) -> Result<(), String> {
+    if let ToleranceOperand::ElementTilt {
+        first,
+        last,
+        delta_deg,
+    } = *tol
+    {
+        let rx = draw() * delta_deg;
+        let ry = draw() * delta_deg;
+        rigid_element_tilt(s, first, last, [rx, ry]);
+        return Ok(());
+    }
+    for (axis, _, _) in operand_axes(tol) {
+        apply_single_perturbation(s, tol, axis, draw())?;
+    }
+    Ok(())
+}
+
 /// Perturbation degrees of freedom expanded from a ToleranceOperand (axis label + apply closure).
 fn apply_single_perturbation(
     s: &mut System,
@@ -355,10 +435,8 @@ fn apply_single_perturbation(
         } => {
             let r = s.surfaces[surface].radius;
             if let Some(pct) = delta_percent {
-                if r != 0. {
-                    let c = (1. / r) * (1. + factor * pct / 100.);
-                    s.surfaces[surface].radius = if c.abs() < 1e-12 { 0. } else { 1. / c };
-                }
+                // A percentage of the radius itself, R' = R (1 + δ); planes stay flat.
+                s.surfaces[surface].radius = r * (1. + factor * pct / 100.);
             } else if let Some(d) = delta_mm {
                 s.surfaces[surface].radius = r + factor * d;
             }
@@ -407,13 +485,9 @@ fn apply_single_perturbation(
             last,
             delta_deg,
         } => {
-            for idx in first..=last {
-                if axis == 0 {
-                    add_local_perturbation(s, idx, 0., 0., factor * delta_deg, 0.);
-                } else {
-                    add_local_perturbation(s, idx, 0., 0., 0., factor * delta_deg);
-                }
-            }
+            let mut angles = [0.; 2];
+            angles[axis] = factor * delta_deg;
+            rigid_element_tilt(s, first, last, angles);
         }
     }
     Ok(())
@@ -744,10 +818,7 @@ pub fn monte_carlo(source: &System, req: &MonteCarloRequest) -> Result<MonteCarl
             );
             let mut trial = base.clone();
             for tol in &req.tolerances {
-                for (axis, _, _) in operand_axes(tol) {
-                    let f = rng.factor(req.distribution);
-                    apply_single_perturbation(&mut trial, tol, axis, f)?;
-                }
+                perturb_trial(&mut trial, tol, || rng.factor(req.distribution))?;
             }
             trial.update()?;
             let comp = apply_compensator(&mut trial, &req.compensator)?;
@@ -859,6 +930,103 @@ pub fn monte_carlo(source: &System, req: &MonteCarloRequest) -> Result<MonteCarl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radius_percent_scales_the_radius() {
+        let mut s = System::default();
+        s.update().unwrap();
+        let r = s.surfaces[0].radius;
+        let tol = ToleranceOperand::Radius {
+            surface: 0,
+            delta_percent: Some(10.),
+            delta_mm: None,
+        };
+        for factor in [1., -1.] {
+            let mut perturbed = s.clone();
+            apply_single_perturbation(&mut perturbed, &tol, 0, factor).unwrap();
+            let expected = r * (1. + factor * 0.1);
+            assert!((perturbed.surfaces[0].radius - expected).abs() < 1e-12 * r.abs());
+        }
+    }
+
+    #[test]
+    fn element_tilt_is_a_rigid_rotation_about_the_first_vertex() {
+        use super::super::{
+            Surface,
+            math::{add, sub},
+        };
+        let mut s = System {
+            surfaces: vec![
+                Surface::sphere(0., 10., "AIR", 12.5),
+                Surface::sphere(50., 4., "1.5168:64.17", 12.5),
+                Surface::sphere(-30., 2., "1.62:36.4", 12.5),
+                Surface::sphere(-80., 20., "AIR", 12.5),
+                Surface::sphere(0., 30., "AIR", 12.5),
+            ],
+            ..Default::default()
+        };
+        // A decentered, tilted middle surface must move with the element too.
+        s.surfaces[2].transform = Some(CoordinateTransform {
+            decenter: [0.4, -0.7],
+            tilt: [1.5, -2., 4.],
+            tilt_first: false,
+            return_after: true,
+        });
+        // The pivot is the decentered first vertex, and an explicit identity
+        // transform (return_after = false) must not carry the tilt onward.
+        s.surfaces[1].transform = Some(CoordinateTransform {
+            decenter: [1., -0.5],
+            return_after: true,
+            ..Default::default()
+        });
+        s.surfaces[3].transform = Some(CoordinateTransform::default());
+        s.update().unwrap();
+        let (first, last) = (1, 3);
+        let (nominal, nominal_image) = s.surface_frames();
+        let tol = ToleranceOperand::ElementTilt {
+            first,
+            last,
+            delta_deg: 3.,
+        };
+        validate_tolerances(&s, std::slice::from_ref(&tol)).unwrap();
+        let check = |perturbed: &System, angles: [f64; 2]| {
+            let r = coord::order_zero_rotation([angles[0], angles[1], 0.]);
+            let (frames, image) = perturbed.surface_frames();
+            let pivot = nominal[first].origin;
+            for idx in 0..s.surfaces.len() {
+                let (origin, axes) = if (first..=last).contains(&idx) {
+                    let offset = sub(nominal[idx].origin, pivot);
+                    (
+                        add(pivot, coord::rotate(r, offset)),
+                        coord::compose_axes(r, nominal[idx].axes),
+                    )
+                } else {
+                    (nominal[idx].origin, nominal[idx].axes)
+                };
+                for i in 0..3 {
+                    assert!((frames[idx].origin[i] - origin[i]).abs() < 1e-12, "{idx}");
+                    for j in 0..3 {
+                        assert!((frames[idx].axes[i][j] - axes[i][j]).abs() < 1e-12, "{idx}");
+                    }
+                }
+            }
+            for i in 0..3 {
+                assert!((image.origin[i] - nominal_image.origin[i]).abs() < 1e-12);
+            }
+        };
+        for axis in [0, 1] {
+            let mut perturbed = s.clone();
+            apply_single_perturbation(&mut perturbed, &tol, axis, 1.).unwrap();
+            let mut angles = [0.; 2];
+            angles[axis] = 3.;
+            check(&perturbed, angles);
+        }
+        // Monte Carlo draws both axes at once; they compose into one rotation.
+        let mut perturbed = s.clone();
+        let mut draws = [2.5 / 3., -1.75 / 3.].into_iter();
+        perturb_trial(&mut perturbed, &tol, || draws.next().unwrap()).unwrap();
+        check(&perturbed, [2.5, -1.75]);
+    }
 
     #[test]
     fn sensitivity_and_monte_carlo_run_reproducibly() {

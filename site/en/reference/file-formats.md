@@ -15,12 +15,6 @@ Native JSON is the complete project format. It preserves:
 Save with `project_save_as` or **Save**. Export text with `project_export` when the agent
 needs to inspect or transform the project.
 
-## Geopter JSON
-
-Geopter JSON is a sequential exchange format. Hissabeth can import and export it for
-systems that fit the shared representation. Features with no Geopter equivalent are not
-silently approximated.
-
 ## ZMX
 
 ZMX exchange covers a documented subset of Zemax OpticStudio sequential files:

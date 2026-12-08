@@ -251,12 +251,7 @@ pub(crate) fn astigmatism_report(s: &System, f: &Field, w: f64) -> Result<Astigm
         .tangential
         .focus_z
         .ok_or_else(|| pair.tangential.error.as_ref().unwrap().message.clone())?;
-    let vertex = s
-        .surfaces
-        .iter()
-        .take(s.surfaces.len() - 1)
-        .map(|v| v.thickness)
-        .sum::<f64>();
+    let vertex = s.surface_frames().0.last().unwrap().origin[2];
     Ok(Astigmatism {
         sagittal_focus: sagittal - vertex,
         tangential_focus: tangential - vertex,
@@ -411,7 +406,7 @@ impl Wavefront {
 struct WavefrontReference {
     chief: Ray,
     image: V3,
-    radius: f64,
+    exit: ExitMapping,
     wavelength: f64,
     /// The finite object point and object-space index, shared by every ray's OPD.
     object: Option<Result<V3, String>>,
@@ -421,38 +416,30 @@ impl WavefrontReference {
     fn new(s: &super::trace::Tracer, f: &Field, w: f64) -> Result<Self, String> {
         let chief = s.trace_field(0., 0., f, w)?;
         let image = chief.image();
-        let radius = norm(sub(image, chief.last().point));
-        if radius < 1e-9 {
-            return Err("Image plane too close to last surface for reference sphere".into());
-        }
+        let exit = exit_mapping_for_chief(s, w, &chief)?;
         Ok(Self {
             chief,
             image,
-            radius,
+            exit,
             wavelength: w,
             object: s.object_distance.map(|_| s.object_point(f, w)),
             object_index: s.object_index(w),
         })
     }
-    fn sphere_distance(&self, ray: &Ray) -> Result<f64, String> {
-        let d = sub(ray.last().point, self.image);
-        let b = dot(d, ray.direction);
-        let c = dot(d, d) - self.radius * self.radius;
-        let discriminant = b * b - c;
+    // Distance along the ray to the selected hemisphere, with the common
+    // signed radius subtracted. Rationalizing sqrt(R²-h²) - |R| keeps
+    // differences accurate and includes the infinite-pupil limit at 1/R = 0.
+    fn reduced_sphere_distance(&self, ray: &Ray) -> Result<f64, String> {
+        let to_image = sub(self.image, ray.last().point);
+        let along = dot(to_image, ray.direction);
+        let transverse = sub(to_image, scale(ray.direction, along));
+        let height2 = dot(transverse, transverse);
+        let curvature = self.exit.inverse_signed_radius;
+        let discriminant = 1. - height2 * curvature * curvature;
         if discriminant < 0. {
             return Err("Ray misses reference sphere".into());
         }
-        let root = discriminant.sqrt();
-        let t = if b < 0. {
-            c / (root - b)
-        } else {
-            -c / (root + b)
-        };
-        if t.is_finite() {
-            Ok(t)
-        } else {
-            Err("Invalid reference sphere distance".into())
-        }
+        Ok(along - height2 * curvature / (1. + discriminant.sqrt()))
     }
     fn opd(&self, ray: &Ray) -> Result<f64, String> {
         let chief = &self.chief;
@@ -471,7 +458,8 @@ impl WavefrontReference {
         };
         let opd = self.object_index.clone()? * input_difference
             + (ray.last().opl - chief.last().opl)
-            + chief.last().n_after * (self.sphere_distance(ray)? - self.sphere_distance(chief)?);
+            + chief.last().n_after
+                * (self.reduced_sphere_distance(ray)? - self.reduced_sphere_distance(chief)?);
         let waves = opd / (self.wavelength * 1e-6);
         if waves.is_finite() {
             Ok(waves)
@@ -481,6 +469,15 @@ impl WavefrontReference {
     }
 }
 pub fn wavefront(s: &System, f: &Field, w: f64, grid: usize) -> Result<Wavefront, String> {
+    Ok(wavefront_with_exit(s, f, w, grid)?.0)
+}
+
+fn wavefront_with_exit(
+    s: &System,
+    f: &Field,
+    w: f64,
+    grid: usize,
+) -> Result<(Wavefront, ExitMapping), String> {
     if !(5..=129).contains(&grid) {
         return Err("Wavefront grid must be 5–129".into());
     }
@@ -529,15 +526,18 @@ pub fn wavefront(s: &System, f: &Field, w: f64, grid: usize) -> Result<Wavefront
     if valid < 3 {
         return Err("Insufficient transmitted wavefront samples".into());
     }
-    Ok(Wavefront {
-        values,
-        pupils,
-        grid,
-        wavelength: w,
-        valid,
-        failed,
-        chief: reference.chief,
-    })
+    Ok((
+        Wavefront {
+            values,
+            pupils,
+            grid,
+            wavelength: w,
+            valid,
+            failed,
+            chief: reference.chief,
+        },
+        reference.exit,
+    ))
 }
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
@@ -692,42 +692,69 @@ struct PsfData {
 }
 struct ExitMapping {
     index: f64,
-    radius: f64,
-    image_distance: f64,
+    inverse_signed_radius: f64,
+    pupil_radius_over_distance: f64,
     chief_image: [f64; 2],
 }
-fn exit_mapping(s: &System, w: f64, wf: &Wavefront) -> Result<ExitMapping, String> {
-    let paraxial = s.paraxial(w)?;
-    let exit_z = paraxial["exit_pupil_distance"]
-        .as_f64()
-        .ok_or("Exit pupil at infinity")?;
-    let last_vertex = s
-        .surfaces
-        .iter()
-        .take(s.surfaces.len() - 1)
-        .map(|s| s.thickness)
-        .sum::<f64>();
-    let exit_plane = last_vertex + exit_z;
-    let chief = &wf.chief;
-    let distance = (exit_plane - chief.last().point[2]) / chief.direction[2];
-    let pupil_center = add(chief.last().point, scale(chief.direction, distance));
-    let image_distance = norm(sub(chief.image(), pupil_center));
-    let radius = paraxial["exit_pupil_radius"]
-        .as_f64()
-        .ok_or("Undefined exit pupil radius")?;
-    let chief_image = chief.image();
+/// Frame at surface `index` after any return-after transform is undone.
+fn outgoing_frame(s: &System, index: usize) -> super::coord::Frame {
+    let mut frame = super::coord::Frame::identity();
+    for (i, surface) in s.surfaces.iter().enumerate() {
+        let saved = frame;
+        if let Some(t) = &surface.transform {
+            frame = if t.return_after {
+                saved
+            } else {
+                frame.apply(t)
+            };
+        }
+        if i == index {
+            break;
+        }
+        frame.translate_z(surface.thickness);
+    }
+    frame
+}
+fn exit_mapping_for_chief(s: &System, w: f64, chief: &Ray) -> Result<ExitMapping, String> {
+    // A trailing surface that leaves the index unchanged (a dummy, or an
+    // air-to-air refraction) deviates no ray, whatever its shape or frame. It
+    // forms no new image of the stop, and its tilted frame must not be used
+    // to measure a paraxial distance that was propagated along the old axis.
+    let mut last = s.stop_index;
+    let mut n = s.paraxial_index_before(s.stop_index + 1, w)?;
+    for i in s.stop_index + 1..s.surfaces.len() {
+        let (next, _) = s.paraxial_step(&s.surfaces[i], n, w)?;
+        if next != n {
+            last = i;
+        }
+        n = next;
+    }
+    let (post, index) = s.matrix(w, s.stop_index, last + 1)?;
+    let stop_radius = s.pupil_matrix(w)?.a.abs() * s.pupil_radius(w)?;
+    // The beam leaves `last` along its outgoing frame: a return-after
+    // transform restores the entering frame, which is the axis the paraxial
+    // matrix propagates along, even if the surface itself is tilted.
+    let frame = outgoing_frame(s, last);
+    let image = chief.image();
+    let cosine = dot(chief.direction, frame.axes[2]);
+    // The exit plane is at local z = -n B/D and its radius is r_stop/|D|.
+    // Keep both in homogeneous form so D = 0 works for image-space telecentrics.
+    let axial_separation = -index * post.b - post.d * frame.to_local_point(image)[2];
+    if cosine.abs() < 1e-14 || axial_separation.abs() <= 1e-9 * (post.d * cosine).abs() {
+        return Err("Undefined exit pupil reference sphere".into());
+    }
     Ok(ExitMapping {
         index: chief.last().n_after,
-        radius,
-        image_distance,
-        chief_image: [chief_image[0], chief_image[1]],
+        inverse_signed_radius: post.d * cosine / axial_separation,
+        pupil_radius_over_distance: stop_radius * (cosine / axial_separation).abs(),
+        chief_image: [image[0], image[1]],
     })
 }
 fn psf_data(s: &System, f: &Field, w: f64, grid: usize) -> Result<PsfData, String> {
     if !(8..=128).contains(&grid) || !grid.is_power_of_two() {
         return Err("Diffraction pupil grid must be a power of two from 8 to 128".into());
     }
-    let wf = wavefront(s, f, w, grid)?;
+    let (wf, map) = wavefront_with_exit(s, f, w, grid)?;
     let n = grid * 2;
     let mut amplitude = vec![Complex::default(); n * n];
     for i in 0..grid {
@@ -757,9 +784,8 @@ fn psf_data(s: &System, f: &Field, w: f64, grid: usize) -> Result<PsfData, Strin
             centered[i * n + j] = raw[((i + n / 2) % n) * n + (j + n / 2) % n]
         }
     }
-    let map = exit_mapping(s, w, &wf)?;
     let pixel =
-        w * 1e-6 / map.index * map.image_distance * grid as f64 / (n as f64 * 2. * map.radius);
+        w * 1e-6 * grid as f64 / (map.index * n as f64 * 2. * map.pupil_radius_over_distance);
     if !pixel.is_finite() || pixel <= 0. {
         return Err("Undefined diffraction image sampling".into());
     }
@@ -830,26 +856,17 @@ fn huygens_psf_data(
     if !(3..=129).contains(&size) {
         return Err("Huygens image size must be 3–129".into());
     }
-    let wf = wavefront(s, f, w, grid)?;
-    let map = exit_mapping(s, w, &wf)?;
-    let pixel = pitch.unwrap_or(w * 1e-6 / map.index * map.image_distance / (4. * map.radius));
+    let (wf, map) = wavefront_with_exit(s, f, w, grid)?;
+    let pixel = pitch.unwrap_or(w * 1e-6 / (map.index * 4. * map.pupil_radius_over_distance));
     if !pixel.is_finite() || pixel <= 0. {
         return Err("Undefined diffraction image sampling".into());
     }
-    let scale = std::f64::consts::TAU * map.index / (w * 1e-6 * map.image_distance);
+    let scale = std::f64::consts::TAU * map.index * map.pupil_radius_over_distance / (w * 1e-6);
     let valid_pupils: Vec<(f64, f64, f64)> = wf
         .pupils
         .iter()
         .zip(&wf.values)
-        .filter_map(|(p, value)| {
-            value.map(|opd| {
-                (
-                    p[0] * map.radius,
-                    p[1] * map.radius,
-                    std::f64::consts::TAU * opd,
-                )
-            })
-        })
+        .filter_map(|(p, value)| value.map(|opd| (p[0], p[1], std::f64::consts::TAU * opd)))
         .collect();
     let (mut intensity, backend) = if let Some(gpu_intensity) =
         super::gpu::try_huygens_psf_intensity(&valid_pupils, size, pixel, scale)
@@ -1596,6 +1613,168 @@ mod physical_tests {
                 100. * (100. + 2. * image_distance) / (b + image_distance.signum() * root);
             let expected = 1.5 * (distance - 100.) / (587.562e-6);
             assert!((wf.values[6 * 9 + 4].unwrap() - expected).abs() < 5e-8);
+        }
+    }
+    #[test]
+    fn tilted_exit_pupil_crosses_infinity_and_selects_the_far_hemisphere() {
+        use crate::optics::{CoordinateTransform, Interaction, Surface, Wavelength};
+        let mut stop = Surface::sphere(0., 40., "AIR", 10.);
+        stop.interaction = Interaction::Dummy;
+        stop.transform = Some(CoordinateTransform {
+            tilt: [0., 20., 0.],
+            ..Default::default()
+        });
+        let field = Field {
+            x: 20.,
+            ..Field::meridional(0.)
+        };
+        let w = 587.562;
+        let mut system = System {
+            surfaces: vec![stop, Surface::sphere(20., 20., "1.500000:60.000000", 10.)],
+            wavelengths: vec![Wavelength::new(w, 1.)],
+            reference_wavelength: 0,
+            stop_index: 0,
+            ..Default::default()
+        };
+        system.pupil.value = 2.;
+        for gap in [40., 60.] {
+            system.surfaces[0].thickness = gap;
+            system.update().unwrap();
+            let tracer = system.tracer();
+            let reference = WavefrontReference::new(&tracer, &field, w).unwrap();
+            // A stop 40 mm before this n=1.5 sphere is at its front focus.
+            // At 60 mm its image is 180 mm past the vertex, 160 mm beyond the image.
+            let curvature = if gap == 40. { 0. } else { 1. / 160. };
+            assert!((reference.exit.inverse_signed_radius - curvature).abs() < 1e-12);
+            let ray = tracer.trace_field(0., 0.75, &field, w).unwrap();
+            let to_image = sub(reference.image, ray.last().point);
+            let axial = dot(to_image, ray.direction);
+            let expected = if gap == 40. {
+                axial
+            } else {
+                let h2 = dot(to_image, to_image) - axial * axial;
+                axial + (160_f64.powi(2) - h2).sqrt() - 160.
+            };
+            assert!((reference.reduced_sphere_distance(&ray).unwrap() - expected).abs() < 1e-12);
+            let psf = psf_data(&system, &field, w, 16).unwrap();
+            let huygens = huygens_psf_data(&system, &field, w, 16, 17, None).unwrap();
+            // r_stop = 1 mm. The cone radius/distance ratios are 1/60 and 2/160.
+            let angular_radius = if gap == 40. { 1. / 60. } else { 2. / 160. };
+            let pitch = w * 1e-6 / (4. * 1.5 * angular_radius);
+            for data in [psf, huygens] {
+                assert!((data.pixel - pitch).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn zero_power_dummy_preserves_exit_pupil_opd_and_psf() {
+        use crate::optics::Interaction;
+        // A tilted return-after plane in air is optically inert whether it is
+        // a dummy or an ordinary air-to-air refracting surface.
+        for interaction in [Interaction::Dummy, Interaction::Refract] {
+            inert_surface_preserves_exit_pupil_opd_and_psf(interaction);
+        }
+    }
+    fn inert_surface_preserves_exit_pupil_opd_and_psf(interaction: crate::optics::Interaction) {
+        use crate::optics::Surface;
+        let base = System::default();
+        let field = Field::meridional(3.);
+        let w = base.reference();
+        let image_distance = base.surfaces.last().unwrap().thickness;
+        let mut with_dummy = base.clone();
+        with_dummy.surfaces.last_mut().unwrap().thickness = image_distance / 2.;
+        let mut dummy = Surface::sphere(0., image_distance / 2., "AIR", 20.);
+        dummy.interaction = interaction;
+        dummy.transform = Some(crate::optics::CoordinateTransform {
+            tilt: [0., 12., 0.],
+            return_after: true,
+            ..Default::default()
+        });
+        with_dummy.surfaces.push(dummy);
+        with_dummy.update().unwrap();
+
+        // The dummy splits only the last air gap: surfaces, physical image plane,
+        // and paraxial exit pupil are unchanged. Compare the public analyses.
+        let a = wavefront(&base, &field, w, 16).unwrap().json();
+        let b = wavefront(&with_dummy, &field, w, 16).unwrap().json();
+        for (a, b) in a["opd"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(b["opd"].as_array().unwrap())
+        {
+            match (a.as_f64(), b.as_f64()) {
+                (Some(a), Some(b)) => assert!((a - b).abs() < 1e-8, "OPD {a} vs {b}"),
+                (None, None) => {}
+                _ => panic!("dummy surface changed pupil validity"),
+            }
+        }
+
+        let a = diffraction_psf(&base, &field, w, 16).unwrap();
+        let b = diffraction_psf(&with_dummy, &field, w, 16).unwrap();
+        for key in ["pixel_size", "strehl"] {
+            let a = a[key].as_f64().unwrap();
+            let b = b[key].as_f64().unwrap();
+            assert!((a - b).abs() < 1e-10, "{key}: {a} vs {b}");
+        }
+        for (a, b) in a["intensity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(b["intensity"].as_array().unwrap())
+        {
+            let a = a.as_f64().unwrap();
+            let b = b.as_f64().unwrap();
+            assert!((a - b).abs() < 1e-10, "PSF {a} vs {b}");
+        }
+    }
+    #[test]
+    fn persistent_coordinate_break_is_inert_as_dummy_or_air_refraction() {
+        use crate::optics::{CoordinateTransform, Interaction, Surface};
+        // A tilted air plane that keeps its frame moves the image plane onto
+        // the new axis, but rays pass straight through it either way.
+        let build = |interaction| {
+            let mut s = System::default();
+            let image_distance = s.surfaces.last().unwrap().thickness;
+            s.surfaces.last_mut().unwrap().thickness = image_distance / 2.;
+            let mut plane = Surface::sphere(0., image_distance / 2., "AIR", 20.);
+            plane.interaction = interaction;
+            plane.transform = Some(CoordinateTransform {
+                tilt: [8., 0., 0.],
+                ..Default::default()
+            });
+            s.surfaces.push(plane);
+            s.update().unwrap();
+            s
+        };
+        let (dummy, refract) = (build(Interaction::Dummy), build(Interaction::Refract));
+        let field = Field::meridional(3.);
+        let w = dummy.reference();
+        let a = wavefront(&dummy, &field, w, 16).unwrap().json();
+        let b = wavefront(&refract, &field, w, 16).unwrap().json();
+        let mut compared = 0;
+        for (a, b) in a["opd"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(b["opd"].as_array().unwrap())
+        {
+            match (a.as_f64(), b.as_f64()) {
+                (Some(a), Some(b)) => {
+                    assert!((a - b).abs() < 1e-8, "OPD {a} vs {b}");
+                    compared += 1;
+                }
+                (None, None) => {}
+                _ => panic!("interaction type changed pupil validity"),
+            }
+        }
+        assert!(compared > 100);
+        let a = diffraction_psf(&dummy, &field, w, 16).unwrap();
+        let b = diffraction_psf(&refract, &field, w, 16).unwrap();
+        for key in ["pixel_size", "strehl"] {
+            let (a, b) = (a[key].as_f64().unwrap(), b[key].as_f64().unwrap());
+            assert!((a - b).abs() < 1e-10 * a.abs().max(1.), "{key}: {a} vs {b}");
         }
     }
     #[test]

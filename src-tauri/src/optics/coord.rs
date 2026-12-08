@@ -15,8 +15,9 @@ pub struct CoordinateTransform {
     #[serde(default)]
     #[schemars(inner(range(min = -360.0, max = 360.0)))]
     pub tilt: [f64; 3],
-    /// When false (default, Zemax order 0), decenter is applied before tilt.
-    /// When true (Zemax order 1), tilt is applied before decenter.
+    /// When false (default, Zemax order 0), decenter is applied first, then
+    /// tilts about local X, Y, Z in turn (R = Rx Ry Rz). When true (Zemax
+    /// order 1), tilts about local Z, Y, X in turn (R = Rz Ry Rx), then decenter.
     #[serde(default)]
     pub tilt_first: bool,
     /// When true, restore the entering frame after intersecting this surface
@@ -80,7 +81,7 @@ impl Frame {
             return *self;
         }
         let mut out = *self;
-        let rot = rotation_xyz(t.tilt);
+        let rot = rotation(t.tilt, t.tilt_first);
         if t.tilt_first {
             out.axes = compose_axes(out.axes, rot);
             out.origin = add(
@@ -136,21 +137,55 @@ impl Frame {
     }
 }
 
-/// Returns columns [X', Y', Z'] of R = Rx(rx) * Ry(ry) * Rz(rz), angles in degrees.
-fn rotation_xyz(tilt_deg: [f64; 3]) -> [V3; 3] {
+/// Columns [X', Y', Z'] of the intrinsic rotation, angles in degrees:
+/// R = Rx Ry Rz for order 0 and R = Rz Ry Rx for order 1 (`reverse`).
+fn rotation(tilt_deg: [f64; 3], reverse: bool) -> [V3; 3] {
     let (sx, cx) = tilt_deg[0].to_radians().sin_cos();
     let (sy, cy) = tilt_deg[1].to_radians().sin_cos();
     let (sz, cz) = tilt_deg[2].to_radians().sin_cos();
-    // Column 0 (X')
-    let c0 = [cy * cz, sx * sy * cz + cx * sz, -cx * sy * cz + sx * sz];
-    // Column 1 (Y')
-    let c1 = [-cy * sz, -sx * sy * sz + cx * cz, cx * sy * sz + sx * cz];
-    // Column 2 (Z')
-    let c2 = [sy, -sx * cy, cx * cy];
-    [c0, c1, c2]
+    let x = [[1., 0., 0.], [0., cx, sx], [0., -sx, cx]];
+    let y = [[cy, 0., -sy], [0., 1., 0.], [sy, 0., cy]];
+    let z = [[cz, sz, 0.], [-sz, cz, 0.], [0., 0., 1.]];
+    if reverse {
+        compose_axes(compose_axes(z, y), x)
+    } else {
+        compose_axes(compose_axes(x, y), z)
+    }
 }
 
-fn compose_axes(parent: [V3; 3], local: [V3; 3]) -> [V3; 3] {
+/// Rotation of an order-0 transform (R = Rx Ry Rz) as column axes.
+pub(crate) fn order_zero_rotation(tilt_deg: [f64; 3]) -> [V3; 3] {
+    rotation(tilt_deg, false)
+}
+
+/// Inverse of [`order_zero_rotation`]: the [rx, ry, rz] degrees with
+/// Rx Ry Rz = `axes`, for |ry| < 90°.
+pub(crate) fn order_zero_angles(axes: [V3; 3]) -> [f64; 3] {
+    // Column Z of Rx Ry Rz is (sin y, −sin x cos y, cos x cos y); row X is
+    // (cos y cos z, −cos y sin z, sin y).
+    let cos_y = axes[2][1].hypot(axes[2][2]);
+    let y = axes[2][0].atan2(cos_y).to_degrees();
+    if cos_y < 1e-12 {
+        // Gimbal lock at y = ±90°: only x ± z is defined. Put it all in z,
+        // read from row Y, which is (·, cos(z ± x), sin(z ± x)) transposed.
+        return [0., y, axes[0][1].atan2(axes[1][1]).to_degrees()];
+    }
+    [
+        (-axes[2][1]).atan2(axes[2][2]).to_degrees(),
+        y,
+        (-axes[1][0]).atan2(axes[0][0]).to_degrees(),
+    ]
+}
+
+/// Express `v`, given in the frame of `axes`, in the parent frame.
+pub(crate) fn rotate(axes: [V3; 3], v: V3) -> V3 {
+    add(
+        add(scale(axes[0], v[0]), scale(axes[1], v[1])),
+        scale(axes[2], v[2]),
+    )
+}
+
+pub(crate) fn compose_axes(parent: [V3; 3], local: [V3; 3]) -> [V3; 3] {
     let map = |v: V3| {
         add(
             add(scale(parent[0], v[0]), scale(parent[1], v[1])),
@@ -163,6 +198,25 @@ fn compose_axes(parent: [V3; 3], local: [V3; 3]) -> [V3; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn order_zero_angles_invert_the_rotation() {
+        let tilt = [12., -33., 71.];
+        let back = order_zero_angles(order_zero_rotation(tilt));
+        for i in 0..3 {
+            assert!((back[i] - tilt[i]).abs() < 1e-12, "{back:?}");
+        }
+        // At y = ±90° the same rotation must come back, even if not the same angles.
+        for tilt in [[0., 90., 30.], [20., -90., 35.]] {
+            let axes = order_zero_rotation(tilt);
+            let back = order_zero_rotation(order_zero_angles(axes));
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert!((back[i][j] - axes[i][j]).abs() < 1e-12, "{tilt:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn frame_roundtrip_preserves_vectors_and_points() {
@@ -202,5 +256,52 @@ mod tests {
         for (a, e) in f.axes[2].iter().zip(expected_z) {
             assert!((a - e).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn order_one_reverses_the_rotation_sequence() {
+        let tilt = [15., -20., 30.];
+        let frame = |tilt_first| {
+            Frame::identity().apply(&CoordinateTransform {
+                decenter: [1.5, -2.],
+                tilt,
+                tilt_first,
+                return_after: false,
+            })
+        };
+        let (sx, cx) = tilt[0].to_radians().sin_cos();
+        let (sy, cy) = tilt[1].to_radians().sin_cos();
+        let (sz, cz) = tilt[2].to_radians().sin_cos();
+        // Row-major elementary matrices; local axes are the columns of R.
+        let rx = [[1., 0., 0.], [0., cx, -sx], [0., sx, cx]];
+        let ry = [[cy, 0., sy], [0., 1., 0.], [-sy, 0., cy]];
+        let rz = [[cz, -sz, 0.], [sz, cz, 0.], [0., 0., 1.]];
+        let mul = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| {
+            let mut m = [[0.; 3]; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    m[i][j] = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+                }
+            }
+            m
+        };
+        for (tilt_first, r) in [(false, mul(mul(rx, ry), rz)), (true, mul(mul(rz, ry), rx))] {
+            let f = frame(tilt_first);
+            for (j, axis) in f.axes.iter().enumerate() {
+                for i in 0..3 {
+                    assert!((axis[i] - r[i][j]).abs() < 1e-12);
+                }
+            }
+            // Order 0 decenters along the entering axes, order 1 along the tilted ones.
+            let d = if tilt_first {
+                add(scale(f.axes[0], 1.5), scale(f.axes[1], -2.))
+            } else {
+                [1.5, -2., 0.]
+            };
+            for i in 0..3 {
+                assert!((f.origin[i] - d[i]).abs() < 1e-12);
+            }
+        }
+        assert!(frame(false).axes != frame(true).axes);
     }
 }

@@ -10,8 +10,8 @@
 
 ## 导入与导出
 
-`project_import` 从原生或 Geopter 项目文本替换当前处方。`project_export` 返回原生或
-Geopter JSON 文本。磁盘文件用 `project_open` 打开，新链接项目用 `project_save_as`。
+`project_import` 从原生或 ZMX 项目文本替换当前处方。`project_export` 返回原生 JSON
+或 ZMX 文本。磁盘文件用 `project_open` 打开，新链接项目用 `project_save_as`。
 
 ## ZMX
 

@@ -512,7 +512,7 @@ pub fn registry() -> &'static [CommandSpec] {
                 workspace_recover,
                 Mutate,
                 Write,
-                "While recovery is active, validate a chosen native/Geopter/ZMX project or create a new system. Preserve the original file before installing the chosen system; reject changed disk contents and stale recovery revisions. No optical tool can write through recovery."
+                "While recovery is active, validate a chosen native/ZMX project or create a new system. Preserve the original file before installing the chosen system; reject changed disk contents and stale recovery revisions. No optical tool can write through recovery."
             ),
             tool!(
                 system_get,
@@ -871,13 +871,13 @@ pub fn registry() -> &'static [CommandSpec] {
                 project_import,
                 Mutate,
                 None,
-                "Import native or Geopter project text and atomically replace current prescription"
+                "Import native or ZMX project text and atomically replace current prescription"
             ),
             tool!(
                 project_export,
                 Read,
                 None,
-                "Export the current prescription as native or Geopter JSON text"
+                "Export the current prescription as native JSON or ZMX text"
             ),
             tool!(
                 Meta,

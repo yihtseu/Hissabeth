@@ -1029,7 +1029,7 @@ export interface PrescriptionReport {
     text: string;
 }
 
-export type ImportFormat = 'geopter' | 'hissabeth' | 'zmx';
+export type ImportFormat = 'hissabeth' | 'zmx';
 
 export interface AgentInfo {
     name: string;

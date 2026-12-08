@@ -182,9 +182,7 @@ def workspace_recovery():
     assert tool("workspace_status")["state"]=="ready"
     assert tool("capabilities")["scope"]["startup_recovery"]
     import copy
-    exchange=copy.deepcopy(snapshot["system"]);exchange.update(pupil_mapping="reference_entrance_pupil",object_distance=1e10,temperature=25)
-    tool("system_set",dict(system=exchange,revision=snapshot["revision"]))
-    geopter=tool("project_export",dict(format="geopter"))["text"]
+    zmx=tool("project_export",dict(format="zmx"))["text"];zmx_name=snapshot["system"]["name"]
     engine.terminate();engine.wait(timeout=5);(DATA/"endpoint.json").unlink()
     (DATA/"system.json").write_bytes(b"another broken source")
     engine=start_engine();status=tool("workspace_status");revision=status["revision"]
@@ -199,7 +197,7 @@ def workspace_recovery():
     ready=tool("workspace_retry",dict(revision=revision+1))
     assert ready["state"]=="ready" and ready["revision"]==revision+2
     assert tool("system_get")["system"]["name"]==system["name"]
-    for format,text in [("hissabeth",json.dumps(system)),("geopter",geopter)]:
+    for format,text in [("hissabeth",json.dumps(system)),("zmx",zmx)]:
         engine.terminate();engine.wait(timeout=5);(DATA/"endpoint.json").unlink()
         original=b"\xff\xfe\x00broken"
         (DATA/"system.json").write_bytes(original);engine=start_engine()
@@ -207,9 +205,9 @@ def workspace_recovery():
         assert status["state"]=="recovery" and status["source_text"] is None and status["source_bytes"]==len(original)
         result=tool("workspace_recover",dict(revision=status["revision"],source=dict(kind="project",format=format,text=text)))
         assert Path(result["preserved_path"]).read_bytes()==original
-        assert tool("system_get")["system"]["name"]==("Externally repaired optics" if format=="hissabeth" else "BK7 singlet")
+        assert tool("system_get")["system"]["name"]==("Externally repaired optics" if format=="hissabeth" else zmx_name)
         assert math.isfinite(tool("paraxial",dict(wavelength=587.5618))["efl"])
-    print("PASS: real connected startup recovery; blocked optical writes, strict/stale schemas, byte-exact preservation, native/Geopter/new-system recovery, changed-disk rejection, invalid/valid external retry and same-relay restart")
+    print("PASS: real connected startup recovery; blocked optical writes, strict/stale schemas, byte-exact preservation, native/ZMX/new-system recovery, changed-disk rejection, invalid/valid external retry and same-relay restart")
 
 def project_lifecycle():
     global engine
@@ -331,7 +329,7 @@ def prescription_report():
     for section in result["sections"]:
         for t in section["tables"]:
             assert all(len(row["cells"])==len(t["columns"]) for row in t["rows"])
-    partial=tool("prescription_report",dict(args,wavelength=100))
+    partial=tool("prescription_report",dict(args,wavelength=200))
     assert partial["sections"] and partial["diagnostics"]
     engine.terminate();engine.wait(timeout=5);(DATA/"endpoint.json").unlink();engine=start_engine()
     recovered=tool("prescription_report",args)
@@ -490,7 +488,7 @@ def persistent_solves():
     tool("project_import", dict(format="hissabeth", text=json.dumps(imported), revision=current["revision"]))
     current = tool("system_get")
     assert current["system"]["surfaces"][1]["thickness"] == 17
-    tool("project_export", dict(format="geopter"), error=True)
+    tool("project_export", dict(format="zmx"), error=True)
     engine.terminate()
     engine.wait(timeout=5)
     (DATA / "endpoint.json").unlink()
@@ -627,18 +625,10 @@ def spectrum_sampling():
             assert abs(magnitude-math.hypot(re,im))<1e-12
     tool("diffraction_mtf",dict(grid=16,spectrum=dict(kind="polychromatic"),max_frequency=2*diffraction["sampling_limit"]),error=True)
     current=tool("system_get");saved=(DATA/"system.json").read_bytes()
-    for name,args in [("geometric_mtf",dict(sampling=sampling,spectrum=dict(kind="monochromatic",wavelength=3000))),("diffraction_mtf",dict(grid=16,spectrum=dict(kind="monochromatic",wavelength=3000)))]:
+    for name,args in [("geometric_mtf",dict(sampling=sampling,spectrum=dict(kind="monochromatic",wavelength=200))),("diffraction_mtf",dict(grid=16,spectrum=dict(kind="monochromatic",wavelength=200)))]:
         error=tool(name,args,error=True)
-        assert "3000" in error["content"][0]["text"],error
+        assert "200" in error["content"][0]["text"],error
     assert tool("system_get")==current and (DATA/"system.json").read_bytes()==saved
-    # The upstream prescriptions import with the reference entrance-pupil mapping.
-    source=ROOT.parent/"reference/upstream/example/book"
-    for filename in ("sasian_triplet.json","kingslake_doublet.json","sasian_triplet_glass.json"):
-        current=tool("system_get")
-        tool("project_import",dict(format="geopter",text=(source/filename).read_text(),revision=current["revision"]))
-        assert tool("system_get")["system"]["pupil_mapping"]=="reference_entrance_pupil"
-        native=json.loads(tool("project_export",dict(format="hissabeth"))["text"])
-        assert native["pupil_mapping"]=="reference_entrance_pupil"
     print("PASS: weighted hexapolar spot/energy, strict spectral/sampling arguments, real lateral-color OTF cancellation, diffraction physical frequencies/complex components, skipped zero weights, positive-weight failure without mutation, engine analysis revisions")
 
 
@@ -652,7 +642,7 @@ def mirrors():
                   object_distance=None,object_material="AIR",temperature=25,pupil=dict(kind="entrance_pupil_diameter",value=10))
     tool("system_set",dict(system=system,revision=initial["revision"]))
     capability=tool("capabilities")["scope"]
-    assert capability["centered_reflection"] and not capability["folded_coordinates"]
+    assert capability["centered_reflection"] and capability["folded_coordinates"]
     paraxial=tool("paraxial")
     assert paraxial["efl"]==50 and paraxial["bfl"]==-50 and paraxial["image_distance"]==-50
     assert paraxial["image_index"]==1 and paraxial["image_direction"]==-1
@@ -676,7 +666,6 @@ def mirrors():
     poly=tool("polychromatic_spot",dict(field_index=0,sampling=dict(kind="hexapolar",rings=4)))
     assert mono["blocked"]==0 and mono["rms_radius"]<1e-10 and poly["rms_radius"]<1e-10
     state=tool("system_get");stored=(DATA/"system.json").read_bytes()
-    tool("project_export",dict(format="geopter"),error=True)
     broken=copy.deepcopy(state["system"]);broken["pupil"]=dict(kind="image_na",value=1.2)
     tool("system_set",dict(system=broken,revision=state["revision"]),error=True)
     assert tool("system_get")==state and (DATA/"system.json").read_bytes()==stored
@@ -760,16 +749,11 @@ def endpoints():
         saved["system"]["image_surface"]["even" if odd_object else "odd"]=[.0001]
         tool("system_set",dict(system=saved["system"],revision=saved["revision"]))
         expected=tool("system_get")["system"]
-        for format in ("hissabeth","geopter"):
-            text=tool("project_export",dict(format=format))["text"]
-            tool("project_import",dict(format=format,text=text,revision=tool("system_get")["revision"]))
-            actual=tool("system_get")["system"]
-            for key in ("object_surface","image_surface","object_label","image_label"):
-                shape=copy.deepcopy(expected[key])
-                if format=="geopter" and isinstance(shape,dict):
-                    for terms in ("even","odd"):
-                        if shape[terms]: shape[terms]+=[0]*(10-len(shape[terms]))
-                assert actual[key]==shape,(format,key)
+        text=tool("project_export",dict(format="hissabeth"))["text"]
+        tool("project_import",dict(format="hissabeth",text=text,revision=tool("system_get")["revision"]))
+        actual=tool("system_get")["system"]
+        for key in ("object_surface","image_surface","object_label","image_label"):
+            assert actual[key]==expected[key],key
     report=tool("aperture_report")
     assert abs(report["object"]["semi_diameter"]-math.sqrt(5))<1e-12
     assert report["object"]["reached_rays"]==report["image"]["reached_rays"]==5
@@ -867,11 +851,11 @@ def silica_export():
         else: trial["surfaces"][position-1]["material"]="FUSED_SILICA"
         tool("system_set",dict(system=trial,revision=tool("system_get")["revision"]))
         before=tool("system_get");saved=(DATA/"system.json").read_bytes()
-        error=tool("project_export",dict(format="geopter"),error=True)
+        error=tool("project_export",dict(format="zmx"),error=True)
         assert "FUSED_SILICA" in error["content"][0]["text"]
         assert tool("system_get")==before and (DATA/"system.json").read_bytes()==saved
         assert json.loads(tool("project_export",dict(format="hissabeth"))["text"])==before["system"]
-    print("PASS: real MCP rejects Geopter export for built-in silica in object and every surface medium without mutation; native export retains the prescription")
+    print("PASS: real MCP rejects ZMX export for built-in silica in object and every surface medium without mutation; native export retains the prescription")
 
 
 def project_metadata():
@@ -888,7 +872,7 @@ def project_metadata():
         [656.273, 587.562, 587.562, 486.133], [1, 1, 2, 0], colors)]
     fields = [dict(x=0, y=0, weight=1, vignetting=[0]*4, color=c) for c in colors[:2]]
     system.update(object_material="1.500000:60.000000", object_label="Submerged emitter",
-                  image_label="Measured detector", object_distance=300, temperature=25,
+                  image_label="Measured detector", object_distance=300, temperature=20,
                   pressure=101325, pupil_mapping="reference_entrance_pupil", surfaces=[surface],
                   stop_index=0, fields=fields, wavelengths=waves, reference_wavelength=1,
                   pupil=dict(kind="entrance_pupil_diameter", value=.0002))
@@ -902,12 +886,11 @@ def project_metadata():
     focus = last[2]-last[1]*ray["direction"][2]/ray["direction"][1]
     assert abs(focus-200)<1e-4, focus
     expected = tool("system_get")["system"]
-    for format in ("hissabeth", "geopter"):
-        text = tool("project_export", dict(format=format))["text"]
-        tool("project_import", dict(format=format, text=text, revision=tool("system_get")["revision"]))
-        actual = tool("system_get")["system"]
-        for key in ("object_material", "object_label", "image_label", "fields", "wavelengths"):
-            assert actual[key]==expected[key], (format, key, actual[key], expected[key])
+    text = tool("project_export", dict(format="hissabeth"))["text"]
+    tool("project_import", dict(format="hissabeth", text=text, revision=tool("system_get")["revision"]))
+    actual = tool("system_get")["system"]
+    for key in ("object_material", "object_label", "image_label", "fields", "wavelengths"):
+        assert actual[key]==expected[key], (key, actual[key], expected[key])
     poly = tool("polychromatic_spot", dict(field_index=0, sampling=dict(kind="hexapolar", rings=2)))
     assert len(poly["points"])==len(poly["colors"])==57
     for i, color in enumerate(colors[:3]):
@@ -952,7 +935,7 @@ def project_metadata():
     assert recovered["object_material"]=="1.600000:60.000000"
     assert recovered["wavelengths"]==waves and recovered["fields"]==fields
     assert json.loads((DATA/"system.json").read_text())==recovered
-    print("PASS: real MCP immersed Gaussian conjugates/rays, native and Geopter RGBA/labels/medium exchange, duplicate spectral/field identity, all-wavelength spherochromatism, autofocus and saved solve reapplication, atomic rejection and same-relay restart")
+    print("PASS: real MCP immersed Gaussian conjugates/rays, native RGBA/labels/medium exchange, duplicate spectral/field identity, all-wavelength spherochromatism, autofocus and saved solve reapplication, atomic rejection and same-relay restart")
 
 
 def maximum_payload():

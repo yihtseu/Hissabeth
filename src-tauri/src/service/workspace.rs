@@ -681,7 +681,6 @@ impl Workspace {
             Source::Project { format, text } => match format {
                 params::ProjectFormat::Hissabeth => serde_json::from_str(&text)
                     .map_err(|e| format!("Invalid optical project: {e}"))?,
-                params::ProjectFormat::Geopter => project::import(&text)?,
                 params::ProjectFormat::Zmx => zmx::import(&text)?,
             },
         };
@@ -920,7 +919,7 @@ mod tests {
     }
     #[test]
     fn explicit_recovery_preserves_exact_binary_source_and_imports_both_project_formats() {
-        for format in ["default", "hissabeth", "geopter"] {
+        for format in ["default", "hissabeth", "zmx"] {
             let original = [0xff, 0xfe, 0x00, 0x7b, 0x01];
             let mut w = bad(format, &original);
             let rev = revision(&w);
@@ -929,11 +928,6 @@ mod tests {
                 name: "Chosen optical project".into(),
                 ..Default::default()
             };
-            if format == "geopter" {
-                candidate.pupil_mapping = optics::PupilMapping::ReferenceEntrancePupil;
-                candidate.object_distance = Some(1e10);
-                candidate.temperature = 25.;
-            }
             candidate.update().unwrap();
             let source = match format {
                 "default" => json!({"kind":"default"}),
@@ -941,7 +935,7 @@ mod tests {
                     json!({"kind":"project","format":format,"text":serde_json::to_string(&candidate).unwrap()})
                 }
                 _ => {
-                    json!({"kind":"project","format":format,"text":project::export(&candidate).unwrap().to_string()})
+                    json!({"kind":"project","format":format,"text":zmx::export(&candidate).unwrap()})
                 }
             };
             let result = w

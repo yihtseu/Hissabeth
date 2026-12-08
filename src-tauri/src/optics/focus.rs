@@ -73,9 +73,10 @@ fn propagate(s: &System, chief: &Ray, axes: [[f64; 2]; 2]) -> Result<[Variation;
             }
         }
     });
-    let mut vertex = 0.;
+    let (frames, _) = s.surface_frames();
     for (i, segment) in chief.segments.iter().enumerate() {
         let surface = &s.surfaces[i];
+        let frame = frames[i];
         let t = dot(sub(segment.point, previous), segment.incoming);
         let ci = dot(segment.incoming, segment.normal);
         if ci.abs() < 1e-12 {
@@ -94,14 +95,12 @@ fn propagate(s: &System, chief: &Ray, axes: [[f64; 2]; 2]) -> Result<[Variation;
                     dot(segment.normal, at_fixed_distance) / ci,
                 ),
             );
-            let local = [
-                segment.point[0],
-                segment.point[1],
-                segment.point[2] - vertex,
-            ];
             let dn = surface
                 .profile()
-                .normal_variation(local, position)
+                .normal_variation(
+                    frame.to_local_point(segment.point),
+                    frame.to_local_vec(position),
+                )
                 .map_err(|_| {
                     FocusFailure::bundle(
                         "normal_derivative",
@@ -109,6 +108,7 @@ fn propagate(s: &System, chief: &Ray, axes: [[f64; 2]; 2]) -> Result<[Variation;
                         "Surface normal derivative is undefined",
                     )
                 })?;
+            let dn = frame.to_global_vec(dn);
             let dci = dot(variation.direction, segment.normal) + dot(segment.incoming, dn);
             let direction = match surface.interaction {
                 Interaction::Dummy => variation.direction,
@@ -155,7 +155,6 @@ fn propagate(s: &System, chief: &Ray, axes: [[f64; 2]; 2]) -> Result<[Variation;
             };
         }
         previous = segment.point;
-        vertex += surface.thickness;
     }
     Ok(variations)
 }
@@ -207,7 +206,7 @@ pub fn chief_foci(s: &System, field: &Field, w: f64) -> FocalPair {
         Ok(v) => v,
         Err(e) => return common_failure(e),
     };
-    let image_vertex = s.surfaces.iter().map(|v| v.thickness).sum::<f64>();
+    let image_vertex = s.surface_frames().1.origin[2];
     let last = chief.last();
     let focus = |axis: [f64; 2], variation: Variation| {
         let vz = chief.direction[2];
@@ -354,7 +353,7 @@ pub(crate) fn field_curvature_report(
         } else {
             "mm"
         },
-        image_vertex: s.surfaces.iter().map(|v| v.thickness).sum::<f64>(),
+        image_vertex: s.surface_frames().1.origin[2],
         curves,
         units: "mm",
         model: "Analytic infinitesimal bundles along each real chief ray, differentiating surface intersections, normals, Snell refraction and reflection. Focus z and shift use global axial coordinates; every shift is relative to the stored image vertex, including curved images. Physical apertures check the chief only; off-chief bundle clipping is not modeled. All stored wavelengths are diagnostic, including duplicate and zero-weight entries. Temporary fields have zero vignetting and follow the saved pupil mapping.",
@@ -446,6 +445,52 @@ mod tests {
                 close(pair.sagittal.shift.unwrap(), sagittal - 80., 2e-10);
             }
         }
+    }
+    #[test]
+    fn decentered_tilted_sphere_uses_local_normal_derivative_and_image_vertex() {
+        let theta = 20_f64;
+        let mut s = plane_glass();
+        s.surfaces[0].transform = Some(CoordinateTransform {
+            decenter: [3., -2.],
+            tilt: [0., theta, 0.],
+            tilt_first: false,
+            return_after: false,
+        });
+        let field = Field {
+            x: theta,
+            ..Field::meridional(0.)
+        };
+        let chief = s.trace_field(0., 0., &field, s.reference()).unwrap();
+        let (frames, image_frame) = s.surface_frames();
+        let local_vertex = frames[0].to_local_point(chief.segments[0].point);
+        close(local_vertex[0], 0., 1e-10);
+        close(local_vertex[1], 0., 1e-10);
+        close(local_vertex[2], 0., 1e-10);
+        close(
+            dot(chief.segments[0].incoming, frames[0].axes[2]),
+            1.,
+            1e-12,
+        );
+
+        let pair = chief_foci(&s, &field, s.reference());
+        // At normal incidence the single refracting sphere has the paraxial
+        // image distance n R / (n - 1) = 120 mm from its local vertex.
+        for value in [&pair.sagittal, &pair.tangential] {
+            let z = value.focus_z.unwrap();
+            let image = pair.chief_image.unwrap();
+            let direction = pair.chief_direction.unwrap();
+            let focus = add(image, scale(direction, (z - image[2]) / direction[2]));
+            close(norm(sub(focus, frames[0].origin)), 120., 2e-9);
+            close(value.shift.unwrap(), 40. * theta.to_radians().cos(), 2e-9);
+        }
+        close(image_frame.origin[2], 80. * theta.to_radians().cos(), 1e-12);
+        close(
+            field_curvature_report(&s, Some([0., 0.]), 2)
+                .unwrap()
+                .image_vertex,
+            80. * theta.to_radians().cos(),
+            1e-12,
+        );
     }
     #[test]
     fn oblique_mirror_coddington_and_finite_curved_source_virtual_focus() {

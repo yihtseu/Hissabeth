@@ -1,22 +1,57 @@
 {
   "name": "Kingslake and Johnson cemented doublet",
   "prescription": {
-    "file": "example/book/kingslake_doublet.json"
+    "system": {
+      "bench": null,
+      "name": "Kingslake and Johnson cemented doublet",
+      "note": "Published at the model glasses' reference conditions, 20 °C and 101325 Pa.",
+      "surfaces": [
+        {
+          "radius": 0, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "Stop", "thickness": 0, "material": "AIR",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": 7.3895, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 1.05, "material": "1.517:64",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": -5.1784, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 0.4, "material": "1.649:33",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        },
+        {
+          "radius": -16.2225, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false,
+          "semi_diameter": 0, "label": "", "thickness": 11.3, "material": "AIR",
+          "interaction": "refract", "gap_solve": {"kind": "fixed"}
+        }
+      ],
+      "fields": [
+        {"x": 0, "y": 0, "weight": 1, "vignetting": [0, 0, 0, 0], "color": [0, 0, 0, 1]},
+        {"x": 0, "y": 3, "weight": 1, "vignetting": [0, 0, 0, 0], "color": [0, 0, 0, 1]}
+      ],
+      "wavelengths": [
+        {"value": 587.562, "weight": 1, "color": [0, 0, 0, 1]}
+      ],
+      "reference_wavelength": 0,
+      "field_type": "angle",
+      "pupil": {"kind": "entrance_pupil_diameter", "value": 4},
+      "pupil_mapping": "reference_entrance_pupil",
+      "object_distance": null,
+      "object_material": "AIR",
+      "object_label": "Object",
+      "image_label": "Image",
+      "object_surface": {"radius": 0, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false, "semi_diameter": 0},
+      "image_surface": {"radius": 0, "conic": 0, "even": [], "odd": [], "aperture": 1, "clear_aperture": false, "semi_diameter": 0},
+      "stop_index": 0,
+      "temperature": 20,
+      "pressure": 101325,
+      "custom_glasses": []
+    }
   },
   "checks": [
     {"quantity": "efl", "args": {}, "expected": 12, "tolerance": {"class": "tight", "abs": 1e-05}, "source": "literature:Kingslake and Johnson, Lens Design Fundamentals (2nd ed.), §2.5, Fig. 2.12; https://www.sciencedirect.com/science/article/pii/B9780123743015000061"},
-    {"quantity": "petzval_sum", "args": {}, "expected": 0.060190977403770066, "tolerance": {"class": "tight"}, "source": "literature:Kingslake and Johnson, Lens Design Fundamentals (2nd ed.), §2.5, Fig. 2.12; https://www.sciencedirect.com/science/article/pii/B9780123743015000061"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 0, "axis": "x", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 25.0}, "expected": 0.9467770770966173, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 0, "axis": "x", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 50.0}, "expected": 0.7987145585704326, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 0, "axis": "x", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 100.0}, "expected": 0.35679129918884467, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 0, "axis": "y", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 25.0}, "expected": 0.9467770770966174, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 0, "axis": "y", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 50.0}, "expected": 0.7987145585704326, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 0, "axis": "y", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 100.0}, "expected": 0.35679129918884467, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 1, "axis": "x", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 25.0}, "expected": 0.7860549127731371, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 1, "axis": "x", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 50.0}, "expected": 0.31419708963681375, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 1, "axis": "x", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 100.0}, "expected": 0.14362377875380572, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 1, "axis": "y", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 25.0}, "expected": 0.5245624596839575, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 1, "axis": "y", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 50.0}, "expected": 0.10272444541709157, "tolerance": {"class": "loose"}, "source": "geopter"},
-    {"quantity": "geometric_mtf", "args": {"field_index": 1, "axis": "y", "sampling": {"kind": "grid", "count": 17}, "spectrum": {"kind": "polychromatic"}, "max_frequency": 100, "frequency": 100.0}, "expected": 0.12776666998307173, "tolerance": {"class": "loose"}, "source": "geopter"}
+    {"quantity": "petzval_sum", "args": {}, "expected": 0.060190977403770066, "tolerance": {"class": "tight"}, "source": "literature:Kingslake and Johnson, Lens Design Fundamentals (2nd ed.), §2.5, Fig. 2.12; https://www.sciencedirect.com/science/article/pii/B9780123743015000061"}
   ]
 }

@@ -69,7 +69,7 @@ silently overwrites the other.
 - **Desktop workspace & exchange** — Draft-based editing (`Ctrl+S` to apply),
   current-revision analysis, multiple project files, workspace undo/redo and
   optical diffs, bilingual UI (English / Chinese), and **File → Import / Export**
-  for native Hissabeth JSON, ZMX, and Geopter JSON.
+  for native Hissabeth JSON and ZMX.
 - **AI agents & MCP** — In-app Codex and Claude Code conversations, external MCP
   clients through a revision-aware broker (`op_id` replayable writes and result
   freshness checks), and optional on-demand ChatGPT sign-in for text
@@ -224,12 +224,11 @@ bun run build
 
 ### Optical reference validation
 
-The [oracle corpus](src-tauri/tests/oracle/cases) currently passes **66/70
-checks across 14 cases** in Rust and through `hissabeth --engine --run` (4
-Geopter pupil comparisons are expected failures). It covers analytic thin and
-thick lenses, a cemented doublet, mirrors, Mach-Zehnder fringe and
-Hong-Ou-Mandel interferometer benches, frozen Geopter C++ snapshots, and
-published prescriptions from
+The [oracle corpus](src-tauri/tests/oracle/cases) currently passes **38/38
+checks across 10 cases** in Rust and through `hissabeth --engine --run`. It
+covers analytic thin and thick lenses, a cemented doublet, mirrors,
+Mach-Zehnder fringe and Hong-Ou-Mandel interferometer benches, and published
+prescriptions from
 [Kingslake and Johnson, §2.5](https://www.sciencedirect.com/science/article/pii/B9780123743015000061)
 and
 [Sasián's Cooke triplet lecture](https://wp.optics.arizona.edu/jsasian/wp-content/uploads/sites/33/2016/03/L20_OPTI517_Cooke_triplet.pdf).
@@ -237,28 +236,21 @@ and
 <details>
 <summary><b>Run the oracle corpus locally &amp; case format</b></summary>
 
-If `reference/upstream` is absent, fetch the pinned prescriptions and AGF data:
-
-```sh
-git clone --filter=blob:none --no-checkout https://github.com/heterophyllus/Geopter reference/upstream
-git -C reference/upstream sparse-checkout set example data/AGF
-git -C reference/upstream checkout --detach 0edfbf52fcf0e3fc660e5ae33c354fd7a6be80d7
-```
-
-Run in-process, or add the headless CLI run with the second command:
+Every case is self-contained and needs no external checkout. Run in-process, or add the headless CLI run with the second command:
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test oracle
 cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test oracle oracle_ -- --include-ignored --nocapture
 ```
 
-Each case accepts an inline native `prescription.system` or a Geopter
-`prescription.file` relative to `reference/upstream`. Checks use the tool's
+Each case states an inline native `prescription.system`; the published
+model-glass prescriptions use their reference conditions, 20 °C and
+101325 Pa. Checks use the tool's
 arguments (`geometric_mtf` adds `frequency` in cycles/mm). `exact` compares
 counts and strings directly; `tight` defaults to `abs = 1e-12, rel = 1e-9`;
 `loose` defaults to `abs = 1e-6, rel = 1e-3`, with limit
-`max(abs, rel * |expected|)` and per-check overrides. Unexpected failures and
-unexpected passes of `xfail` checks fail the run.
+`max(abs, rel * |expected|)` and per-check overrides. Any failed check fails
+the run.
 
 </details>
 

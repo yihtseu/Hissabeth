@@ -167,7 +167,7 @@ impl System {
                         image: true,
                         apertures: true,
                         // Area quadrature integrates the nominal pupil; physical
-                        // apertures provide its transmission mask (as in Geopter).
+                        // apertures provide its transmission mask.
                         vignetting: false,
                     },
                 )

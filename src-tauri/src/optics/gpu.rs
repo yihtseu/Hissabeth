@@ -1354,15 +1354,16 @@ mod native_gpu {
                 })
                 .collect();
             let gpu = dispatch_weighted_dft(ctx, &gpu_samples, num_freqs as u32).unwrap();
-            for f in 0..num_freqs {
+            assert_eq!(gpu.len(), num_freqs);
+            for (f, bin) in gpu.iter().enumerate() {
                 let (mut re, mut im) = (0.0_f64, 0.0_f64);
                 for &(pos, w) in &samples {
                     let (s, c) = (std::f64::consts::TAU * (f as f64 * step) * pos).sin_cos();
                     re += w * c;
                     im -= w * s;
                 }
-                assert!((gpu[f][0] - re).abs() < 1e-4);
-                assert!((gpu[f][1] - im).abs() < 1e-4);
+                assert!((bin[0] - re).abs() < 1e-4);
+                assert!((bin[1] - im).abs() < 1e-4);
             }
         }
 
@@ -1398,14 +1399,13 @@ mod native_gpu {
             let pos = 0.25_f64;
             let half = in_len / 2;
             let (mut re, mut im) = (0.0_f64, 0.0_f64);
-            for bin in 0..in_len {
+            for (bin, v) in spectra.iter().take(in_len).enumerate() {
                 let freq = if bin < half {
                     bin as f64
                 } else {
                     bin as f64 - in_len as f64
                 };
                 let (s, c) = (std::f64::consts::TAU * pos * freq / in_len as f64).sin_cos();
-                let v = spectra[bin];
                 re += v[0] as f64 * c - v[1] as f64 * s;
                 im += v[0] as f64 * s + v[1] as f64 * c;
             }

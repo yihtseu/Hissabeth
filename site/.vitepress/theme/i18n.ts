@@ -6,7 +6,7 @@ export type Locale = 'en-US' | 'zh-CN';
 const en = {
     heroTitle: 'Design lenses and laser benches on your desktop.',
     traceCaption:
-        'A double Gauss, 100 mm f/2, traced in your browser at F, d and C. Drag across the drawing or use the slider to change the field.',
+        'A double Gauss, 100 mm f/2, traced in your browser at F, d and C, with F and C indices approximated from nd and Vd. Drag across the drawing or use the slider to change the field.',
     traceField: 'Field angle',
     traceImage: 'Image height',
     featureLayoutTitle: 'See the system you are editing',
@@ -76,7 +76,7 @@ const en = {
 const zh: typeof en = {
     heroTitle: '在桌面上设计\n镜头与激光实验台。',
     traceCaption:
-        '100 mm f/2 双高斯镜头，在浏览器中以 F、d、C 三条谱线实时追迹。在图上拖动或拖动滑块以改变视场。',
+        '100 mm f/2 双高斯镜头，在浏览器中以 F、d、C 三条谱线实时追迹，F、C 折射率由 nd 与 Vd 近似估算。在图上拖动或拖动滑块以改变视场。',
     traceField: '视场角',
     traceImage: '像高',
     featureLayoutTitle: '所见即所编',

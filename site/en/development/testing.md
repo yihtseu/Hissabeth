@@ -27,7 +27,8 @@ keeps the optical engine and service.
 ## Optical reference corpus
 
 The oracle corpus lives in `src-tauri/tests/oracle/cases` and runs both in Rust and
-through `hissabeth --engine --run`. Four Geopter pupil comparisons are marked `xfail`.
+through `hissabeth --engine --run`. Every case is self-contained and needs no external
+checkout.
 
 Run it in-process:
 
@@ -46,24 +47,17 @@ published prescriptions from Kingslake and Johnson and Sasián's Cooke triplet l
 
 ## Case format
 
-A case accepts an inline native `prescription.system` or a Geopter `prescription.file`
-relative to `reference/upstream`. Checks use the tool's arguments:
+A case states an inline native `prescription.system`. The published model-glass
+prescriptions use their reference conditions, 20 °C and 101325 Pa. Checks use the
+tool's arguments:
 
 - `geometric_mtf` takes `frequency` in cycles/mm.
 - `exact` compares counts and strings directly.
 - `tight` defaults to `abs = 1e-12, rel = 1e-9`.
 - `loose` defaults to `abs = 1e-6, rel = 1e-3`.
 
-The numeric limit is `max(abs, rel * |expected|)` with per-check overrides. Unexpected
-failures and unexpected passes of `xfail` checks fail the run.
-
-If `reference/upstream` is absent, fetch the pinned prescriptions:
-
-```sh
-git clone --filter=blob:none --no-checkout https://github.com/heterophyllus/Geopter reference/upstream
-git -C reference/upstream sparse-checkout set example
-git -C reference/upstream checkout --detach 0edfbf52fcf0e3fc660e5ae33c354fd7a6be80d7
-```
+The numeric limit is `max(abs, rel * |expected|)` with per-check overrides. Any failed
+check fails the run.
 
 ## Documentation site
 

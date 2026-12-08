@@ -96,8 +96,8 @@
 | `project_open`    | 写   | 打开并链接原生或 ZMX 文件。      |
 | `project_save_as` | 写   | 保存原生 JSON 并链接后续保存。   |
 | `project_new`     | 写   | 用空白处方替换项目。             |
-| `project_import`  | 写   | 从原生或 Geopter 文本替换处方。  |
-| `project_export`  | 读   | 导出原生或 Geopter JSON 文本。   |
+| `project_import`  | 写   | 从原生或 ZMX 文本替换处方。      |
+| `project_export`  | 读   | 导出原生 JSON 或 ZMX 文本。      |
 
 ## 激光实验台
 

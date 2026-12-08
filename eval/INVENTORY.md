@@ -1,7 +1,6 @@
 # Inventory: agent-facing unstructured text
 
-Scope: this repository. Excluded: `LICENSE.md` (legal), `reference/upstream/**`
-(vendored, pinned at a Geopter commit, not this repo's text), `site/{en,zh}/guide/**`
+Scope: this repository. Excluded: `LICENSE.md` (legal), `site/{en,zh}/guide/**`
 (end-user GUI manuals; not agent instructions). No `AGENTS.md`, no `.cursor/rules`,
 no `skills/` directory exists — the root instruction set is empty.
 

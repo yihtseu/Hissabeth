@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ProjectFormat {
-    Geopter,
     Hissabeth,
     Zmx,
 }

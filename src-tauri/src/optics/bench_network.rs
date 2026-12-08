@@ -19,7 +19,7 @@ use super::super::super::{
     math::{V3, dot, scale, sub, unit},
 };
 use super::super::{
-    AssumptionCode, Basis, BasisKind, C_MM_PER_FS, Q, center_bench, coherent_basis, envelope,
+    AssumptionCode, Basis, BasisKind, C_MM_PER_FS, center_bench, coherent_basis, envelope,
 };
 use super::{C, Chief, chief, element, polarization};
 use crate::optics::epsilon::TOLERANCES;
@@ -150,11 +150,12 @@ pub(crate) struct NetworkOutput {
     /// Mode index on the detector, in order of first arrival.
     pub mode: usize,
     pub polarization: Pol,
-    /// Detector-local [y, z] of the mode's chief-ray hit (mm).
+    /// Detector-local [y, z] of the mode's chief-ray hit (mm), where the
+    /// output's phase is referenced.
     pub point_mm: [f64; 2],
     /// World direction of the arriving chief ray.
     pub direction: V3,
-    /// 1/e² Gaussian intensity radius at the face (mm).
+    /// Major 1/e² Gaussian intensity radius on the detector face (mm).
     pub radius_mm: f64,
     /// World unit vectors [H, V] of the output polarization basis.
     pub basis: [V3; 2],
@@ -172,7 +173,9 @@ pub(crate) struct NetworkPath {
     pub opl_mm: f64,
     pub group_delay_fs: f64,
     /// Jones amplitude [[HH, HV], [VH, VV]] (rows output, columns input
-    /// polarization), each [re, im]; the path's contribution to the matrix.
+    /// polarization), each [re, im]; the path's contribution to the matrix:
+    /// its field projected onto the output mode, so a beam that hits the face
+    /// away from the mode's point carries the phase between the two hits.
     pub jones: [[[f64; 2]; 2]; 2],
 }
 
@@ -229,10 +232,7 @@ struct Arrival<'a> {
     point: [f64; 2],
     direction: V3,
     radius: f64,
-    /// Gaussian exponent a = 1/w² − i·k/(2R): the field goes as exp(−a·r²).
-    gauss: C,
-    /// Wavenumber (1/mm) in the arrival medium, for tilt phase gradients.
-    k: f64,
+    gauss: FaceGaussian,
     mode: usize,
 }
 
@@ -453,9 +453,8 @@ fn build(
                 delay_fs: d.delay_fs,
                 point: d.point,
                 direction: d.direction,
-                radius: radius(d.gauss),
+                radius: d.gauss.major_radius(),
                 gauss: d.gauss,
-                k: d.k,
                 mode: 0,
             });
         }
@@ -556,8 +555,7 @@ struct Detected<'a> {
     delay_fs: f64,
     point: [f64; 2],
     direction: V3,
-    gauss: C,
-    k: f64,
+    gauss: FaceGaussian,
 }
 
 /// The detected specular chief rays of `trace` from the sources in `inputs`,
@@ -615,13 +613,14 @@ fn detected<'a>(
         let twin = *twins
             .get(beam.as_slice())
             .ok_or_else(|| format!("No scatter-free twin of {label}"))?;
-        let q = gaussian.segments[twin]
-            .q_to
-            .ok_or_else(|| format!("No Gaussian beam parameter where {label} arrives"))?;
+        let segment = &gaussian.segments[twin];
+        let (Some(beam), Some([u, v])) = (segment.beam_to, segment.frame_to) else {
+            return Err(format!("No Gaussian beam parameter where {label} arrives"));
+        };
         let src = inputs[source];
         let air = system.material_index("AIR", src.wavelength)?;
         let wavelength_mm = src.wavelength * 1e-6;
-        let k_eff = TAU * air / (wavelength_mm * src.m2.unwrap_or(1.));
+        let exponent = beam.exponent(air)?.map(|c| C::new(c.re, c.im));
         out.push(Detected {
             source,
             detector,
@@ -631,8 +630,12 @@ fn detected<'a>(
             delay_fs: group_delay(system, trace, &chain)?,
             point: [hit[1], hit[2]],
             direction: last.direction,
-            gauss: beam_exponent(q, k_eff),
-            k: TAU * flight.index / wavelength_mm,
+            gauss: FaceGaussian::general(
+                exponent,
+                [local(u, r), local(v, r)],
+                local(last.direction, r),
+                TAU * flight.index / wavelength_mm,
+            ),
         });
     }
     Ok(out)
@@ -809,48 +812,147 @@ fn group_modes(
     (modes, partial)
 }
 
-/// |η|² of two arrivals' Gaussian fields on the detector face, the product of
-/// the overlaps along the detector-local y and z axes.
+/// Restriction of a transverse Gaussian to the detector plane. The field goes
+/// as exp(−ξᵀ A ξ) for the transverse coordinates ξ = (x·u, x·v) of a face
+/// point x; writing A = (a−b) uuᵀ + (c−b) vvᵀ + b (u+v)(u+v)ᵀ for
+/// A = [[a, b], [b, c]] makes it Σ c_k (p_k·x)², p_k the in-face components of
+/// u, v and u+v. A circular beam has A = a (I − [y,z][y,z]ᵀ) for local
+/// direction (n,y,z).
+#[derive(Clone, Copy)]
+struct FaceGaussian {
+    /// (c_k, p_k) for the three rank-one terms.
+    terms: [(C, [f64; 2]); 3],
+    /// Normal component n of the local ray direction; any two of one beam's
+    /// p_k have cross product ±n.
+    normal: f64,
+    phase_gradient: [f64; 2],
+}
+
+/// det(Σ c_k p_k p_kᵀ) = Σ_{k<l} c_k c_l (p_k × p_l)², free of the
+/// cancellation in yy·zz − yz² at grazing incidence.
+fn rank_one_det(
+    terms: &[(C, [f64; 2])],
+    same_beam_cross: impl Fn(usize, usize) -> Option<f64>,
+) -> C {
+    let mut det = C::ZERO;
+    for k in 0..terms.len() {
+        for l in k + 1..terms.len() {
+            let (pk, pl) = (terms[k].1, terms[l].1);
+            let cross = same_beam_cross(k, l).unwrap_or(pk[0] * pl[1] - pk[1] * pl[0]);
+            det += (terms[k].0 * terms[l].0).scale(cross * cross);
+        }
+    }
+    det
+}
+
+impl FaceGaussian {
+    /// A circular beam of exponent a = 1/w² − i·k/(2R).
+    #[cfg(test)]
+    fn new(exponent: C, direction: V3, k: f64) -> Self {
+        let helper = if direction[0].abs() < 0.9 {
+            [1., 0., 0.]
+        } else {
+            [0., 1., 0.]
+        };
+        let u = unit(cross(direction, helper)).expect("transverse axis");
+        Self::astigmatic([exponent; 2], u, direction, k)
+    }
+
+    /// Exponents [a_u, a_v] along the transverse axis u and d × u, all in
+    /// detector-local coordinates, d the unit ray direction.
+    #[cfg(test)]
+    fn astigmatic(exponents: [C; 2], u: V3, direction: V3, k: f64) -> Self {
+        let u = unit(sub(u, scale(direction, dot(u, direction)))).unwrap_or(u);
+        Self::general(
+            [exponents[0], C::ZERO, exponents[1]],
+            [u, cross(direction, u)],
+            direction,
+            k,
+        )
+    }
+
+    /// Exponent matrix [a, b, c] in the orthonormal transverse frame [u, v],
+    /// all in detector-local coordinates, d the unit ray direction.
+    fn general([a, b, c]: [C; 3], [u, v]: [V3; 2], direction: V3, k: f64) -> Self {
+        let p = |e: V3| [e[1], e[2]];
+        Self {
+            terms: [
+                (a - b, p(u)),
+                (c - b, p(v)),
+                (b, p([u[0] + v[0], u[1] + v[1], u[2] + v[2]])),
+            ],
+            normal: direction[0],
+            phase_gradient: [k * direction[1], k * direction[2]],
+        }
+    }
+
+    /// det(Re A) on the face, n²·det of the transverse Re A.
+    fn real_det(self) -> f64 {
+        let real = self.terms.map(|(c, p)| (C::new(c.re, 0.), p));
+        rank_one_det(&real, |_, _| Some(self.normal)).re
+    }
+
+    /// Largest 1/e² intensity radius on the face, 1/√λ_min(Re A).
+    fn major_radius(self) -> f64 {
+        let sum =
+            |f: fn([f64; 2]) -> f64| self.terms.iter().fold(0., |acc, &(c, p)| acc + c.re * f(p));
+        let (yy, yz, zz) = (
+            sum(|p| p[0] * p[0]),
+            sum(|p| p[0] * p[1]),
+            sum(|p| p[1] * p[1]),
+        );
+        let largest = 0.5 * (yy + zz + (yy - zz).hypot(2. * yz));
+        (largest / self.real_det()).sqrt()
+    }
+
+    /// Normalized integral of f_a conj(f_b), relative to each chief's hit.
+    fn amplitude(self, other: Self, offset: [f64; 2]) -> C {
+        let conj = other.terms.map(|(c, p)| (c.conj(), p));
+        let all: [(C, [f64; 2]); 6] =
+            std::array::from_fn(|i| if i < 3 { self.terms[i] } else { conj[i - 3] });
+        let sum =
+            |f: fn([f64; 2]) -> f64| all.iter().fold(C::ZERO, |acc, &(c, p)| acc + c.scale(f(p)));
+        let (yy, yz, zz) = (
+            sum(|p| p[0] * p[0]),
+            sum(|p| p[0] * p[1]),
+            sum(|p| p[1] * p[1]),
+        );
+        let det = rank_one_det(&all, |k, l| match (k < 3, l < 3) {
+            (true, true) => Some(self.normal),
+            (false, false) => Some(other.normal),
+            _ => None,
+        });
+        let [dy, dz] = offset;
+        // B̄ d and dᵀ B̄ d for the conjugated second beam.
+        let projected = conj.map(|(c, p)| (c, p[0] * dy + p[1] * dz));
+        let bd: [C; 2] = std::array::from_fn(|i| {
+            projected
+                .iter()
+                .zip(&conj)
+                .fold(C::ZERO, |acc, (&(c, t), &(_, p))| acc + c.scale(t * p[i]))
+        });
+        let dbd = projected
+            .iter()
+            .fold(C::ZERO, |acc, &(c, t)| acc + c.scale(t * t));
+        let [hy, hz] = std::array::from_fn(|i| {
+            bd[i] + C::new(0., (self.phase_gradient[i] - other.phase_gradient[i]) * 0.5)
+        });
+        let quadratic = div(zz * hy * hy - (yz * hy * hz).scale(2.) + yy * hz * hz, det);
+        let phase = other.phase_gradient[0] * dy + other.phase_gradient[1] * dz;
+        let exponent = quadratic - dbd + C::new(0., phase);
+        let norm = 2. * (self.real_det() * other.real_det()).powf(0.25) / det.norm2().powf(0.25);
+        C::cis(exponent.im - 0.5 * det.arg()).scale(norm * exponent.re.exp())
+    }
+}
+
 fn overlap(a: &Arrival, b: &Arrival) -> f64 {
-    let r = a.detector.rotation();
-    (0..2)
-        .map(|axis| {
-            let e = rotate(
-                if axis == 0 {
-                    [0., 1., 0.]
-                } else {
-                    [0., 0., 1.]
-                },
-                r,
-            );
-            let tilt = b.k * dot(b.direction, e) - a.k * dot(a.direction, e);
-            axis_overlap(a.gauss, b.gauss, b.point[axis] - a.point[axis], tilt)
-        })
-        .product()
-}
-
-/// |∫ f₁* f₂|² / (‖f₁‖² ‖f₂‖²) for f₁ = exp(−a₁x²) and f₂ = exp(−a₂(x−d)² + iκx).
-fn axis_overlap(a1: C, a2: C, d: f64, kappa: f64) -> f64 {
-    let a = a1.conj() + a2;
-    let b = a2.scale(2. * d) + C::new(0., kappa);
-    let exponent = div(b * b, a.scale(4.)) - a2.scale(d * d);
-    2. * (a1.re * a2.re).sqrt() / a.norm2().sqrt() * (2. * exponent.re).exp()
-}
-
-/// Exponent a of the Gaussian field exp(−a·r²) for beam parameter q = z + i·z_R
-/// under exp(−iωt): a = 1/w² − i·k/(2R), the conjugate of i·k/(2q), so a
-/// diverging beam's phase grows outward like +k·L.
-fn beam_exponent(q: Q, k: f64) -> C {
-    div(C::new(0., k / 2.), C::new(q.re, q.im)).conj()
+    a.gauss
+        .amplitude(b.gauss, [b.point[0] - a.point[0], b.point[1] - a.point[1]])
+        .norm2()
 }
 
 fn div(a: C, b: C) -> C {
     (a * b.conj()).scale(1. / b.norm2())
-}
-
-/// 1/e² radius from Re a = 1/w².
-fn radius(gauss: C) -> f64 {
-    1. / gauss.re.sqrt()
 }
 
 /// Σ n_g·L/c over the chain's flights, n_g = n − λ·dn/dλ of each flight's
@@ -987,11 +1089,22 @@ fn assemble(
     for (n, &i) in order.iter().enumerate() {
         let a = &arrivals[i];
         let m = slot(a);
+        // Each field is phased at its own chief hit; projecting it onto the
+        // representative's mode refers it to the output's point. Same-mode
+        // beams keep |η| ≈ 1, but the phase between the hits (a tilted face's
+        // k·sinθ·d, or curvature) decides whether they add or cancel.
+        let r = &arrivals[modes[m]];
+        let eta = if modes[m] == i {
+            C::new(1., 0.)
+        } else {
+            a.gauss
+                .amplitude(r.gauss, [r.point[0] - a.point[0], r.point[1] - a.point[1]])
+        };
         let mut jones = [[C::ZERO; 2]; 2];
         for (p, field) in a.field.iter().enumerate() {
             let Some(field) = field else { continue };
             for (q, row) in jones.iter_mut().enumerate() {
-                let t = project(*field, bases[m][q]);
+                let t = project(*field, bases[m][q]) * eta;
                 row[p] = t;
                 matrix[2 * m + q][2 * a.source + p] += t;
             }
@@ -1038,8 +1151,16 @@ fn assemble(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::Q;
     use super::super::super::{DETECTOR, HWP, MASK, MIRROR, SPLITTER, mount_element, template};
     use super::*;
+
+    /// Exponent a of the Gaussian field exp(−a·r²) for beam parameter q = z + i·z_R
+    /// under exp(−iωt): a = 1/w² − i·k/(2R), the conjugate of i·k/(2q), so a
+    /// diverging beam's phase grows outward like +k·L.
+    fn beam_exponent(q: Q, k: f64) -> C {
+        div(C::new(0., k / 2.), C::new(q.re, q.im)).conj()
+    }
     use crate::optics::bench::{Action, Connection, PhasePlate};
     use std::f64::consts::PI;
 
@@ -1226,6 +1347,45 @@ mod tests {
         assert!(ledger.interference.abs() < 1e-8 && ledger.residual.abs() < 1e-8);
         // Two beams per face: the tolerance carries their overlap slack.
         assert!(d1.tolerance > 1e-6 && d1.tolerance < 2e-3);
+    }
+
+    #[test]
+    fn same_mode_beams_add_with_the_phase_between_their_hits() {
+        // D1 turned to 60° incidence; nudging M2 moves arm b's hit along the
+        // face by fractions of a wavelength. The beams stay one mode, but the
+        // plane-wave phase k·sinθ·d between the two hits sweeps a fringe.
+        let mut fringe = Vec::new();
+        for step in 0..8 {
+            let mut bench = mach_zehnder();
+            for e in &mut bench.elements {
+                match e.id.as_str() {
+                    "D1" => e.rotation.as_mut().unwrap()[2] += 60.,
+                    "M2" => e.position[0] += step as f64 * 6e-5,
+                    _ => {}
+                }
+            }
+            let e = export(&bench, None);
+            assert!(e.complete, "{:?}", e.issues);
+            let n = e.network.unwrap();
+            assert_eq!(n.outputs.len(), 4, "the arms stay one mode on each face");
+            let c = e.classical.unwrap();
+            let d1 = reading(&c, "S1", "D1");
+            assert!(
+                (d1.network - d1.coherent).abs() < 1e-7,
+                "step {step}: network {} vs coherent {}",
+                d1.network,
+                d1.coherent
+            );
+            assert!(c.passed, "{}", serde_json::to_string(&c).unwrap());
+            fringe.push(d1.coherent);
+        }
+        let (lo, hi) = fringe
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+        assert!(
+            hi - lo > 0.5 * hi,
+            "the sweep must cross a fringe: {fringe:?}"
+        );
     }
 
     #[test]
@@ -1547,8 +1707,11 @@ mod tests {
             delay_fs: 0.,
             point,
             direction: unit([1., tilt, 0.]).unwrap(),
-            gauss: C::new(1. / (waist * waist), curvature),
-            k: 1e4,
+            gauss: FaceGaussian::new(
+                C::new(1. / (waist * waist), curvature),
+                local(unit([1., tilt, 0.]).unwrap(), d.rotation()),
+                1e4,
+            ),
         };
         let a = beam([0., 0.], 0., 0.5, 0.);
         let one = classical::field_overlap(&a, &a);
@@ -1570,7 +1733,6 @@ mod tests {
                 direction: x.direction,
                 radius: 0.,
                 gauss: x.gauss,
-                k: x.k,
                 mode: 0,
             };
             let (p, q) = (arrival(&a), arrival(&b));
@@ -1930,6 +2092,130 @@ mod tests {
         let net = export(&bench, None);
         assert!(net.complete, "{:?}", net.issues);
         assert_eq!(net.network.unwrap().outputs.len(), 4);
+    }
+
+    #[test]
+    fn oblique_overlap_uses_the_detector_face_gaussian() {
+        let mz = mach_zehnder();
+        let detector = element(&mz, "D1").unwrap();
+        let direction = unit([0.5, 3f64.sqrt() / 2., 0.]).unwrap();
+        let w = 0.7;
+        let k = 1.;
+        let q = Q {
+            re: 0.,
+            im: w * w / 2.,
+        };
+        let beam = |point, direction| Detected {
+            source: 0,
+            detector,
+            path: BranchPath::default(),
+            field: [C::ZERO; 3],
+            opl_mm: 0.,
+            delay_fs: 0.,
+            point,
+            direction,
+            gauss: FaceGaussian::new(
+                beam_exponent(q, k),
+                local(direction, detector.rotation()),
+                k,
+            ),
+        };
+        let arrival = |x: &Detected<'_>| Arrival {
+            source: 0,
+            detector,
+            path: BranchPath::default(),
+            field: [None, None],
+            opl_mm: 0.,
+            delay_fs: 0.,
+            point: x.point,
+            direction: x.direction,
+            radius: x.gauss.major_radius(),
+            gauss: x.gauss,
+            mode: 0,
+        };
+        // Rotate the incidence plane within the detector to exercise the mixed yz term.
+        for angle in [0_f64, 0.73] {
+            let (sin, cos) = angle.sin_cos();
+            let direction = [direction[0], direction[1] * cos, direction[1] * sin];
+            let a = beam([0., 0.], direction);
+            for (offset, expected) in [
+                ([4. * w * cos, 4. * w * sin], (-4f64).exp()),
+                ([-4. * w * sin, 4. * w * cos], (-16f64).exp()),
+            ] {
+                let b = beam(offset, direction);
+                let eta = overlap(&arrival(&a), &arrival(&b));
+                assert!((eta - expected).abs() < 1e-12, "{eta} vs {expected}");
+                assert!((classical::field_overlap(&a, &b).norm2() - expected).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn elliptical_overlap_uses_both_transverse_axes() {
+        let w = 0.5;
+        let a = |w: f64| C::new(1. / (w * w), 0.);
+        let normal = [1., 0., 0.];
+        // Rotating both beams' axes together within the face changes nothing.
+        for angle in [0_f64, 0.4] {
+            let u = [0., angle.cos(), angle.sin()];
+            let first = FaceGaussian::astigmatic([a(w), a(w)], u, normal, 0.);
+            let second = FaceGaussian::astigmatic([a(w), a(2. * w)], u, normal, 0.);
+            let eta = first.amplitude(second, [0., 0.]).norm2();
+            assert!((eta - 0.8).abs() < 1e-12, "{eta}");
+            assert!((second.major_radius() - 2. * w).abs() < 1e-12);
+        }
+        // At 60° incidence in the xy-plane, only v = d × z is stretched, by 1/cos 60°.
+        let direction = [0.5, 3f64.sqrt() / 2., 0.];
+        let tilted = FaceGaussian::astigmatic([a(w), a(2. * w)], [0., 0., 1.], direction, 0.);
+        assert!((tilted.major_radius() - 4. * w).abs() < 1e-12);
+        let tilted = FaceGaussian::astigmatic([a(3. * w), a(w)], [0., 0., 1.], direction, 0.);
+        assert!((tilted.major_radius() - 3. * w).abs() < 1e-12);
+        let tilted = FaceGaussian::astigmatic([a(w), a(w)], [0., 0., 1.], direction, 0.);
+        assert!((tilted.major_radius() - 2. * w).abs() < 1e-12);
+    }
+
+    #[test]
+    fn general_face_gaussian_is_frame_independent() {
+        // An astigmatic, curved beam arriving obliquely, written on its own
+        // principal axes and on a skewed (even mirrored) transverse frame.
+        let direction = unit([0.6, 0.64, 0.48]).unwrap();
+        let helper = unit(cross(direction, [0., 0., 1.])).unwrap();
+        let along = |angle: f64| {
+            let (s, c) = f64::sin_cos(angle);
+            let w = cross(direction, helper);
+            [0, 1, 2].map(|i| c * helper[i] + s * w[i])
+        };
+        let (a1, a2) = (C::new(4., 0.7), C::new(0.5, -0.2));
+        let (up, vp) = (along(0.3), cross(direction, along(0.3)));
+        let principal = FaceGaussian::astigmatic([a1, a2], up, direction, 9.);
+        let other = FaceGaussian::astigmatic([C::new(2., 0.1); 2], up, direction, 9.);
+        for (angle, mirrored) in [(1.1, false), (-0.7, true)] {
+            let u = along(angle);
+            let v = cross(direction, u).map(|x| if mirrored { -x } else { x });
+            let entry = |x: V3, y: V3| {
+                a1.scale(dot(x, up) * dot(y, up)) + a2.scale(dot(x, vp) * dot(y, vp))
+            };
+            let general = FaceGaussian::general(
+                [entry(u, u), entry(u, v), entry(v, v)],
+                [u, v],
+                direction,
+                9.,
+            );
+            assert!((general.major_radius() - principal.major_radius()).abs() < 1e-12);
+            for offset in [[0., 0.], [0.3, -0.2]] {
+                let x = general.amplitude(other, offset);
+                let y = principal.amplitude(other, offset);
+                assert!((x - y).norm2() < 1e-24, "{x:?} vs {y:?}");
+            }
+            assert!((general.amplitude(general, [0., 0.]).norm2() - 1.).abs() < 1e-12);
+        }
+    }
+
+    fn axis_overlap(a: C, b: C, d: f64, tilt: f64) -> f64 {
+        let first = FaceGaussian::new(a, [1., 0., 0.], 0.);
+        let mut second = FaceGaussian::new(b, [1., 0., 0.], 0.);
+        second.phase_gradient[0] = tilt;
+        first.amplitude(second, [d, 0.]).norm2()
     }
 
     #[test]

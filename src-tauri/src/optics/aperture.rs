@@ -55,14 +55,24 @@ pub struct ApertureReport {
     pub image: EndpointSize,
     pub failures: Vec<CoverageFailure>,
 }
-fn accumulate(ray: &Ray, sizes: &mut [SurfaceSize], image: &mut EndpointSize) {
+/// Radial distance of a global point in a surface's local XY plane.
+fn local_radius(frame: &coord::Frame, point: V3) -> f64 {
+    let p = frame.to_local_point(point);
+    p[0].hypot(p[1])
+}
+fn accumulate(
+    ray: &Ray,
+    frames: &(Vec<coord::Frame>, coord::Frame),
+    sizes: &mut [SurfaceSize],
+    image: &mut EndpointSize,
+) {
     if let Some(hit) = &ray.image_hit {
-        image.include(hit.point);
+        image.include(frames.1.to_local_point(hit.point));
     }
-    for (surface, segment) in sizes.iter_mut().zip(&ray.segments) {
+    for ((surface, segment), frame) in sizes.iter_mut().zip(&ray.segments).zip(&frames.0) {
         surface.semi_diameter = surface
             .semi_diameter
-            .max(segment.point[0].hypot(segment.point[1]));
+            .max(local_radius(frame, segment.point));
         surface.reached_rays += 1;
     }
 }
@@ -84,6 +94,7 @@ pub fn semi_diameters(s: &System) -> Result<ApertureReport, String> {
     let mut failures = vec![];
     let mut object = EndpointSize::new(&s.object_surface);
     let mut image = EndpointSize::new(&s.image_surface);
+    let frames = s.surface_frames();
     for (field_index, field) in s.fields.iter().enumerate() {
         let frame = s.field_frame(field);
         let pupils = [
@@ -106,19 +117,20 @@ pub fn semi_diameters(s: &System) -> Result<ApertureReport, String> {
                 vignetting: true,
             };
             match s.trace_options(radius * pupil[0], radius * pupil[1], field, w, options) {
-                Ok(ray) => accumulate(&ray, &mut surfaces, &mut image),
+                Ok(ray) => accumulate(&ray, &frames, &mut surfaces, &mut image),
                 Err(failure) => {
                     let mut reached = 0;
                     if let Some(ray) = &failure.ray {
-                        accumulate(ray, &mut surfaces, &mut image);
+                        accumulate(ray, &frames, &mut surfaces, &mut image);
                         reached = ray.segments.len();
                     }
                     if let (Some(i), Some(point)) = (failure.surface, failure.point)
                         && i >= reached
                         && i < surfaces.len()
                     {
-                        surfaces[i].semi_diameter =
-                            surfaces[i].semi_diameter.max(point[0].hypot(point[1]));
+                        surfaces[i].semi_diameter = surfaces[i]
+                            .semi_diameter
+                            .max(local_radius(&frames.0[i], point));
                         surfaces[i].reached_rays += 1;
                         reached = i + 1;
                     }
@@ -443,6 +455,23 @@ mod tests {
         s.update().unwrap();
         let error = update_vignetting(&s).unwrap_err();
         assert!(error.contains("geometry"), "{error}");
+    }
+    #[test]
+    fn semi_diameters_are_measured_in_surface_local_coordinates() {
+        let mut s = planes(10., 10.);
+        s.fields = vec![Field::meridional(0.)];
+        s.surfaces[1].transform = Some(coord::CoordinateTransform {
+            decenter: [0., 3.],
+            ..Default::default()
+        });
+        s.update().unwrap();
+        let report = semi_diameters(&s).unwrap();
+        assert_eq!(report.failed_rays, 0);
+        // The axial pencil of radius 5 reaches local y = -8 on the decentered
+        // surface and on the image plane that inherits its frame.
+        assert!((report.surfaces[0].semi_diameter - 5.).abs() < 1e-9);
+        assert!((report.surfaces[1].semi_diameter - 8.).abs() < 1e-9);
+        assert!((report.image.semi_diameter - 8.).abs() < 1e-9);
     }
     #[test]
     fn failed_drawing_rays_keep_reachable_prefix() {

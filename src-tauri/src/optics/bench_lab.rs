@@ -27,6 +27,8 @@ mod alignment_solver;
 pub(crate) mod drawing;
 #[path = "bench_field.rs"]
 pub(crate) mod field;
+#[path = "bench_gauss.rs"]
+pub(crate) mod gauss;
 #[path = "bench_layout.rs"]
 mod layout;
 #[path = "bench_layout3d.rs"]
@@ -1267,19 +1269,20 @@ struct EnvelopeSegment {
     to: V3,
     w_from: f64,
     w_to: f64,
+    /// 1/e² radii (mm) along two transverse axes: the beam's principal axes
+    /// [major, minor], or a lens group's X and Y axes inside the group.
     #[serde(skip_serializing_if = "Option::is_none")]
     w_from_uv: Option<[f64; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     w_to_uv: Option<[f64; 2]>,
     branch: String,
     source: String,
-    /// Beam parameter reaching `to` on a free-space center-ray segment.
+    /// Beam reaching `to` on a free-space center-ray segment.
     #[serde(skip)]
-    q_to: Option<Q>,
+    beam_to: Option<gauss::Gauss>,
+    /// World transverse frame [u, v] of `beam_to`.
     #[serde(skip)]
-    q_to_uv: Option<[Q; 2]>,
-    #[serde(skip)]
-    lam_uv: Option<[f64; 2]>,
+    frame_to: Option<[V3; 2]>,
     #[serde(skip)]
     element_id: Option<String>,
 }
@@ -1347,23 +1350,21 @@ struct CouplingReading {
 
 #[derive(Clone, Copy)]
 struct BeamState<'a> {
-    q_u: Q,
-    q_v: Q,
-    lam_u: f64,
-    lam_v: f64,
+    beam: gauss::Gauss,
     dir: V3,
+    /// Transverse frame of `beam`, carried along the ray: mirrored by
+    /// reflections, rotated by refractions, never turned onto an element.
     u: V3,
     v: V3,
     from: &'a str,
     port: &'a str,
 }
 
+/// A beam inside a lens group, in the group's X/Y frame at its entrance.
 struct GroupState {
-    q_u: Q,
-    q_v: Q,
+    beam: gauss::Gauss,
     surface: usize,
-    radius_u: f64,
-    radius_v: f64,
+    radius: [f64; 2],
 }
 
 struct Envelope<'a> {
@@ -1417,15 +1418,9 @@ pub(crate) fn gaussian_slit_transmission(w: f64, shift: f64, width: f64) -> f64 
     (0.5 * (erf_approx((half - shift) * scale) + erf_approx((half + shift) * scale))).clamp(0., 1.)
 }
 
-fn q_beam_f_number(q: Q, wavelength_mm: f64, index: f64) -> Option<f64> {
-    if !q.im.is_finite() || q.im <= 0. {
-        return None;
-    }
-    let waist = (wavelength_mm * q.im / (PI * index.abs())).sqrt();
-    if !waist.is_finite() || waist <= 0. {
-        return None;
-    }
-    let div = wavelength_mm / (PI * index.abs() * waist);
+/// f/# 1/(2 tan θ) of a far-field 1/e² half-angle θ.
+fn divergence_f_number(div: Option<f64>) -> Option<f64> {
+    let div = div?;
     if !div.is_finite() || div <= 1e-12 || div >= std::f64::consts::FRAC_PI_2 {
         return None;
     }
@@ -1444,54 +1439,56 @@ fn initial_transverse(dir: V3) -> (V3, V3) {
     (u, v)
 }
 
-/// `align_to_plane` result: the two q parameters and wavelengths carried onto
-/// the plane, its tangent and sagittal directions, and the beam radii along them.
-type PlaneBeam = (Q, Q, f64, f64, V3, V3, f64, f64);
-
-fn align_to_plane(
-    state: BeamState<'_>,
-    d_in: V3,
-    normal: V3,
-    n: f64,
-) -> Result<PlaneBeam, String> {
-    let u = relay::carry(state.dir, d_in, state.u);
-    let v = relay::carry(state.dir, d_in, state.v);
-    let wu = state.q_u.radius(state.lam_u, n)?;
-    let wv = state.q_v.radius(state.lam_v, n)?;
+/// Tangential and sagittal directions of a ray meeting a surface of `normal`;
+/// `fallback` at normal incidence, where the plane of incidence is undefined.
+fn plane_axes(d_in: V3, normal: V3, fallback: [V3; 2]) -> [V3; 2] {
     let k = bench::cross(d_in, normal);
-    if norm(k) > 1e-9 {
-        let s_in = unit(k).unwrap_or(v);
-        let t_in = unit(bench::cross(s_in, d_in)).unwrap_or(u);
-        let c = dot(u, t_in).abs().clamp(0., 1.);
-        let s = (1. - c * c).max(0.).sqrt();
-        let wt = (wu * c).hypot(wv * s);
-        let ws = (wu * s).hypot(wv * c);
-        if c >= s {
-            Ok((
-                state.q_u,
-                state.q_v,
-                state.lam_u,
-                state.lam_v,
-                t_in,
-                s_in,
-                wt,
-                ws,
-            ))
-        } else {
-            Ok((
-                state.q_v,
-                state.q_u,
-                state.lam_v,
-                state.lam_u,
-                t_in,
-                s_in,
-                wt,
-                ws,
-            ))
-        }
+    if norm(k) > 1e-9
+        && let Ok(s) = unit(k)
+        && let Ok(t) = unit(bench::cross(s, d_in))
+    {
+        [t, s]
     } else {
-        Ok((state.q_u, state.q_v, state.lam_u, state.lam_v, u, v, wu, wv))
+        fallback
     }
+}
+
+/// Orthonormal transverse directions from the components of `a` and `b`
+/// across ray direction `d`, in that order.
+fn transverse_axes(d: V3, a: V3, b: V3) -> Result<[V3; 2], String> {
+    let x = unit(sub(a, scale(d, dot(a, d))))?;
+    let y = unit(sub(sub(b, scale(d, dot(b, d))), scale(x, dot(b, x))))?;
+    Ok([x, y])
+}
+
+/// Re-orthonormalise a carried frame against drift, keeping v's side.
+fn orthonormal(d: V3, [u, v]: [V3; 2]) -> [V3; 2] {
+    let Ok(u) = unit(sub(u, scale(d, dot(u, d)))) else {
+        return [u, v];
+    };
+    let w = bench::cross(d, u);
+    [u, if dot(v, w) >= 0. { w } else { scale(w, -1.) }]
+}
+
+/// Carry a beam frame from `d` onto `next` across the turn at the segment's
+/// departure (see [`relay::turn`]).
+fn carry_frame(
+    bench: &Bench,
+    segment: &bench::Segment,
+    d: V3,
+    next: V3,
+    frame: [V3; 2],
+) -> [V3; 2] {
+    let carried = match segment.flight.as_ref() {
+        Some(flight) => relay::turn(bench, flight, d, next, frame).0,
+        None => frame.map(|x| relay::carry(d, next, x)),
+    };
+    orthonormal(next, carried)
+}
+
+/// Coordinates of `e` in `frame`.
+fn coords(frame: [V3; 2], e: V3) -> [f64; 2] {
+    [dot(e, frame[0]), dot(e, frame[1])]
 }
 
 fn compute_overlaps(hits: &[Clearance]) -> Vec<SurfaceOverlap> {
@@ -1618,10 +1615,13 @@ fn envelope<'a>(
         states.insert(
             vec![Port::new(&source.id, "out")],
             BeamState {
-                q_u,
-                q_v,
-                lam_u,
-                lam_v,
+                beam: gauss::Gauss::simple(
+                    [
+                        gauss::Cx::new(q_u.re, q_u.im),
+                        gauss::Cx::new(q_v.re, q_v.im),
+                    ],
+                    [lam_u, lam_v],
+                ),
                 dir,
                 u,
                 v,
@@ -1635,13 +1635,10 @@ fn envelope<'a>(
         let n = system.material_index("AIR", source.wavelength)?;
         let key = (segment.source.as_str(), segment.branch.as_str());
         let element = segment.element.as_deref().map(|id| elements[id]);
-        let mut q_to = None;
-        let mut q_to_uv = None;
-        let mut lam_uv = None;
+        let mut beam_to = None;
+        let mut frame_to = None;
         let (w_from, w_to, w_from_uv, w_to_uv) = match segment.status.as_str() {
             "group_surface" | "group_obstruction" => {
-                let lam_u = source.wavelength * 1e-6 * source.m2.unwrap_or(1.);
-                let lam_v = source.wavelength * 1e-6 * source.m2_v.or(source.m2).unwrap_or(1.);
                 let group = groups
                     .get_mut(&segment.beam)
                     .ok_or("Missing Gaussian lens group entry")?;
@@ -1649,31 +1646,29 @@ fn envelope<'a>(
                 let path_y = &matrices_y[&source.wavelength.to_bits()];
                 let (mx, ix) = path_x[group.surface - 1];
                 let (my, iy) = path_y[group.surface - 1];
-                let ((end_u, idx_u), (end_v, idx_v)) = if segment.status == "group_obstruction" {
+                let (end, [ix, iy]) = if segment.status == "group_obstruction" {
                     let dist = norm(sub(segment.to, segment.from));
                     (
-                        (group.q_u.transform(mx, n, ix).transfer(dist), ix),
-                        (group.q_v.transform(my, n, iy).transfer(dist), iy),
+                        group.beam.abcd([mx, my], n, [ix, iy])?.drift(dist),
+                        [ix, iy],
                     )
                 } else {
                     let (nx, ix2) = path_x[group.surface];
                     let (ny, iy2) = path_y[group.surface];
                     group.surface += 1;
-                    (
-                        (group.q_u.transform(nx, n, ix2), ix2),
-                        (group.q_v.transform(ny, n, iy2), iy2),
-                    )
+                    (group.beam.abcd([nx, ny], n, [ix2, iy2])?, [ix2, iy2])
                 };
-                let from_uv = [group.radius_u, group.radius_v];
-                let to_u = end_u.radius(lam_u, idx_u)?;
-                let to_v = end_v.radius(lam_v, idx_v)?;
-                group.radius_u = to_u;
-                group.radius_v = to_v;
+                let from_uv = group.radius;
+                let to_uv = [
+                    end.radius_along([1., 0.], ix)?,
+                    end.radius_along([0., 1.], iy)?,
+                ];
+                group.radius = to_uv;
                 (
                     from_uv[0].max(from_uv[1]),
-                    to_u.max(to_v),
+                    to_uv[0].max(to_uv[1]),
                     Some(from_uv),
-                    Some([to_u, to_v]),
+                    Some(to_uv),
                 )
             }
             "substrate" => {
@@ -1683,39 +1678,30 @@ fn envelope<'a>(
                     .get_mut(&segment.beam)
                     .ok_or("Missing Gaussian substrate branch")?;
                 let index = segment.flight.as_ref().map_or(n, |flight| flight.index);
-                let from_u = state.q_u.radius(state.lam_u, n)?;
-                let from_v = state.q_v.radius(state.lam_v, n)?;
+                let from_uv = state.beam.radii(n)?;
                 let step = sub(segment.to, segment.from);
                 let length = norm(step);
                 let b_s = length * n / index;
                 if let (Some(e), Ok(d_glass)) = (element, unit(step)) {
                     let normal = bench::rotate([1., 0., 0.], e.rotation());
-                    let (qt, qs, lt, ls, t_in, s_in, _, _) =
-                        align_to_plane(*state, d_glass, normal, n)?;
+                    let frame = carry_frame(bench, segment, state.dir, d_glass, [state.u, state.v]);
+                    let [t, s] = plane_axes(d_glass, normal, frame);
                     let cos_t = dot(d_glass, normal).abs().clamp(1e-6, 1.);
                     let sin_t = (1. - cos_t * cos_t).max(0.).sqrt();
                     let sin_i = (index / n) * sin_t;
                     let cos_i = (1. - sin_i * sin_i).max(1e-12).sqrt();
                     let b_t = b_s * (cos_i / cos_t).powi(2);
-                    state.q_u = qt.transfer(b_t);
-                    state.q_v = qs.transfer(b_s);
-                    state.lam_u = lt;
-                    state.lam_v = ls;
+                    state.beam = state.beam.propagate(gauss::Gauss::power(
+                        [coords(frame, t), coords(frame, s)],
+                        [b_t, b_s],
+                    ));
                     state.dir = d_glass;
-                    state.u = t_in;
-                    state.v = s_in;
+                    [state.u, state.v] = frame;
                 } else {
-                    state.q_u = state.q_u.transfer(b_s);
-                    state.q_v = state.q_v.transfer(b_s);
+                    state.beam = state.beam.drift(b_s);
                 }
-                let to_u = state.q_u.radius(state.lam_u, n)?;
-                let to_v = state.q_v.radius(state.lam_v, n)?;
-                (
-                    from_u.max(from_v),
-                    to_u.max(to_v),
-                    Some([from_u, from_v]),
-                    Some([to_u, to_v]),
-                )
+                let to_uv = state.beam.radii(n)?;
+                (from_uv[0], to_uv[0], Some(from_uv), Some(to_uv))
             }
             _ => {
                 let state = states
@@ -1724,21 +1710,18 @@ fn envelope<'a>(
                 let step = sub(segment.to, segment.from);
                 let length = norm(step);
                 let d_in = unit(step).unwrap_or(state.dir);
-                let from_u = state.q_u.radius(state.lam_u, n)?;
-                let from_v = state.q_v.radius(state.lam_v, n)?;
+                let from_uv = state.beam.radii(n)?;
+                let frame = carry_frame(bench, segment, state.dir, d_in, [state.u, state.v]);
                 let moved = BeamState {
-                    q_u: state.q_u.transfer(length),
-                    q_v: state.q_v.transfer(length),
+                    beam: state.beam.drift(length),
                     dir: d_in,
-                    u: relay::carry(state.dir, d_in, state.u),
-                    v: relay::carry(state.dir, d_in, state.v),
+                    u: frame[0],
+                    v: frame[1],
                     ..state
                 };
-                let to_u = moved.q_u.radius(moved.lam_u, n)?;
-                let to_v = moved.q_v.radius(moved.lam_v, n)?;
-                q_to = Some(moved.q_u);
-                q_to_uv = Some([moved.q_u, moved.q_v]);
-                lam_uv = Some([moved.lam_u, moved.lam_v]);
+                let to_uv = moved.beam.radii(n)?;
+                beam_to = Some(moved.beam);
+                frame_to = Some(frame);
                 if let Some(e) = element.filter(|_| {
                     matches!(
                         segment.status.as_str(),
@@ -1748,13 +1731,19 @@ fn envelope<'a>(
                     let normal = bench::rotate([1., 0., 0.], e.rotation());
                     let cos_i = dot(d_in, normal).abs().clamp(1e-6, 1.);
                     let incidence_deg = cos_i.acos().to_degrees();
-                    let (qt, qs, lt, ls, t_in, s_in, wt, ws) =
-                        align_to_plane(moved, d_in, normal, n)?;
-                    let fp_t = wt / cos_i;
-                    let fp_s = ws;
+                    let [t_in, s_in] = plane_axes(d_in, normal, frame);
+                    let (et, es) = (coords(frame, t_in), coords(frame, s_in));
+                    let wt = moved.beam.radius_along(et, n)?;
+                    let ws = moved.beam.radius_along(es, n)?;
                     let local_pos = bench::local(sub(segment.to, e.position), e.rotation());
                     let surf_t = unit(sub(t_in, scale(normal, dot(t_in, normal)))).unwrap_or(t_in);
                     let surf_s = s_in;
+                    let [fp_t, fp_s] = moved
+                        .beam
+                        .footprint(frame, [surf_t, surf_s], n)
+                        .unwrap_or([wt / cos_i, ws]);
+                    let local_y = bench::rotate([0., 1., 0.], e.rotation());
+                    let local_z = bench::rotate([0., 0., 1.], e.rotation());
                     let max_fp = fp_t.max(fp_s);
                     let ratio = e.aperture / max_fp;
                     out.hits.push(Clearance {
@@ -1791,7 +1780,10 @@ fn envelope<'a>(
                         })
                         .collect();
                     if e.acceptance_f_number.is_some() || !rect_regions.is_empty() {
-                        let beam_f = [q_beam_f_number(qt, lt, n), q_beam_f_number(qs, ls, n)];
+                        let beam_f = [
+                            divergence_f_number(moved.beam.divergence_along(et, n)),
+                            divergence_f_number(moved.beam.divergence_along(es, n)),
+                        ];
                         let cone_status = e.acceptance_f_number.map(|af| {
                             [
                                 super::gaussian::cone_comparison(beam_f[0], Some(af)),
@@ -1820,10 +1812,8 @@ fn envelope<'a>(
                                 basis,
                             });
                         } else {
-                            let local_y_world = bench::rotate([0., 1., 0.], e.rotation());
-                            let aligned = dot(surf_t, local_y_world).abs()
-                                >= dot(surf_s, local_y_world).abs();
-                            let (wy, wz) = if aligned { (fp_t, fp_s) } else { (fp_s, fp_t) };
+                            // Marginal footprint radii along the element's own y / z axes.
+                            let [wy, wz] = moved.beam.footprint(frame, [local_y, local_z], n)?;
                             for (port, center, size) in rect_regions {
                                 let shift_y = local_pos[1] - center[0];
                                 let shift_z = local_pos[2] - center[1];
@@ -1861,20 +1851,17 @@ fn envelope<'a>(
                         });
                     }
                     if segment.status == "hit" {
-                        let (next_u, next_v) = match e.kind {
+                        let next = match e.kind {
                             Kind::Lens => {
                                 let focal = e.effective_focal_length(system, source.wavelength)?;
-                                let mut m = Matrix::identity();
-                                m.refract(n / focal);
-                                (qt.transform(m, n, n), qs.transform(m, n, n))
+                                moved.beam.lens([1. / focal, 0., 1. / focal])?
                             }
                             Kind::CurvedMirror => {
                                 // Coddington tangential & sagittal effective focal lengths.
-                                let mut mt = Matrix::identity();
-                                mt.refract(n / (e.focal_length * cos_i));
-                                let mut ms = Matrix::identity();
-                                ms.refract(n / (e.focal_length / cos_i));
-                                (qt.transform(mt, n, n), qs.transform(ms, n, n))
+                                moved.beam.lens(gauss::Gauss::power(
+                                    [et, es],
+                                    [1. / (e.focal_length * cos_i), cos_i / e.focal_length],
+                                ))?
                             }
                             Kind::LensGroup => {
                                 let bits = source.wavelength.to_bits();
@@ -1914,82 +1901,63 @@ fn envelope<'a>(
                                                 .collect::<Result<_, _>>()?,
                                         ),
                                 };
+                                // The group's system X / Y are the element's local y / z,
+                                // projected onto the beam's transverse plane.
+                                let axes = transverse_axes(d_in, local_y, local_z)?;
+                                let entry = moved.beam.rotated(gauss::basis_change(axes, frame));
                                 groups.insert(
                                     segment.beam.clone(),
                                     GroupState {
-                                        q_u: qt,
-                                        q_v: qs,
+                                        beam: entry,
                                         surface: 1,
-                                        radius_u: wt,
-                                        radius_v: ws,
+                                        radius: [
+                                            entry.radius_along([1., 0.], n)?,
+                                            entry.radius_along([0., 1.], n)?,
+                                        ],
                                     },
                                 );
                                 let &(mx, ix) = path_x.last().unwrap();
                                 let &(my, iy) = path_y.last().unwrap();
-                                (qt.transform(mx, n, ix), qs.transform(my, n, iy))
+                                entry
+                                    .abcd([mx, my], n, [ix, iy])?
+                                    .rotated(gauss::basis_change(frame, axes))
                             }
-                            _ => (qt, qs),
+                            _ => moved.beam,
                         };
                         for port in e.ports().into_iter().filter(|_| e.regions.is_empty()) {
                             states.insert(
                                 next_beam(&segment.beam, &e.id, port),
                                 BeamState {
-                                    q_u: next_u,
-                                    q_v: next_v,
-                                    lam_u: lt,
-                                    lam_v: ls,
-                                    dir: d_in,
-                                    u: t_in,
-                                    v: s_in,
+                                    beam: next,
                                     from: &e.id,
                                     port,
+                                    ..moved
                                 },
                             );
                         }
                     }
-                    // Region truncation: clamp each axis independently to region half-width/radius.
+                    // Region truncation: clamp the footprint marginals in the surface plane.
                     for region in &e.regions {
-                        let (a_t, a_s) = match region.shape {
-                            bench::RegionShape::Circle { radius, .. } => (radius, radius),
-                            bench::RegionShape::Rect { size, .. } => (size[0] / 2., size[1] / 2.),
-                        };
-                        let clamp_axis = |q: Q, w: f64, a: f64, lam: f64| {
-                            if w <= a {
-                                q
-                            } else {
-                                let qnorm = q.re * q.re + q.im * q.im;
-                                let (inv_re, inv_im) = (q.re / qnorm, -lam / (PI * n * a * a));
-                                let inorm = inv_re * inv_re + inv_im * inv_im;
-                                Q {
-                                    re: inv_re / inorm,
-                                    im: -inv_im / inorm,
-                                }
+                        let (axes, a) = match region.shape {
+                            bench::RegionShape::Circle { radius, .. } => {
+                                ([surf_t, surf_s], [radius, radius])
+                            }
+                            bench::RegionShape::Rect { size, .. } => {
+                                ([local_y, local_z], [size[0] / 2., size[1] / 2.])
                             }
                         };
-                        let q_out_u = clamp_axis(qt, wt, a_t, lt);
-                        let q_out_v = clamp_axis(qs, ws, a_s, ls);
                         states.insert(
                             next_beam(&segment.beam, &e.id, &region.port),
                             BeamState {
-                                q_u: q_out_u,
-                                q_v: q_out_v,
-                                lam_u: lt,
-                                lam_v: ls,
-                                dir: d_in,
-                                u: t_in,
-                                v: s_in,
+                                beam: moved.beam.clamp(frame, axes, a, n)?,
                                 from: &e.id,
                                 port: &region.port,
+                                ..moved
                             },
                         );
                     }
                 }
-                (
-                    from_u.max(from_v),
-                    to_u.max(to_v),
-                    Some([from_u, from_v]),
-                    Some([to_u, to_v]),
-                )
+                (from_uv[0], to_uv[0], Some(from_uv), Some(to_uv))
             }
         };
         out.segments.push(EnvelopeSegment {
@@ -2001,9 +1969,8 @@ fn envelope<'a>(
             w_to_uv,
             branch: key.1.to_owned(),
             source: key.0.to_owned(),
-            q_to,
-            q_to_uv,
-            lam_uv,
+            beam_to,
+            frame_to,
             element_id: segment.element.clone(),
         });
     }
@@ -2108,7 +2075,7 @@ pub(crate) fn solve_lens(
         .iter()
         .filter(|seg| {
             seg.element_id.as_deref() == Some(req.lens_id.as_str())
-                && seg.q_to_uv.is_some()
+                && seg.beam_to.is_some()
                 && req
                     .branch
                     .as_deref()
@@ -2134,15 +2101,39 @@ pub(crate) fn solve_lens(
         .find(|s| s.id == seg.source)
         .ok_or_else(|| format!("Unknown source {}", seg.source))?;
     let n = system.material_index("AIR", source.wavelength)?;
-    let [q_t_at, q_s_at] = seg.q_to_uv.ok_or("Missing Gaussian state at lens")?;
-    let [lam_t, lam_s] = seg.lam_uv.ok_or("Missing Gaussian wavelengths")?;
+    let (Some(beam_at), Some(frame)) = (seg.beam_to, seg.frame_to) else {
+        return Err("Missing Gaussian state at lens".into());
+    };
     let step = sub(seg.to, seg.from);
     let d_cur = norm(step);
     let d_in = unit(step)?;
-    let q0_t = q_t_at.transfer(-d_cur);
-    let q0_s = q_s_at.transfer(-d_cur);
-
     let normal = bench::rotate([1., 0., 0.], elem.rotation());
+    // Solve along the incidence plane's tangential / sagittal axes; a lens has
+    // no preferred axes, so an astigmatic beam rotated off them is solved
+    // along its own principal axes, the first nearer tangential.
+    let incidence = beam_at
+        .drift(-d_cur)
+        .rotated(gauss::basis_change(plane_axes(d_in, normal, frame), frame));
+    let simple = incidence.on_axes([[1., 0.], [0., 1.]]).or_else(|| {
+        matches!(elem.kind, Kind::Lens)
+            .then(|| incidence.on_axes(incidence.principal()))
+            .flatten()
+    });
+    let Some(([q0_t, q0_s], [lam_t, lam_s])) = simple else {
+        return Err(format!(
+            "The Gaussian beam reaching {} is generally astigmatic; its position cannot be solved per axis",
+            req.lens_id
+        ));
+    };
+    let q0_t = Q {
+        re: q0_t.re,
+        im: q0_t.im,
+    };
+    let q0_s = Q {
+        re: q0_s.re,
+        im: q0_s.im,
+    };
+
     let cos_i = dot(d_in, normal).abs().clamp(1e-6, 1.);
     let (f_t, f_s) = match elem.kind {
         Kind::Lens => {
@@ -2468,9 +2459,7 @@ pub(crate) fn wavelength_sweep(
     };
     let _ = eval_at;
 
-    let sample_at = |w_nm: f64,
-                     target_hint: Option<&str>|
-     -> Result<SweepSample, String> {
+    let sample_at = |w_nm: f64, target_hint: Option<&str>| -> Result<SweepSample, String> {
         let mut b = base.clone();
         b.sources[src_idx].wavelength = w_nm;
         let trace = b.trace_resolved(system)?;
@@ -11219,6 +11208,118 @@ mod tests {
             overlaps[0]["first_covers_second"].as_bool().unwrap()
                 || overlaps[0]["second_covers_first"].as_bool().unwrap()
         );
+    }
+
+    /// An elliptical source (1 mm × 0.4 mm along world y / z) along +x, folded
+    /// at 45° by a mirror whose plane of incidence sits 40° off the beam's axes.
+    fn skewed_fold(kind: Kind) -> (Bench, V3, V3) {
+        let mut b = bench::example();
+        b.elements.clear();
+        b.connections.clear();
+        b.sources[0].position = [100., 200., 75.];
+        b.sources[0].direction = [1., 0., 0.];
+        b.sources[0].waist = Some(1.0);
+        b.sources[0].waist_v = Some(0.4);
+        b.sources[0].waist_offset = Some(-50.);
+        b.sources[0].wavelength = 1064.;
+        let (s, c) = 40f64.to_radians().sin_cos();
+        let normal = scale([-1., c, s], std::f64::consts::FRAC_1_SQRT_2);
+        let out = [0., c, s];
+        let mut m = mount_element("M1", MIRROR, [300., 200., 75.], normal);
+        m.kind = kind;
+        m.focal_length = 150.;
+        let at = add([300., 200., 75.], scale(out, 100.));
+        b.elements.push(m);
+        b.elements
+            .push(mount_element("D1", DETECTOR, at, scale(out, -1.)));
+        for (from, port, to) in [("S1", "out", "M1"), ("M1", "reflected", "D1")] {
+            b.connections.push(Connection {
+                from: from.into(),
+                port: port.into(),
+                to: to.into(),
+            });
+        }
+        (b, normal, out)
+    }
+
+    /// The Gaussian state on the segment arriving at `id`.
+    fn beam_into(b: &Bench, system: &System, id: &str) -> (gauss::Gauss, [V3; 2]) {
+        let trace = center_trace(b, system).unwrap();
+        let env = envelope(b, system, &trace).unwrap();
+        let seg = env
+            .segments
+            .iter()
+            .find(|s| s.element_id.as_deref() == Some(id))
+            .unwrap();
+        (seg.beam_to.unwrap(), seg.frame_to.unwrap())
+    }
+
+    fn assert_same_beam(a: gauss::Gauss, b: gauss::Gauss, n: f64) {
+        let (ea, eb) = (a.exponent(n).unwrap(), b.exponent(n).unwrap());
+        let scale = ea.iter().map(|c| c.re.hypot(c.im)).fold(0., f64::max);
+        for (x, y) in ea.iter().zip(&eb) {
+            assert!(
+                (x.re - y.re).hypot(x.im - y.im) < 1e-9 * scale,
+                "{ea:?} vs {eb:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn skewed_elliptical_beam_keeps_its_orientation_through_folds() {
+        let mut system = System::default();
+        system.update().unwrap();
+        let n = system.material_index("AIR", 1064.).unwrap();
+        let mirror = |x: V3, normal: V3| sub(x, scale(normal, 2. * dot(x, normal)));
+        // Unfolded control: the same source flying the same 300 mm.
+        let (mut straight, normal, _) = skewed_fold(Kind::Mirror);
+        straight.elements = vec![mount_element(
+            "D1",
+            DETECTOR,
+            [400., 200., 75.],
+            [-1., 0., 0.],
+        )];
+        straight.connections = vec![Connection {
+            from: "S1".into(),
+            port: "out".into(),
+            to: "D1".into(),
+        }];
+        let (control, control_frame) = beam_into(&straight, &system, "D1");
+        let world = [[0., 1., 0.], [0., 0., 1.]];
+        let control = control.rotated(gauss::basis_change(world, control_frame));
+
+        // A flat fold is an isometry: in the mirrored world axes the beam is
+        // the unfolded one, ellipse 40° off the plane of incidence and all.
+        let (flat, _, _) = skewed_fold(Kind::Mirror);
+        let (folded, frame) = beam_into(&flat, &system, "D1");
+        let mirrored = world.map(|x| mirror(x, normal));
+        let folded = folded.rotated(gauss::basis_change(mirrored, frame));
+        assert_same_beam(folded, control, n);
+        let [major, minor] = folded.radii(n).unwrap();
+        assert!(major / minor > 2., "{major} / {minor}");
+        // Snapping to the incidence plane would lose the ellipse's tilt.
+        let t = plane_axes([1., 0., 0.], normal, world)[0];
+        let along_t = folded.radius_along(coords(mirrored, mirror(t, normal)), n);
+        assert!((along_t.unwrap() - major).abs() > 0.05 * major);
+
+        // A curved fold applies its Coddington powers along t / s of the
+        // incoming beam, then mirrors.
+        let (curved, normal, _) = skewed_fold(Kind::CurvedMirror);
+        let (folded, frame) = beam_into(&curved, &system, "D1");
+        let folded = folded.rotated(gauss::basis_change(world.map(|x| mirror(x, normal)), frame));
+        let [t, s] = plane_axes([1., 0., 0.], normal, world);
+        let cos_i = std::f64::consts::FRAC_1_SQRT_2;
+        let expected = control
+            .drift(-100.)
+            .lens(gauss::Gauss::power(
+                [coords(world, t), coords(world, s)],
+                [1. / (150. * cos_i), cos_i / 150.],
+            ))
+            .unwrap()
+            .drift(100.);
+        assert_same_beam(folded, expected, n);
+        // Generally astigmatic: no frame diagonalises it.
+        assert!(folded.on_axes(folded.principal()).is_none());
     }
 
     #[test]

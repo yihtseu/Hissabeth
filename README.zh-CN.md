@@ -60,7 +60,7 @@
   以及蓝图 / SOP / DXF / STL / BOM 导出。
 - **桌面工作区与格式交换** — 草稿式编辑（`Ctrl+S` 应用）、当前修订分析、多项目管理、
   工作区撤销/重做与光学差异对比、中英双语界面，以及通过 **文件 → 导入 / 导出** 交换
-  Hissabeth 原生 JSON、ZMX 与 Geopter JSON。
+  Hissabeth 原生 JSON 与 ZMX。
 - **AI 智能体与 MCP** — 应用内集成 Codex 与 Claude Code 对话，通过带修订检查的代理服务接入外部
   MCP 客户端（支持 `op_id` 幂等重放与结果新鲜度校验），并支持应用内按需安装的 ChatGPT
   登录用于纯文本对话。
@@ -204,9 +204,8 @@ bun run build
 ### 光学参考验证（Oracle 语料库）
 
 [Oracle 语料库](src-tauri/tests/oracle/cases) 目前在 Rust 进程内和
-`hissabeth --engine --run` 下通过 **66/70 项检查（14 个用例）**，其中 4 项 Geopter
-光瞳对比为预期失败（`xfail`）。语料库覆盖解析薄/厚透镜、胶合双合透镜、反射镜、
-Mach-Zehnder 条纹与 Hong-Ou-Mandel 干涉仪实验台、冻结的 Geopter C++ 快照，以及
+`hissabeth --engine --run` 下通过 **38/38 项检查（10 个用例）**。语料库覆盖解析薄/厚透镜、胶合双合透镜、反射镜、
+Mach-Zehnder 条纹与 Hong-Ou-Mandel 干涉仪实验台，以及
 [Kingslake & Johnson §2.5](https://www.sciencedirect.com/science/article/pii/B9780123743015000061)
 与
 [Sasián 的 Cooke 三片镜讲义](https://wp.optics.arizona.edu/jsasian/wp-content/uploads/sites/33/2016/03/L20_OPTI517_Cooke_triplet.pdf)
@@ -215,26 +214,18 @@ Mach-Zehnder 条纹与 Hong-Ou-Mandel 干涉仪实验台、冻结的 Geopter C++
 <details>
 <summary><b>本地运行 Oracle 语料库与用例格式</b></summary>
 
-若本地尚未拉取 `reference/upstream`，先获取固定提交的处方与 AGF 数据：
-
-```sh
-git clone --filter=blob:none --no-checkout https://github.com/heterophyllus/Geopter reference/upstream
-git -C reference/upstream sparse-checkout set example data/AGF
-git -C reference/upstream checkout --detach 0edfbf52fcf0e3fc660e5ae33c354fd7a6be80d7
-```
-
-进程内运行，或使用第二条命令同时验证无界面 CLI 路径：
+每个用例自成一体，无需外部检出。进程内运行，或使用第二条命令同时验证无界面 CLI 路径：
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test oracle
 cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --test oracle oracle_ -- --include-ignored --nocapture
 ```
 
-每个用例支持内联原生 `prescription.system` 或相对于 `reference/upstream` 的 Geopter
-`prescription.file`。检查项沿用对应工具的参数（`geometric_mtf` 额外接受单位为
+每个用例给出内联原生 `prescription.system`；公开的模型玻璃处方使用其参考条件
+20 °C 与 101325 Pa。检查项沿用对应工具的参数（`geometric_mtf` 额外接受单位为
 cycles/mm 的 `frequency`）。`exact` 直接比较计数与字符串；`tight` 默认
 `abs = 1e-12, rel = 1e-9`；`loose` 默认 `abs = 1e-6, rel = 1e-3`，数值限值为
-`max(abs, rel * |expected|)` 并支持单项覆写。非预期失败以及 `xfail` 项的非预期通过均会使测试失败。
+`max(abs, rel * |expected|)` 并支持单项覆写。任一检查失败都会使测试失败。
 
 </details>
 

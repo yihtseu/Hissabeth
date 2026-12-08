@@ -164,7 +164,8 @@ try {
     const existing = await optical('system_get');
     await optical('project_new', { revision: existing.revision });
     const blank = await optical('system_get');
-    await optical('project_import', { format: 'geopter', text: await readFile(resolve(root, 'reference/upstream/example/book/kingslake_doublet.json'), 'utf8'), revision: blank.revision });
+    const doublet = JSON.parse(await readFile(resolve(root, 'src-tauri/tests/oracle/cases/literature-kingslake-doublet.json'), 'utf8')).prescription.system;
+    await optical('project_import', { format: 'hissabeth', text: JSON.stringify(doublet), revision: blank.revision });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });

@@ -163,7 +163,7 @@ impl Profile<'_> {
             dz += a * power as f64 * r.powi(power - 1);
             d2z += a * (power * (power - 1)) as f64 * r.powi(power - 2);
         }
-        // Geopter's odd profile includes every radial power beginning with r^3.
+        // The odd profile includes every radial power beginning with r^3.
         for (i, a) in self.odd.iter().enumerate() {
             let power = 3 + i as i32;
             z += a * r.powi(power);
@@ -531,8 +531,8 @@ impl Profile<'_> {
                 distance,
             });
         }
-        // Work near the axial vertex, following Geopter's perpendicular-foot
-        // construction, so a distant source does not square its axial gap.
+        // Work near the axial vertex from the perpendicular foot of the ray,
+        // so a distant source does not square its axial gap.
         let origin_distance = -dot(relative, v) / dot(v, v);
         let relative = add(relative, scale(v, origin_distance));
         let plane = if v[2].abs() > TOLERANCES.sequential.axial_zero {

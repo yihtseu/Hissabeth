@@ -1271,24 +1271,6 @@ export default {
         created:
             'Created a blank system; the saved system was replaced. Name it and set its metadata under Prescription.',
         createFailed: 'Creating a blank system failed; see the error banner above.',
-        geopter: {
-            builtIn:
-                '{where} is FUSED_SILICA, a built-in material that cannot be stored in a Geopter project. Use the {app} project format.',
-            builtInObject: 'Object material',
-            builtInSurface: 'Surface {n} material',
-            nonRefract:
-                'Geopter supports refracting surfaces only: set surface {n} to refract, or use the {app} project format.',
-            mixedAsphere:
-                'Geopter cannot store both even and odd asphere coefficients on one surface: clear one list on {where}, or use the {app} project format.',
-            whereSurface: 'surface {n}',
-            whereObject: 'the object surface',
-            whereImage: 'the image surface',
-            tooManyTerms:
-                '{where} has more than 10 {kind} asphere coefficients; Geopter stores at most 10. Remove the higher terms, or use the {app} project format.',
-            whereProfileSurface: 'Surface {n}',
-            kindEven: 'even',
-            kindOdd: 'odd',
-        },
         zmx: {
             bench: 'ZMX cannot store the free-space bench. Use the {app} project format.',
             imageNa:
@@ -1537,8 +1519,6 @@ export default {
             '(not field-local) · common physical frequencies in',
         imageOriginWeightedCentroid: 'Image origin (weighted centroid)',
         newSystem: 'New system:',
-        geopterFilesKeepTheObjectMediumEndpointLabelsEndpointProfilesAndAperturesAndFieldAndW:
-            'Geopter files keep the object medium, endpoint labels, endpoint profiles and apertures, and field and wavelength colors, but need a finite object distance, the Reference entrance pupil ray mapping and the standard environment, and cannot store gap solves or custom catalogs. Use the Hissabeth project format to keep those.',
         downloadWillBeNamed: 'Download will be named',
         assembledFromTheSavedSystemRevision: 'Assembled from the saved system · revision',
         resultsUseTheSavedSystemRevision: 'Results use the saved system (revision',
@@ -1684,8 +1664,6 @@ export default {
         m61: 'Surface count must be 1–128.',
         m60: 'Note is longer than 100,000 characters.',
         m59: 'Name is longer than 256 characters.',
-        m2: 'An object at infinity cannot clip rays: turn off Object surface clip rays.',
-        m1: 'An object at infinity needs a planar object surface (radius 0 and no nonzero asphere coefficients).',
     },
     descriptions: {
         samplingGrid: 'grid {count} points across the pupil diameter',
@@ -1824,11 +1802,6 @@ export default {
     },
     remaining: {
         m0: 'Hissabeth project',
-        m1: 'Geopter always uses the reference entrance pupil mapping. Apply “Reference entrance pupil” as the pupil ray mapping, or export the Hissabeth project format.',
-        m2: 'Geopter needs a finite object distance. Use the Hissabeth project format for an object at infinity.',
-        m3: 'Geopter cannot store custom glass catalogs. Use the Hissabeth project format.',
-        m4: 'Geopter needs the standard environment: set temperature to 25 °C and pressure to 101325 Pa, or use the Hissabeth project format.',
-        m5: 'Geopter does not store gap solves. Use the Hissabeth project format.',
         m6: 'Polychromatic spot',
         m9: 'Search results',
         m10: 'n before',
@@ -1841,10 +1814,6 @@ export default {
     },
     workbench: {
         m0: 'Enter or load project text before restoring.',
-        m1: 'The last change was saved, but the view has not refreshed yet. Wait for it to reconnect before running another operation.',
-        m2: 'The system changed elsewhere. Discard the draft and reload before running this operation.',
-        m3: 'Apply or revert draft changes before running this operation.',
-        m4: 'Launch the desktop app to connect to the Rust optical engine.',
     },
     nav: {
         inspect: 'Inspect',

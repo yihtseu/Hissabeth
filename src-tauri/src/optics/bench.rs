@@ -13,13 +13,14 @@ use std::{
 #[path = "bench_paths.rs"]
 mod paths;
 pub(super) use paths::BranchPath;
+pub(crate) use paths::Flight;
 pub(super) use paths::NominalPaths;
 pub(crate) use paths::PathBreak;
 pub use paths::{
     Assertion, AssertionKind, AssertionUnit, Branch, BranchReport, BranchStyle, DispersionQuantity,
     GlassPass, Port, Relay, RelayCheck, RelayCheckKind,
 };
-use paths::{Departure, Flight, PathIndex};
+use paths::{Departure, PathIndex};
 
 #[derive(schemars::JsonSchema, Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

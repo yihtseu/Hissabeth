@@ -1230,10 +1230,7 @@ mod tests {
         let export = e
             .call("project_export", json!({"format":"hissabeth"}))
             .unwrap();
-        assert!(
-            e.call("project_export", json!({"format":"geopter"}))
-                .is_err()
-        );
+        assert!(e.call("project_export", json!({"format":"zmx"})).is_err());
         let path = e.path.clone();
         drop(e);
         let mut reopened = Engine::open(path).unwrap();
@@ -1799,7 +1796,7 @@ mod tests {
         .unwrap();
         assert_eq!(e.system.surfaces[1].thickness, 17.);
         assert!(
-            e.call("project_export", json!({"format":"geopter"}))
+            e.call("project_export", json!({"format":"zmx"}))
                 .unwrap_err()
                 .contains("solve relationships")
         );
@@ -1967,10 +1964,6 @@ mod tests {
         missing.as_object_mut().unwrap().remove("pupil_mapping");
         assert!(
             e.call("system_set", json!({"system":missing,"revision":current}))
-                .is_err()
-        );
-        assert!(
-            e.call("project_export", json!({"format":"geopter"}))
                 .is_err()
         );
         for (name, args) in [

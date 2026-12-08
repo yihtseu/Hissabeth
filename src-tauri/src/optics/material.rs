@@ -181,20 +181,32 @@ impl Glass {
     /// enclosure must lie in the glass's range.
     pub fn index_real<T: Real>(&self, nm: T, environment: Option<(f64, f64)>) -> Result<T, String> {
         let l = nm / 1000.;
-        if let Some([lo, hi]) = self.wavelength_range
-            && (nm.lo() / 1000. < lo || nm.hi() / 1000. > hi)
-        {
-            return Err(format!(
+        // The catalog range and the dispersion formula share the reference-air
+        // wavelength coordinate, so check the range after converting to it. The
+        // conversion is monotonic, so the bounds are converted as points: an
+        // interval enclosure of the converted band would be widened by
+        // dependency and rounding. The slack keeps an exact catalog endpoint
+        // such as Iv::cst(300.) in range despite rounding of nm / 1000.
+        const SLACK: f64 = 1e-12;
+        let in_range = |[l_lo, l_hi]: [f64; 2]| match self.wavelength_range {
+            Some([lo, hi]) if l_lo < lo * (1. - SLACK) || l_hi > hi * (1. + SLACK) => Err(format!(
                 "{} wavelength range is {}–{} nm",
                 self.key(),
                 lo * 1000.,
                 hi * 1000.
-            ));
-        }
+            )),
+            _ => Ok(()),
+        };
+        let bounds = [nm.lo() / 1000., nm.hi() / 1000.];
         let Some((temperature, pressure)) = environment else {
+            in_range(bounds)?;
             return dispersion_real(self.formula, &self.coefficients, l);
         };
         let tref = self.thermal.map(|t| t[6]).unwrap_or(20.);
+        let relative = |l: f64| -> Result<f64, String> {
+            Ok(l * air_index_real(l, temperature, pressure)? / air_index_real(l, tref, 101325.)?)
+        };
+        in_range([relative(bounds[0])?, relative(bounds[1])?])?;
         let air = air_index_real(l, temperature, pressure)?;
         let relative_l = l * air / air_index_real(l, tref, 101325.)?;
         let n = dispersion_real(self.formula, &self.coefficients, relative_l)?;
@@ -549,11 +561,19 @@ pub fn refractive_index_real<T: Real>(
         return Ok(T::cst(1.));
     }
     if let Some((n, v)) = name.split_once(':') {
-        return buchdahl_real(
-            n.parse().map_err(|_| "Invalid model index")?,
-            v.parse().map_err(|_| "Invalid model Abbe number")?,
-            nm,
-        );
+        let nd = n.parse().map_err(|_| "Invalid model index")?;
+        let vd = v.parse().map_err(|_| "Invalid model Abbe number")?;
+        // A model glass is relative to air at 20 °C and 1 atm. It has no
+        // thermal coefficients, so only the surrounding air is renormalized.
+        let Some((temperature, pressure)) = environment else {
+            return buchdahl_real(nd, vd, nm);
+        };
+        let l = nm / 1000.;
+        let relative_l =
+            l * air_index_real(l, temperature, pressure)? / air_index_real(l, 20., 101325.)?;
+        let n = buchdahl_real(nd, vd, relative_l * 1000.)?;
+        return Ok(n * air_index_real(relative_l, 20., 101325.)?
+            / air_index_real(relative_l, temperature, pressure)?);
     }
     if name == "FUSED_SILICA" {
         return dispersion_real(
@@ -658,5 +678,62 @@ mod tests {
         let n = g.index(D_LINE, Some((20., 101325.))).unwrap();
         assert!((n - g.index(D_LINE, None).unwrap()).abs() < 1e-12);
         assert!((g.index(D_LINE, Some((80., 101325.))).unwrap() - n).abs() > 1e-7);
+    }
+    #[test]
+    fn model_glass_is_renormalized_to_the_surrounding_air() {
+        let model = "1.5168:64.17";
+        let standard = refractive_index(model, D_LINE, None).unwrap();
+        let same = refractive_index(model, D_LINE, Some((20., 101325.))).unwrap();
+        assert!((same - standard).abs() < 1e-14);
+        // In vacuum the relative index rises by the reference air index.
+        let vacuum = refractive_index(model, D_LINE, Some((20., 0.))).unwrap();
+        let air = air_index(D_LINE / 1000., 20., 101325.).unwrap();
+        let expected = refractive_index(model, D_LINE / air, None).unwrap()
+            * air_index(D_LINE / air / 1000., 20., 101325.).unwrap();
+        assert!((vacuum - expected).abs() < 1e-12);
+        assert!((vacuum - 1.51722).abs() < 2e-5);
+        // The guide quotes the shift at the 25 °C project default.
+        let default = refractive_index(model, D_LINE, Some((25., 101325.))).unwrap();
+        assert!(
+            (default - standard - 7e-6).abs() < 1e-6,
+            "{}",
+            default - standard
+        );
+    }
+    #[test]
+    fn catalog_range_is_checked_in_reference_air_wavelength() {
+        let g = find("N-BK7_SCHOTT").unwrap();
+        let lo = g.wavelength_range.unwrap()[0];
+        let environment = (30., 202650.);
+        let ratio = air_index(lo, environment.0, environment.1).unwrap()
+            / air_index(lo, g.thermal.unwrap()[6], 101325.).unwrap();
+        // Just inside the range after conversion, though outside before it.
+        let inside = lo * 1000. / ratio * (1. + 1e-7);
+        assert!(inside < lo * 1000.);
+        assert!(g.index(inside, Some(environment)).is_ok());
+        assert!(g.index(inside, None).is_err());
+        let outside = lo * 1000. / ratio * (1. - 1e-6);
+        assert!(g.index(outside, Some(environment)).is_err());
+        // In vacuum the reference-air wavelength is shorter: an input inside
+        // the range before conversion falls outside after it.
+        let vacuum = (g.thermal.unwrap()[6], 0.);
+        let above = lo * 1000. * (1. + 1e-6);
+        assert!(g.index(above, None).is_ok());
+        assert!(g.index(above, Some(vacuum)).is_err());
+    }
+    #[test]
+    fn exact_catalog_endpoints_survive_interval_rounding() {
+        use super::super::interval::Iv;
+        let g = find("N-BK7_SCHOTT").unwrap();
+        let [lo, hi] = g.wavelength_range.unwrap();
+        let reference = Some((g.thermal.unwrap()[6], 101325.));
+        for nm in [lo * 1000., hi * 1000.] {
+            assert!(g.index_real(Iv::cst(nm), None).is_ok(), "{nm}");
+            assert!(g.index_real(Iv::cst(nm), reference).is_ok(), "{nm}");
+        }
+        assert!(
+            g.index_real(Iv::new(lo * 1000., hi * 1000.), reference)
+                .is_ok()
+        );
     }
 }

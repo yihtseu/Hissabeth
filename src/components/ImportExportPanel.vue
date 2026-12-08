@@ -27,7 +27,6 @@ const FORMATS: { id: ImportFormat; label: string }[] = [
             return tr('remaining.m0');
         },
     },
-    { id: 'geopter', label: 'Geopter' },
     { id: 'zmx', label: 'ZMX (Zemax)' },
 ];
 
@@ -60,63 +59,7 @@ let openedRevision = 0;
 
 const locked = computed(() => props.busy || importing.value || creating.value);
 
-/** Stored conditions the Geopter format cannot hold; the engine still reports anything else it cannot represent. */
 const app = 'Hissabeth';
-const builtIn = (where: string): string => tr('ie.geopter.builtIn', { where, app });
-const geopterBlock = computed(() => {
-    const sys = props.system;
-    if (sys.pupil_mapping === 'real_stop') return tr('remaining.m1');
-    if (sys.object_distance === null) return tr('remaining.m2');
-    if (sys.custom_glasses.length > 0) return tr('remaining.m3');
-    if (sys.object_material === 'FUSED_SILICA') return builtIn(tr('ie.geopter.builtInObject'));
-    const silica = sys.surfaces.findIndex((x) => x.material === 'FUSED_SILICA');
-    if (silica >= 0) return builtIn(tr('ie.geopter.builtInSurface', { n: silica + 1 }));
-    if (sys.temperature !== 25 || sys.pressure !== 101325) return tr('remaining.m4');
-    const nonRefract = sys.surfaces.findIndex((x) => x.interaction !== 'refract');
-    if (nonRefract >= 0) return tr('ie.geopter.nonRefract', { n: nonRefract + 1, app });
-    const mixed = sys.surfaces.findIndex((x) => x.even.length > 0 && x.odd.length > 0);
-    if (mixed >= 0)
-        return tr('ie.geopter.mixedAsphere', {
-            where: tr('ie.geopter.whereSurface', { n: mixed + 1 }),
-            app,
-        });
-    for (const [where, e] of [
-        ['ie.geopter.whereObject', sys.object_surface],
-        ['ie.geopter.whereImage', sys.image_surface],
-    ] as const)
-        if (e.even.length > 0 && e.odd.length > 0)
-            return tr('ie.geopter.mixedAsphere', { where: tr(where), app });
-    // Geopter stores exactly ten even or odd coefficients per profile; shorter lists are padded with zeros on export.
-    const profiles = [
-        {
-            get where() {
-                return tr('layout.objectDefault');
-            },
-            e: sys.object_surface,
-        },
-        ...sys.surfaces.map((x, i) => ({
-            get where() {
-                return tr('ie.geopter.whereProfileSurface', { n: i + 1 });
-            },
-            e: x,
-        })),
-        {
-            get where() {
-                return tr('layout.imageDefault');
-            },
-            e: sys.image_surface,
-        },
-    ];
-    for (const { where, e } of profiles)
-        if (e.even.length > 10 || e.odd.length > 10)
-            return tr('ie.geopter.tooManyTerms', {
-                where,
-                kind: tr(e.even.length > 10 ? 'ie.geopter.kindEven' : 'ie.geopter.kindOdd'),
-                app,
-            });
-    if (sys.surfaces.some((x) => x.gap_solve.kind !== 'fixed')) return tr('remaining.m5');
-    return '';
-});
 const zmxBlock = computed(() => {
     const sys = props.system;
     if (sys.bench) return tr('ie.zmx.bench', { app });
@@ -137,13 +80,7 @@ const zmxBlock = computed(() => {
     return '';
 });
 const exportBlock = computed(() =>
-    !props.online
-        ? tr('common.offline')
-        : format.value === 'geopter'
-          ? geopterBlock.value
-          : format.value === 'zmx'
-            ? zmxBlock.value
-            : '',
+    !props.online ? tr('common.offline') : format.value === 'zmx' ? zmxBlock.value : '',
 );
 const stateBlock = computed(() =>
     !props.online
@@ -716,20 +653,10 @@ defineExpose({ openNew });
                     {{ tr('ie.import') }}
                 </button>
             </div>
-            <p v-if="format === 'geopter'" class="note">
-                {{
-                    tr(
-                        'fragments.geopterFilesKeepTheObjectMediumEndpointLabelsEndpointProfilesAndAperturesAndFieldAndW',
-                    )
-                }}
-            </p>
             <p v-if="format === 'zmx'" class="note">
                 {{ tr('ie.zmxNote') }}
             </p>
-            <p
-                v-if="(format === 'geopter' || format === 'zmx') && online && exportBlock"
-                class="note"
-            >
+            <p v-if="format === 'zmx' && online && exportBlock" class="note">
                 {{ exportBlock }}
             </p>
             <p v-if="importBlock" class="note">{{ importBlock }}</p>

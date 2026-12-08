@@ -15,11 +15,6 @@
 用 `project_save_as` 或 **保存** 写入。智能体需要查看或转换项目时，用
 `project_export` 导出文本。
 
-## Geopter JSON
-
-Geopter JSON 是序列交换格式。Hissabeth 可以导入和导出符合共同表示的系统。没有
-Geopter 对应功能的内容不会被悄悄近似。
-
 ## ZMX
 
 ZMX 交换覆盖 Zemax OpticStudio 序列文件的一个明确子集：

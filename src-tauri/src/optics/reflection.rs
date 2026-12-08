@@ -295,16 +295,6 @@ fn reflection_na_pupils_use_physical_index_and_signed_edge_targets_resolve() {
     };
     let (solved, _) = solve::apply(&s, 0, definition).unwrap();
     close(solved.surfaces[0].thickness, -60. - 9. / 200., 1e-10);
-    let mut exportable = solved;
-    exportable.surfaces[0].gap_solve = solve::GapSolve::Fixed {};
-    exportable.pupil_mapping = PupilMapping::ReferenceEntrancePupil;
-    exportable.object_distance = Some(300.);
-    exportable.temperature = 25.;
-    assert!(
-        project::export(&exportable)
-            .unwrap_err()
-            .contains("refractive")
-    );
 }
 
 #[test]

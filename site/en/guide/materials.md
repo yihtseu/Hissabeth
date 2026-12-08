@@ -33,3 +33,8 @@ each surface in the prescription report.
 An `nd:vd` model glass derives its dispersion from the catalog value and Abbe number.
 This is useful for a quick design before a real catalog glass is chosen. It is not a
 replacement for a vendor glass when manufacturing data matters.
+
+Its `nd` and `vd` are relative to air at 20 °C and 101325 Pa. A model glass has no
+thermal coefficients, so the project temperature and pressure change only the
+surrounding air: away from that reference the relative index shifts slightly, by about
+7 × 10⁻⁶ at the 25 °C project default.
