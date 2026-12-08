@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the PWA into dist/ for bench.hissabeth.org. Cloudflare Workers Builds
+# Builds the PWA into dist/ for bench.hissabeth.org. Cloudflare Pages
 # runs this as the build command; its image has Bun and Node but no Rust, so
 # the Rust toolchain and wasm-bindgen are installed here when missing.
 # Set VITE_HISSABETH_GATEWAY_URL as a build variable to enable the assistant.

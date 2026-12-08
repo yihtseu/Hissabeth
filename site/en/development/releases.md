@@ -79,16 +79,12 @@ live in the Pages project settings, not in the repository.
 
 ## Web version deployment
 
-Cloudflare Workers Builds deploys bench.hissabeth.org from `main`, configured in the
-Cloudflare dashboard rather than in GitHub Actions. The Worker is named `hissabeth-bench`,
-as in `wrangler.jsonc`, which serves `dist/` as static assets with single-page fallback on
-the `bench.hissabeth.org` custom domain. The build settings are:
-
-| Setting         | Value                          |
-| --------------- | ------------------------------ |
-| Build command   | `bash scripts/build-bench.sh`  |
-| Deploy command  | `npx wrangler deploy`          |
-| Preview command | `npx wrangler versions upload` |
+The Cloudflare Pages project `hissabeth-bench` is connected to the repository and serves
+bench.hissabeth.org. It rebuilds on every change to `main` outside `site/`, `docs/`,
+`eval/`, `.github/` and Markdown files, runs `bash scripts/build-bench.sh` and publishes
+`dist/`. Pages falls back to `index.html` for unknown paths because the output has no
+`404.html`. Other branches get preview deployments. As with the documentation site, the
+settings live in the Pages project.
 
 `public/_headers` caches hashed assets for a year and revalidates the page, service
 worker and manifest.

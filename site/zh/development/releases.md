@@ -73,16 +73,10 @@ Cloudflare Pages 项目 `hissabeth-site` 连接到本仓库，并提供 www.hiss
 
 ## 网页版部署
 
-bench.hissabeth.org 由 Cloudflare Workers Builds 从 `main` 部署，在 Cloudflare 控制台
-而不是 GitHub Actions 中配置。Worker 名为 `hissabeth-bench`，与 `wrangler.jsonc` 一致；
-该文件将 `dist/` 作为静态资源在 `bench.hissabeth.org` 自定义域名上提供，并回退到单页应用。
-构建设置：
-
-| 设置     | 值                             |
-| -------- | ------------------------------ |
-| 构建命令 | `bash scripts/build-bench.sh`  |
-| 部署命令 | `npx wrangler deploy`          |
-| 预览命令 | `npx wrangler versions upload` |
+Cloudflare Pages 项目 `hissabeth-bench` 连接到本仓库，并提供 bench.hissabeth.org。`main` 上
+除 `site/`、`docs/`、`eval/`、`.github/` 和 Markdown 文件以外的任何变化都会触发构建：运行
+`bash scripts/build-bench.sh` 并发布 `dist/`。产物中没有 `404.html`，因此 Pages 会把未知
+路径回退到 `index.html`。其他分支会得到预览部署。与文档站一样，这些设置保存在 Pages 项目中。
 
 `public/_headers` 让带哈希的资源缓存一年，页面、Service Worker 和清单每次重新验证。
 
