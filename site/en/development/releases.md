@@ -71,10 +71,11 @@ notes and the [download page](/en/download) explain how to open an unsigned buil
 
 ## Documentation site deployment
 
-The Pages workflow builds `site/` with VitePress and uploads `site/dist` whenever `site/**`
-or the workflow changes on `main`. It uses the repository Pages settings; set
-`SITE_BASE` in the workflow only if the site is served under a subpath instead of the
-custom domain.
+The Cloudflare Pages project `hissabeth-site` is connected to the repository and serves
+www.hissabeth.org. Whenever `site/**`, `package.json` or `bun.lock` changes on `main`, it
+runs `bun install --frozen-lockfile && bun run site:build` and publishes `site/dist`. Other
+branches get preview deployments. The build command, output directory and watched paths
+live in the Pages project settings, not in the repository.
 
 ## Web version deployment
 

@@ -271,9 +271,9 @@ Installers are uploaded to a draft release and published once all matrix builds
 succeed. Tags such as `v0.1.0-rc.1` publish prereleases. Windows signing and
 macOS signing/notarization are currently unconfigured.
 
-The [Pages workflow](.github/workflows/pages.yml) builds and publishes the
-documentation site from `site/` whenever `site/**` or the workflow changes on
-`main`.
+Cloudflare Pages builds and publishes the documentation site from `site/` to
+[www.hissabeth.org](https://www.hissabeth.org/) whenever `site/**`, `package.json`
+or `bun.lock` changes on `main`.
 
 </details>
 

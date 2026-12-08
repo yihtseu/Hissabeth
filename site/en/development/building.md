@@ -62,8 +62,8 @@ The site is a VitePress project with a custom theme. The landing and download pa
 custom Vue components rendered inside the normal documentation layout; every other page is
 Markdown under the same locale directory.
 
-`SITE_BASE` sets the VitePress base path. It defaults to `/` for the custom domain.
-Set it to `/Hissabeth/` when deploying the project site under a github.io subpath.
+`SITE_BASE` sets the VitePress base path. It defaults to `/`, which is what
+www.hissabeth.org uses; set it only when serving the site under a subpath.
 
 ## Checks
 

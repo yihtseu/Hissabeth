@@ -244,8 +244,8 @@ git push origin v0.1.0
 安装包会先上传至草稿发布，所有矩阵构建全部成功后自动公开；类似 `v0.1.0-rc.1`
 的标签会发布为预发布版本。Windows 代码签名与 macOS 签名/公证目前尚未配置。
 
-[Pages 工作流](.github/workflows/pages.yml) 会在 `main` 分支的 `site/**`
-或工作流文件变更时自动构建并发布文档站。
+`main` 分支的 `site/**`、`package.json` 或 `bun.lock` 变更时，Cloudflare Pages
+会自动构建文档站并发布到 [www.hissabeth.org](https://www.hissabeth.org/)。
 
 </details>
 

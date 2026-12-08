@@ -60,8 +60,8 @@ bun run site:preview   # 预览静态构建
 站点是带自定义主题的 VitePress 项目。首页和下载页是渲染在标准文档布局中的自定义 Vue
 组件，其余页面是对应语言目录下的 Markdown。
 
-`SITE_BASE` 设置 VitePress 基础路径，默认 `/`，适用于自定义域名。部署到 github.io
-子路径时设为 `/Hissabeth/`。
+`SITE_BASE` 设置 VitePress 基础路径，默认 `/`，www.hissabeth.org 即使用该值；只有把站点
+部署在子路径下时才需要设置。
 
 ## 检查
 

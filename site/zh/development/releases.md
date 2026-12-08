@@ -66,9 +66,10 @@ Windows 签名以及 macOS 签名和公证目前尚未配置。发布说明和[�
 
 ## 文档站点部署
 
-`main` 上 `site/**` 或工作流变化时，Pages 工作流用 VitePress 构建 `site/` 并上传
-`site/dist`。它使用仓库的 Pages 设置；只有当站点部署在子路径而不是自定义域名下时，
-才需要在工作流中设置 `SITE_BASE`。
+Cloudflare Pages 项目 `hissabeth-site` 连接到本仓库，并提供 www.hissabeth.org。`main` 上
+`site/**`、`package.json` 或 `bun.lock` 变化时，它运行
+`bun install --frozen-lockfile && bun run site:build` 并发布 `site/dist`；其他分支会得到
+预览部署。构建命令、输出目录和监视路径保存在 Pages 项目设置中，不在仓库里。
 
 ## 网页版部署
 
