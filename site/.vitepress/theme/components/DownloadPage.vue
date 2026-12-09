@@ -21,12 +21,11 @@ const { t } = useSiteI18n();
                 />
             </div>
 
-            <h2>{{ t('downloadDirectTitle') }}</h2>
             <div class="tw:mt-6">
                 <ReleasePanel />
             </div>
 
-            <h3>{{ t('unsignedTitle') }}</h3>
+            <h2>{{ t('unsignedTitle') }}</h2>
             <p>{{ t('unsignedBody') }}</p>
             <ul>
                 <li>{{ t('unsignedWindows') }}</li>

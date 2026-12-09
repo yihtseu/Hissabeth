@@ -26,7 +26,7 @@ type ReleaseState =
     | { state: 'loading' }
     | { state: 'none' }
     | { state: 'error' }
-    | { state: 'ready'; version: string; date: string; assets: Asset[] };
+    | { state: 'ready'; assets: Asset[] };
 
 const KIND_ORDER: Kind[] = ['exe', 'msi', 'dmgArm', 'dmgIntel', 'appImage', 'deb', 'rpm'];
 
@@ -82,7 +82,7 @@ const KIND_META: Record<Kind, { pattern: RegExp; os: Os; arch: Arch; label: Key;
     },
 };
 
-const { locale, t } = useSiteI18n();
+const { t } = useSiteI18n();
 
 const release = ref<ReleaseState>({ state: 'loading' });
 const ready = computed(() => (release.value.state === 'ready' ? release.value : null));
@@ -141,14 +141,6 @@ function archLabel(arch: Arch): string {
     return 'x64';
 }
 
-const released = computed(() =>
-    ready.value
-        ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' }).format(
-              new Date(ready.value.date),
-          )
-        : '',
-);
-
 const groups = computed<Group[]>(() => {
     if (!ready.value) return [];
     const byKey = new Map<string, Group>();
@@ -177,12 +169,6 @@ const primaryTitle = computed(() => {
     const meta = KIND_META[kind];
     return `${groupOsLabel(meta.os)} · ${archLabel(meta.arch)}`;
 });
-
-const versionText = computed(() =>
-    ready.value
-        ? format(t('downloadVersion'), { version: ready.value.version, date: released.value })
-        : '',
-);
 
 const rows = computed(() =>
     groups.value.flatMap((group) =>
@@ -234,8 +220,6 @@ async function loadRelease(): Promise<void> {
             release.value = { state: 'error' };
         } else {
             const data: {
-                tag_name: string;
-                published_at: string;
                 assets: { name: string; browser_download_url: string; size: number }[];
             } = await response.json();
             const assets: Asset[] = [];
@@ -251,8 +235,7 @@ async function loadRelease(): Promise<void> {
             }
             release.value = {
                 state: 'ready',
-                version: data.tag_name.replace(/^v/, ''),
-                date: data.published_at,
+
                 assets,
             };
         }
@@ -269,28 +252,21 @@ async function loadRelease(): Promise<void> {
         </div>
 
         <template v-else-if="ready">
-            <div :class="hero">
+            <div v-if="primary" :class="hero" class="tw:mb-6">
                 <div class="tw:min-w-0">
                     <div class="tw:text-lg tw:font-semibold tw:text-(--vp-c-text-1)">
-                        {{ primary ? primaryTitle : t('downloadMobileTitle') }}
+                        {{ primaryTitle }}
                     </div>
                     <div class="tw:mt-1 tw:text-sm tw:text-(--vp-c-text-2)">
-                        <template v-if="primary">
-                            {{ t(KIND_META[primary.asset.kind].short) }} ·
-                            {{ megabytes(primary.asset.size) }}
-                        </template>
-                        <template v-else>{{ t('downloadMobileBody') }}</template>
+                        {{ t(KIND_META[primary.asset.kind].short) }} ·
+                        {{ megabytes(primary.asset.size) }}
                     </div>
-                    <div class="tw:mt-1 tw:text-sm tw:text-(--vp-c-text-3)">{{ versionText }}</div>
                 </div>
-                <a v-if="primary" :class="brandButton" :href="primary.asset.url">
+                <a :class="brandButton" :href="primary.asset.url">
                     {{ primaryText }}
                 </a>
             </div>
 
-            <div class="tw:mt-8 tw:mb-3 tw:text-sm tw:font-semibold tw:text-(--vp-c-text-2)">
-                {{ t('downloadAllFiles') }}
-            </div>
             <div :class="table">
                 <div
                     v-for="row in rows"
