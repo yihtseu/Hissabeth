@@ -48,7 +48,6 @@ pub(super) fn workspace_dir(workspace_file: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn create_project_dir(path: &Path, created: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let missing: Vec<_> = path
         .ancestors()
@@ -117,14 +116,11 @@ impl ProjectFiles {
             .ok_or("Project file has no parent directory")?;
         let name = resolved.file_name().ok_or("Project file has no name")?;
         if save {
-            #[cfg(not(target_arch = "wasm32"))]
             if let Some(log) = journal {
                 create_project_dir(parent, &mut log.directories).map_err(|e| e.to_string())?;
             } else {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            #[cfg(target_arch = "wasm32")]
-            let _ = journal;
         }
         let resolved = parent.canonicalize().map_err(|e| e.to_string())?.join(name);
         let target = match resolved.canonicalize() {
@@ -164,14 +160,7 @@ impl ProjectFiles {
         ]
         .iter()
         .any(|reserved| {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                reserved == &target || same_file::is_same_file(reserved, &target).unwrap_or(false)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                reserved == &target
-            }
+            reserved == &target || same_file::is_same_file(reserved, &target).unwrap_or(false)
         })
     }
 
@@ -209,7 +198,6 @@ impl ProjectFiles {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn stage_file(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, String> {
     let mut file =
         tempfile::NamedTempFile::new_in(workspace_dir(path)).map_err(|e| e.to_string())?;
@@ -219,10 +207,8 @@ fn stage_file(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, Stri
     Ok(file)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 type Backup = Option<tempfile::NamedTempFile>;
 
-#[cfg(not(target_arch = "wasm32"))]
 fn backup_file(path: &Path) -> Result<Backup, String> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(stage_file(path, &bytes)?)),
@@ -231,7 +217,6 @@ fn backup_file(path: &Path) -> Result<Backup, String> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn restore_file(path: &Path, previous: Backup) -> std::io::Result<()> {
     match previous {
         Some(file) => file.persist(path).map(|_| ()).map_err(|e| e.error),
@@ -239,14 +224,12 @@ fn restore_file(path: &Path, previous: Backup) -> std::io::Result<()> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(super) struct FileJournal {
     originals: std::collections::BTreeMap<PathBuf, Backup>,
     directories: Vec<PathBuf>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl FileJournal {
     pub fn keep_directories(&mut self) {
         self.directories.clear();
@@ -272,27 +255,12 @@ impl FileJournal {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-#[derive(Default)]
-pub(super) struct FileJournal;
-
-#[cfg(target_arch = "wasm32")]
-impl FileJournal {
-    pub fn keep_directories(&mut self) {}
-
-    pub fn restore(self) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 struct ProjectWrite {
     path: PathBuf,
     next: tempfile::NamedTempFile,
     previous: Option<tempfile::NamedTempFile>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ProjectWrite {
     fn stage(path: PathBuf, bytes: &[u8]) -> Result<Self, String> {
         let previous = backup_file(&path)?;
@@ -305,18 +273,6 @@ impl ProjectWrite {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(super) fn persist_system(
-    _path: &Path,
-    _system: &System,
-    _projects: &ProjectFiles,
-    _save_metadata: bool,
-    _journal: Option<&mut FileJournal>,
-) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn persist_system(
     path: &Path,
     system: &System,
@@ -424,7 +380,7 @@ enum State {
 }
 pub struct Workspace {
     path: PathBuf,
-    lease: Lease,
+    lease: Arc<std::fs::File>,
     state: State,
     /// Directories the GUI opened or saved a project in this session; agents
     /// may reach them too. Never persisted.
@@ -491,37 +447,6 @@ impl Workspace {
 
     fn recovery_required() -> String {
         "Workspace recovery is required. Read workspace_status; optical tools are unavailable until a valid system is loaded.".into()
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn open_in_memory(bytes: Option<&[u8]>) -> Result<Self, String> {
-        let path = PathBuf::from("/workspace/project.json");
-        let revision = fresh_revision()?;
-        let observed = match bytes {
-            Some(b) => Observed::Bytes(b.to_vec()),
-            None => Observed::Absent,
-        };
-        let state = match Engine::load_bytes(path.clone(), (), revision, bytes) {
-            Ok(engine) => State::Ready(Box::new(engine)),
-            Err(reason) => State::Recovery(Recovery {
-                revision,
-                reason,
-                observed,
-            }),
-        };
-        Ok(Self {
-            path,
-            lease: (),
-            state,
-            session: Vec::new(),
-            artifacts: Default::default(),
-            ops: Default::default(),
-        })
-    }
-
-    pub fn export_system_json(&self) -> Result<String, String> {
-        let engine = self.engine()?;
-        serde_json::to_string_pretty(&engine.system).map_err(|e| e.to_string())
     }
 
     pub fn open(path: PathBuf) -> Result<Self, String> {

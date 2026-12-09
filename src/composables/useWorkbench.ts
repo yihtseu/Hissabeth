@@ -1,8 +1,7 @@
 import { tr } from '../i18n';
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
-import type { UnlistenFn } from '@tauri-apps/api/event';
-import { callTool, errorMessage, hasBackend } from '../api';
-import { listenEvent } from '../platform/events';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { callTool, errorMessage, inDesktop } from '../api';
 import type {
     GeometricMtf,
     ImportFormat,
@@ -838,12 +837,12 @@ export function useWorkbench(wantMtf: Ref<boolean>) {
     /** Set on unmount; the async mount steps stop and release what they registered. */
     let disposed = false;
     onMounted(async () => {
-        if (!hasBackend()) {
+        if (!inDesktop()) {
             offlineReason.value = tr('workbench.m4');
             return;
         }
         try {
-            unlistenWorkspace = await listenEvent<{ revision: number }>('workspace-changed', () => {
+            unlistenWorkspace = await listen<{ revision: number }>('workspace-changed', () => {
                 void poll();
             });
         } catch {
@@ -854,7 +853,7 @@ export function useWorkbench(wantMtf: Ref<boolean>) {
             return;
         }
         try {
-            unlistenCatalogs = await listenEvent('glass-catalogs-changed', () => {
+            unlistenCatalogs = await listen('glass-catalogs-changed', () => {
                 materialsLoaded = false;
                 catalogEpoch.value++;
                 void loadMaterials();

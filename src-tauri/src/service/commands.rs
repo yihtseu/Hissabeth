@@ -548,15 +548,7 @@ pub(super) fn artifact_export(
     // Compare by file identity too: a different spelling (case on a
     // case-insensitive volume, a link) may still name the project.
     let same = |project: &PathBuf| {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            normal(project) == normal(&path)
-                || same_file::is_same_file(project, &path).unwrap_or(false)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            normal(project) == normal(&path)
-        }
+        normal(project) == normal(&path) || same_file::is_same_file(project, &path).unwrap_or(false)
     };
     if std::iter::once(&workspace_file).chain(&linked).any(same) {
         return Err(format!(
@@ -653,9 +645,7 @@ pub(super) fn bench_solve_lens(
                 mode: args.mode,
                 branch: args.branch.clone(),
                 axis: args.axis.unwrap_or(bench_lab::SolveLensAxis::Mean),
-                branch_choice: args
-                    .branch_choice
-                    .unwrap_or(bench_lab::SolveLensBranch::Far),
+                branch_choice: args.branch_choice.unwrap_or(bench_lab::SolveLensBranch::Far),
                 target_element_id: args.target_element_id.clone(),
                 target_distance_mm: args.target_distance_mm,
             },

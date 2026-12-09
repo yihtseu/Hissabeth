@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Optional cross-platform GPU compute backend (Vulkan / Metal / DX12 via wgpu).
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::gpu_shaders::{
     ANGULAR_SPECTRUM_WGSL, FFT2D_WGSL, HUYGENS_WGSL, RESAMPLE_WGSL, WEIGHTED_DFT_WGSL,
 };
 use std::sync::atomic::{AtomicU8, Ordering};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Mutex, OnceLock};
 
 /// User-selected compute backend policy.
@@ -101,92 +99,6 @@ pub struct ComputeDeviceInfo {
     pub reason: Option<String>,
 }
 
-#[cfg(target_arch = "wasm32")]
-mod wasm_gpu {
-    use super::*;
-
-    pub fn detect_device() -> ComputeDeviceInfo {
-        let configured = configured_backend();
-        let env = env_override();
-        let effective = env.as_ref().map(|(_, b)| *b).unwrap_or(configured);
-        ComputeDeviceInfo {
-            available: false,
-            name: None,
-            backend: None,
-            device_type: None,
-            cpu_threads: 1,
-            configured: configured.as_str(),
-            effective: effective.as_str(),
-            env_override: env.map(|(raw, _)| raw),
-            reason: Some("GPU compute is unavailable in WebAssembly; running on CPU.".into()),
-        }
-    }
-
-    pub(crate) fn will_attempt_resample(_batch: usize, _in_len: usize, _out_len: usize) -> bool {
-        false
-    }
-
-    pub(crate) fn will_attempt_propagate(_nx: usize, _ny: usize) -> bool {
-        false
-    }
-
-    pub(crate) fn try_huygens_psf_intensity(
-        _valid_pupils: &[(f64, f64, f64)],
-        _size: usize,
-        _pixel: f64,
-        _scale: f64,
-    ) -> Option<Vec<f64>> {
-        None
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn try_trigonometric_resample_pass(
-        _spectra: &[[f32; 2]],
-        _batch: usize,
-        _in_len: usize,
-        _out_len: usize,
-        _pos_scale: f64,
-        _p0: f64,
-        _pb: f64,
-        _pj: f64,
-        _min_pos: f64,
-        _max_pos: f64,
-    ) -> Option<Vec<[f64; 2]>> {
-        None
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn try_propagate_angular_spectrum(
-        _field: &[[f32; 2]],
-        _nx: usize,
-        _ny: usize,
-        _pitch: f64,
-        _to_physical: [[f64; 2]; 2],
-        _limit: [f64; 2],
-        _length: f64,
-        _wavelength: f64,
-    ) -> Option<(Vec<[f64; 2]>, f64, f64)> {
-        None
-    }
-
-    pub(crate) fn try_weighted_dft_1d(
-        _samples: &[(f64, f64)],
-        _step: f64,
-        _num_freqs: usize,
-    ) -> Option<Vec<[f64; 2]>> {
-        None
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub use wasm_gpu::detect_device;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use wasm_gpu::{
-    try_huygens_psf_intensity, try_propagate_angular_spectrum, try_trigonometric_resample_pass,
-    try_weighted_dft_1d, will_attempt_propagate, will_attempt_resample,
-};
-
-#[cfg(not(target_arch = "wasm32"))]
 mod native_gpu {
     use super::*;
 
@@ -1452,9 +1364,7 @@ mod native_gpu {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use native_gpu::detect_device;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native_gpu::{
     try_huygens_psf_intensity, try_propagate_angular_spectrum, try_trigonometric_resample_pass,
     try_weighted_dft_1d, will_attempt_propagate, will_attempt_resample,

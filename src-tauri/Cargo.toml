@@ -12,7 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:base64", "dep:tauri-plugin-opener", "dep:tauri-plugin-store", "dep:tauri-plugin-dialog", "dep:tauri-plugin-fs", "dep:reqwest"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:base64", "dep:tauri-plugin-opener", "dep:tauri-plugin-store", "dep:tauri-plugin-dialog", "dep:tauri-plugin-fs", "dep:reqwest", "dep:zip"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -20,13 +20,17 @@ tauri-build = { version = "2", features = [], optional = true }
 [dependencies]
 schemars = "1.2"
 getrandom = "0.4"
+libc = "0.2"
+tempfile = "3"
+same-file = "1"
 tauri = { version = "2", features = [], optional = true }
 tauri-plugin-opener = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 # Blueprint PNG and vector PDF from the millimetre SVG; svg2pdf 0.13 and resvg
-# 0.45 share usvg 0.45. Text is converted with the system fonts on native.
+# 0.45 share usvg 0.45. Text is converted with the system fonts.
 svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 tauri-plugin-store = { version = "2.5", optional = true }
 tauri-plugin-dialog = { version = "2.8", optional = true }
 tauri-plugin-fs = { version = "2.7", optional = true }
@@ -38,23 +42,11 @@ base64 = { version = "0.23", optional = true }
 # Glass catalog downloads: fetched by the desktop app straight from each
 # manufacturer's site; several vendors ship the AGF inside a zip.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
-zip = { version = "9", default-features = false, features = ["deflate"] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-libc = "0.2"
-tempfile = "3"
-same-file = "1"
-resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 # Optional GPU compute backend (Vulkan/Metal/DX12) for dense optical workloads.
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal", "dx12"] }
 pollster = "1"
 bytemuck = { version = "1", features = ["derive"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.4", features = ["wasm_js"] }
-resvg = { version = "0.45", default-features = false, features = ["text"] }
-wasm-bindgen = "0.2"
-js-sys = "0.3"
 
 [profile.release]
 codegen-units = 1

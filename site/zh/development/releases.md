@@ -71,15 +71,6 @@ Cloudflare Pages 项目 `hissabeth-site` 连接到本仓库，并提供 www.hiss
 `bun install --frozen-lockfile && bun run site:build` 并发布 `site/dist`；其他分支会得到
 预览部署。构建命令、输出目录和监视路径保存在 Pages 项目设置中，不在仓库里。
 
-## 网页版部署
-
-Cloudflare Pages 项目 `hissabeth-bench` 连接到本仓库，并提供 bench.hissabeth.org。`main` 上
-除 `site/`、`docs/`、`eval/`、`.github/` 和 Markdown 文件以外的任何变化都会触发构建：运行
-`bash scripts/build-bench.sh` 并发布 `dist/`。产物中没有 `404.html`，因此 Pages 会把未知
-路径回退到 `index.html`。其他分支会得到预览部署。与文档站一样，这些设置保存在 Pages 项目中。
-
-`public/_headers` 让带哈希的资源缓存一年，页面、Service Worker 和清单每次重新验证。
-
 ## 许可数据
 
 `bun run licenses` 重新生成关于页使用的 Rust 和 JavaScript 许可清单。

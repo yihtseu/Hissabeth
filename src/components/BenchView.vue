@@ -21,13 +21,8 @@ import {
     ZoomOut,
 } from 'lucide-vue-next';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { callTool, errorMessage, inDesktop, settleArtifact } from '../api';
-import {
-    pickWebSaveHandle,
-    saveFileWithPicker,
-    type WebFileSystemFileHandle,
-} from '../platform/files';
-import { notify } from '../platform/toast';
 import { tr } from '../i18n';
 import { nmToSpectral, spectralToNm, spectralUnitLabel } from '../spectral';
 import { usePreferencesStore } from '../stores/preferences';
@@ -264,12 +259,6 @@ const labPending = ref(false);
 const labError = ref('');
 const error = ref('');
 const statusMsg = ref('');
-watch(statusMsg, (msg) => {
-    if (msg) {
-        notify(msg, 'ok');
-        statusMsg.value = '';
-    }
-});
 const branch = ref('');
 const snapHoles = ref(true);
 const showGaussian = ref(true);
@@ -1390,6 +1379,15 @@ function endPointer(): void {
 
 const cell = (v: unknown) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 
+function downloadBlob(content: BlobPart, filename: string, mime: string): void {
+    const url = URL.createObjectURL(new Blob([content], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Asks where to save `filename`, keeping its extension; null when the dialog is cancelled. */
 async function pickSavePath(filename: string): Promise<string | null> {
     const extension = filename.slice(filename.lastIndexOf('.') + 1);
@@ -1401,35 +1399,12 @@ async function pickSavePath(filename: string): Promise<string | null> {
     return chosen.toLowerCase().endsWith(`.${extension}`) ? chosen : `${chosen}.${extension}`;
 }
 
-function suggestedBlueprintMeta(format: BlueprintFormat): { filename: string; mime: string } {
-    switch (format) {
-        case 'pdf':
-            return { filename: 'hissabeth-bench.pdf', mime: 'application/pdf' };
-        case 'png':
-            return { filename: 'hissabeth-bench.png', mime: 'image/png' };
-        case 'dxf':
-            return { filename: 'hissabeth-bench.dxf', mime: 'application/dxf' };
-        case 'stl':
-            return { filename: 'hissabeth-bench.stl', mime: 'model/stl' };
-        case 'alignment_md':
-            return { filename: 'hissabeth-bench-alignment.md', mime: 'text/markdown' };
-        default:
-            return { filename: 'hissabeth-bench.svg', mime: 'image/svg+xml' };
-    }
-}
-
 async function exportDeliverable(): Promise<void> {
     const input = labInput.value;
     if (!props.online || !input.bench) return;
     error.value = '';
     try {
         if (exportFormat.value === 'csv') {
-            let webHandle: WebFileSystemFileHandle | undefined;
-            if (!inDesktop()) {
-                const picked = await pickWebSaveHandle('optical-assembly.csv', 'text/csv');
-                if (picked === null) return;
-                webHandle = picked;
-            }
             const report = await callTool(
                 'bench_assembly',
                 benchDirty.value ? { bench: input.bench } : {},
@@ -1476,14 +1451,14 @@ async function exportDeliverable(): Promise<void> {
                 ]),
             ];
             const csv = rows.map((r) => r.map(cell).join(',')).join('\r\n');
-            const saved = await saveFileWithPicker({
-                filename: 'optical-assembly.csv',
-                content: csv,
-                mime: 'text/csv',
-                webHandle,
-            });
-            if (!saved) return;
-            statusMsg.value = tr('benchLab.exported', { file: saved });
+            if (!inDesktop()) {
+                downloadBlob(csv, 'optical-assembly.csv', 'text/csv');
+                return;
+            }
+            const chosen = await pickSavePath('optical-assembly.csv');
+            if (!chosen) return;
+            await writeTextFile(chosen, csv);
+            statusMsg.value = tr('benchLab.exported', { file: chosen });
             return;
         }
         const choice = exportFormat.value;
@@ -1496,14 +1471,6 @@ async function exportDeliverable(): Promise<void> {
               : layout
                 ? 'layout3d'
                 : (choice as BlueprintFormat);
-        // Acquire browser save handle inside the user gesture before running WASM generation.
-        let webHandle: WebFileSystemFileHandle | undefined;
-        if (!inDesktop()) {
-            const meta = suggestedBlueprintMeta(format);
-            const picked = await pickWebSaveHandle(meta.filename, meta.mime);
-            if (picked === null) return;
-            webHandle = picked;
-        }
         // The 3-D layout follows the 3D view; from 2D it uses the iso preset.
         const layoutOptions: Layout3dOptions = {
             layout3d: true,
@@ -1540,14 +1507,8 @@ async function exportDeliverable(): Promise<void> {
         }
         const out = await callTool('artifact_fetch', { id });
         const bytes = Uint8Array.from(atob(out.data), (c) => c.charCodeAt(0));
-        const saved = await saveFileWithPicker({
-            filename: out.filename,
-            content: bytes,
-            mime: out.mime,
-            webHandle,
-        });
-        if (!saved) return;
-        statusMsg.value = tr('benchLab.exported', { file: saved });
+        downloadBlob(bytes, out.filename, out.mime);
+        statusMsg.value = tr('benchLab.exported', { file: out.filename });
     } catch (e) {
         error.value = errorMessage(e);
     }
@@ -1596,6 +1557,7 @@ defineExpose({ saveBench, discardBench, locate });
             </div>
         </div>
         <p v-if="error" class="banner error" role="alert">{{ error }}</p>
+        <p v-if="statusMsg" class="banner ok" role="status">{{ statusMsg }}</p>
 
         <template v-if="scene">
             <div class="bench-controls">

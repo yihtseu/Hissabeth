@@ -33,22 +33,6 @@ const { t } = useSiteI18n();
                 <li>{{ t('unsignedMac') }}</li>
                 <li>{{ t('unsignedLinux') }}</li>
             </ul>
-
-            <h2>{{ t('downloadWebTitle') }}</h2>
-            <div
-                class="tw:mt-6 tw:flex tw:flex-col tw:gap-5 tw:rounded-2xl tw:border tw:border-(--vp-c-divider) tw:p-6 tw:sm:flex-row tw:sm:items-center tw:sm:justify-between"
-            >
-                <div class="tw:min-w-0 tw:text-sm tw:leading-6">
-                    <div class="tw:text-(--vp-c-text-1)">{{ t('downloadWebBody') }}</div>
-                    <div class="tw:mt-2 tw:text-(--vp-c-text-2)">{{ t('downloadWebLimits') }}</div>
-                </div>
-                <a
-                    class="tw:inline-flex tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:border tw:border-(--vp-c-divider) tw:px-5 tw:py-2 tw:text-sm tw:font-semibold tw:text-(--vp-c-text-1) tw:no-underline tw:transition-colors tw:hover:border-(--vp-c-brand-1) tw:hover:text-(--vp-c-brand-1)"
-                    href="https://bench.hissabeth.org/"
-                >
-                    {{ t('downloadWebShort') }}
-                </a>
-            </div>
         </div>
     </div>
 </template>

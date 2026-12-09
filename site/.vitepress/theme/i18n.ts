@@ -22,7 +22,6 @@ const en = {
     featureOptimizeBody:
         'Damped least squares optimization over the variables and merit operands you choose, sensitivity ranking, and seeded Monte Carlo trials with autofocus compensation.',
     ctaDownload: 'Download',
-    ctaWeb: 'Open the web version',
     downloadTitle: 'Download Hissabeth',
     downloadLoading: 'Checking the latest release…',
     downloadFallback: 'Browse releases on GitHub',
@@ -34,16 +33,9 @@ const en = {
     copiedCommand: 'Copied',
     downloadArchArm: 'Apple silicon',
     downloadArchIntel: 'Intel (x64)',
-    downloadWebTitle: 'Web version',
-    downloadWebBody:
-        'Run Hissabeth in the browser at bench.hissabeth.org, without installing anything. The optical engine runs locally in WebAssembly; projects and imported glass catalogs stay in the browser. Install it from the browser menu to use it offline as an app.',
-    downloadWebLimits:
-        'The web version has no GPU compute, MCP server, headless engine or in-app Codex and Claude Code agents.',
-    downloadWebShort: 'Open the web version',
     downloadAllFiles: 'All files',
     downloadMobileTitle: 'On a phone or tablet',
-    downloadMobileBody:
-        'The installers are for Windows, macOS and Linux. The web version runs in this browser.',
+    downloadMobileBody: 'The installers are for Windows, macOS and Linux.',
     downloadFor: 'Download for {os}',
     downloadVersion: 'Version {version}, released {date}',
     osWindows: 'Windows',
@@ -92,7 +84,6 @@ const zh: typeof en = {
     featureOptimizeBody:
         '按你选定的变量与评价函数操作数做阻尼最小二乘优化，给出灵敏度排序，并支持带自动对焦补偿、可复现种子的蒙特卡洛公差分析。',
     ctaDownload: '下载',
-    ctaWeb: '打开网页版',
     downloadTitle: '下载 Hissabeth',
     downloadLoading: '正在查询最新版本…',
     downloadFallback: '在 GitHub 上查看发布版本',
@@ -104,15 +95,9 @@ const zh: typeof en = {
     copiedCommand: '已复制',
     downloadArchArm: 'Apple 芯片',
     downloadArchIntel: 'Intel（x64）',
-    downloadWebTitle: '网页版',
-    downloadWebBody:
-        '在浏览器中打开 bench.hissabeth.org 即可使用 Hissabeth，无需安装。光学引擎以 WebAssembly 在本地运行，项目和导入的玻璃库保存在浏览器中。从浏览器菜单安装后，可作为应用离线使用。',
-    downloadWebLimits:
-        '网页版不提供 GPU 计算、MCP 服务、无界面引擎以及应用内的 Codex 与 Claude Code 智能体。',
-    downloadWebShort: '打开网页版',
     downloadAllFiles: '全部文件',
     downloadMobileTitle: '在手机或平板上',
-    downloadMobileBody: '安装包适用于 Windows、macOS 和 Linux；网页版可直接在当前浏览器中运行。',
+    downloadMobileBody: '安装包适用于 Windows、macOS 和 Linux。',
     downloadFor: '下载 {os} 版',
     downloadVersion: '版本 {version}，发布于 {date}',
     osWindows: 'Windows',

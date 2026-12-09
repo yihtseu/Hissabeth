@@ -13,7 +13,6 @@
 
 [文档](https://www.hissabeth.org/zh/guide/) ·
 [下载](https://www.hissabeth.org/zh/download) ·
-[网页版](https://bench.hissabeth.org/) ·
 [Releases](https://github.com/yihtseu/Hissabeth/releases) ·
 [English](README.md) | **简体中文**
 
@@ -81,14 +80,6 @@
 Hissabeth 不随安装包捆绑厂商 AGF 玻璃库；你可以在桌面端的 **玻璃库** 窗口中安装厂商目录，
 或在项目中导入本地 AGF 文件。
 
-### 网页版
-
-[bench.hissabeth.org](https://bench.hissabeth.org/) 在浏览器中以可安装、可离线使用的
-PWA 运行 Hissabeth。光学引擎是编译为 WebAssembly 的同一套 Rust 代码，在 Web Worker
-中本地运行；项目、偏好设置和导入的玻璃库保存在浏览器的 IndexedDB 中。玻璃库通过从各厂商
-网站下载的 AGF 或 ZIP 文件导入（拖入窗口或一次性选中）。网页版不提供 GPU 计算、MCP 服务、
-无界面引擎以及应用内的 Codex 与 Claude Code 智能体；托管助手暂未开放。
-
 ### 从源码构建
 
 安装 [Bun](https://bun.com/)、新版 Rust 工具链以及对应平台的 Tauri 原生依赖。在 Debian 系
@@ -110,14 +101,6 @@ bun run tauri build    # 构建原生安装包（输出至 src-tauri/target）
 
 打开 **编辑** 修改光学规格或表面表，按 **Ctrl+S** 应用草稿，然后切换到 **光学布局**
 查看序列镜头或自由空间实验台。所有分析视图均基于已保存修订计算。
-
-构建网页版（需要 Rust 的 `wasm32-unknown-unknown` 目标和与 `Cargo.lock` 版本一致的
-`wasm-bindgen` CLI）：
-
-```sh
-bun run build:pwa      # 将 WebAssembly 后端和 PWA 构建到 dist/
-bun run build:bench    # 缺失时还会安装 Rust 目标和 wasm-bindgen
-```
 
 中英双语 VitePress 文档站位于 `site/`（英文 `/en/`、中文 `/zh/`）：
 

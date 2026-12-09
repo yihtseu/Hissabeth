@@ -31,24 +31,6 @@ bun run build          # 类型检查、前端构建和智能体桥接
 bun run tauri build    # 原生安装包
 ```
 
-## 网页版
-
-bench.hissabeth.org 上的 PWA 使用同一套 Vue 前端，Rust 引擎编译为 WebAssembly
-（`src-tauri/src/wasm.rs`）并在 Web Worker 中运行。构建需要 `wasm32-unknown-unknown`
-目标和与 `src-tauri/Cargo.lock` 版本一致的 `wasm-bindgen` CLI：
-
-```sh
-bun run build:pwa      # wasm 后端输出到 src/wasm-pkg/，PWA 输出到 dist/
-bun run build:bench    # 缺失时安装 rustup、目标和 wasm-bindgen，然后执行 build:pwa
-```
-
-没有 `src/wasm-pkg/` 时，`hissabeth-wasm` 导入会解析到一个桩模块，因此桌面构建和各项
-检查不需要 wasm 工具链。
-
-`VITE_HISSABETH_GATEWAY_URL` 在构建时设置托管助手的网关地址；未设置时助手显示为不可用。
-客户端遵循
-[docs/assistant-protocol.md](https://github.com/yihtseu/Hissabeth/blob/main/docs/assistant-protocol.md)。
-
 ## 文档站点
 
 ```sh

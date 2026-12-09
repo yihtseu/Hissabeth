@@ -178,12 +178,6 @@ fn read_manifest(data_dir: &Path) -> Result<Manifest, String> {
 
 /// Writes beside the target and renames over it, so a reader sees the old
 /// file or the new one and never part of either.
-#[cfg(target_arch = "wasm32")]
-fn write_atomic(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
-    Err("Filesystem glass catalog storage is unavailable in WebAssembly".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("Path has no parent directory")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -352,12 +346,12 @@ pub fn remove(data_dir: &Path, catalog: &str) -> Result<(), String> {
 }
 
 /// The largest download or archive member read, well above any vendor AGF.
-#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
+#[cfg(feature = "desktop")]
 pub const MAX_BYTES: usize = 32 << 20;
 
 /// The AGF in `bytes`: the file itself, or the one member of a zip archive
 /// that holds this vendor's catalog.
-#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
+#[cfg(feature = "desktop")]
 pub fn extract_agf(vendor: &Vendor, bytes: &[u8]) -> Result<Vec<u8>, String> {
     use std::io::Read;
     if !bytes.starts_with(b"PK\x03\x04") {
@@ -405,64 +399,6 @@ pub fn extract_agf(vendor: &Vendor, bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Whether `name` (a file stem, any case) names `vendor`: one of its entries
-/// stands alone in it, not run into other letters, so `OHARA_261118`,
-/// `HOYA20230801` and `nikon_zemax_data` match while `SCHOTTKY` does not.
-#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
-fn names_vendor(vendor: &Vendor, name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    vendor.entries.iter().any(|entry| {
-        upper.match_indices(entry).any(|(at, _)| {
-            let before = upper[..at].chars().next_back();
-            let after = upper[at + entry.len()..].chars().next();
-            !before.is_some_and(|c| c.is_ascii_alphabetic())
-                && !after.is_some_and(|c| c.is_ascii_alphabetic())
-        })
-    })
-}
-
-#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
-fn stem(name: &str) -> &str {
-    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
-}
-
-/// The catalogs a dropped file holds, judged by name: each AGF member of a
-/// zip, else the file's own name. Empty when nothing names a known vendor,
-/// and the caller asks the user which catalog it is.
-#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
-pub fn identify(filename: &str, bytes: &[u8]) -> Vec<&'static str> {
-    let matching = |name: &str| -> Vec<&'static str> {
-        VENDORS
-            .iter()
-            .filter(|v| names_vendor(v, stem(name)))
-            .map(|v| v.catalog)
-            .collect()
-    };
-    if bytes.starts_with(b"PK\x03\x04")
-        && let Ok(archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-    {
-        let members: Vec<String> = archive
-            .file_names()
-            .filter_map(|name| name.ok().map(std::borrow::Cow::into_owned))
-            .filter(|name| {
-                !name.ends_with('/')
-                    && !name.starts_with("__MACOSX/")
-                    && name.to_ascii_lowercase().ends_with(".agf")
-            })
-            .collect();
-        let mut found: Vec<&'static str> = members.iter().flat_map(|m| matching(m)).collect();
-        found.sort_unstable();
-        found.dedup();
-        // A lone AGF under an unhelpful name: the archive's name may say whose it is.
-        if found.is_empty() && members.len() == 1 {
-            return matching(filename);
-        }
-        return found;
-    }
-    matching(filename)
-}
-
 /// Checks `bytes` (an AGF or a zip holding one) as this vendor's catalog and,
 /// only if it parses, replaces the installed file, records its origin and
 /// reloads the library. A file that fails leaves the installed one in place.
@@ -479,18 +415,9 @@ pub fn install(
         .map_err(|e| format!("Not a valid {} AGF catalog: {e}", vendor.catalog))?;
     let record = Record {
         origin,
-        installed_at: {
-            #[cfg(target_arch = "wasm32")]
-            {
-                (js_sys::Date::now() / 1000.0) as u64
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs())
-            }
-        },
+        installed_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
         glasses: parsed.glasses.len(),
     };
     let _guard = guard();
@@ -639,21 +566,6 @@ mod tests {
     }
 
     /// Installing writes the file and record; a bad file keeps the old one.
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn identify_reads_names() {
-        assert_eq!(identify("SCHOTT_2023.agf", AGF.as_bytes()), ["SCHOTT"]);
-        assert_eq!(identify("hoya20230801.AGF", AGF.as_bytes()), ["HOYA"]);
-        assert!(identify("schottky.agf", AGF.as_bytes()).is_empty());
-        assert!(identify("glass.agf", AGF.as_bytes()).is_empty());
-        let nikon = zip_of(&[("data/HIKARI.agf", AGF), ("readme.txt", "x")]);
-        assert_eq!(identify("download.zip", &nikon), ["NIKON-HIKARI"]);
-        let lone = zip_of(&[("catalog.agf", AGF)]);
-        assert_eq!(identify("OHARA_261118.zip", &lone), ["OHARA"]);
-        let several = zip_of(&[("CDGM.AGF", AGF), ("SCHOTT.agf", AGF), ("misc.agf", AGF)]);
-        assert_eq!(identify("all.zip", &several), ["CDGM", "SCHOTT"]);
-    }
-
     #[cfg(feature = "desktop")]
     #[test]
     fn install_validates_before_replacing() {

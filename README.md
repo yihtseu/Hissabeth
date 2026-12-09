@@ -13,7 +13,6 @@ Built with Rust, Tauri, and Vue — with DLS optimization, Monte Carlo toleranci
 
 [Documentation](https://www.hissabeth.org/en/guide/) ·
 [Download](https://www.hissabeth.org/en/download) ·
-[Try in browser](https://bench.hissabeth.org/) ·
 [Releases](https://github.com/yihtseu/Hissabeth/releases) ·
 **English** | [简体中文](README.zh-CN.md)
 
@@ -92,17 +91,6 @@ Prebuilt installers are published on
 Vendor AGF glass catalogs are not bundled; install them from the desktop
 **Glass catalogs** window or import project-local AGF files.
 
-### Web version
-
-[bench.hissabeth.org](https://bench.hissabeth.org/) runs Hissabeth in the
-browser as an installable, offline-capable PWA. The optical engine is the same
-Rust code compiled to WebAssembly and runs locally in a Web Worker; projects,
-preferences and imported glass catalogs are kept in the browser's IndexedDB.
-Glass catalogs are imported from AGF or ZIP files downloaded from each vendor's
-site (drop them on the window or pick them together). The web version has no
-GPU compute, MCP server, headless engine or in-app Codex and Claude Code
-agents; its hosted assistant is not available yet.
-
 ### Build from source
 
 Install [Bun](https://bun.com/), a current Rust toolchain, and the Tauri native
@@ -125,14 +113,6 @@ bun run tauri build    # build native installers into src-tauri/target
 Open **Edit** to modify the optical specification or surface table, apply the
 draft with **Ctrl+S**, and switch to **Optical layout** for the sequential lens
 view or free-space bench. Analysis views always evaluate the saved revision.
-
-Build the web version (needs the `wasm32-unknown-unknown` Rust target and the
-`wasm-bindgen` CLI matching `Cargo.lock`):
-
-```sh
-bun run build:pwa      # WebAssembly backend and PWA into dist/
-bun run build:bench    # also installs the Rust target and wasm-bindgen if missing
-```
 
 The bilingual VitePress documentation site lives in `site/` (English at `/en/`
 and Chinese at `/zh/`):

@@ -18,37 +18,19 @@ pub(crate) const MAX_PX_PER_MM: f64 = 40.;
 /// PNG resolution when none is given: 4 px/mm, about 102 dpi.
 pub(crate) const DEFAULT_PX_PER_MM: f64 = 4.;
 
-#[cfg(target_arch = "wasm32")]
-const WASM_SANS_FONT: &[u8] = include_bytes!("../../assets/Go-Regular.ttf");
-
-/// System fonts on native, or embedded Go-Regular on WASM, so labels convert to glyphs.
+/// System fonts, loaded once, so labels convert to glyphs.
 fn fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     FONTS
         .get_or_init(|| {
             let mut fonts = usvg::fontdb::Database::new();
-            #[cfg(not(target_arch = "wasm32"))]
             fonts.load_system_fonts();
-            #[cfg(target_arch = "wasm32")]
-            {
-                fonts.load_font_data(WASM_SANS_FONT.to_vec());
-                fonts.set_sans_serif_family("Go");
-                fonts.set_serif_family("Go");
-                fonts.set_monospace_family("Go");
-            }
             Arc::new(fonts)
         })
         .clone()
 }
 
 fn tree(svg: &str) -> Result<usvg::Tree, String> {
-    #[cfg(target_arch = "wasm32")]
-    let options = usvg::Options {
-        font_family: "Go".into(),
-        fontdb: fonts(),
-        ..usvg::Options::default()
-    };
-    #[cfg(not(target_arch = "wasm32"))]
     let options = usvg::Options {
         fontdb: fonts(),
         ..usvg::Options::default()

@@ -1,6 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue';
-import { callTool, hasBackend } from '../api';
-import { listenEvent } from '../platform/events';
+import { listen } from '@tauri-apps/api/event';
+import { callTool, inDesktop } from '../api';
 import { tr } from '../i18n';
 import type { FreshnessPart, InputHashes } from '../bench';
 
@@ -17,10 +17,10 @@ function refresh(): void {
 }
 
 function follow(): Promise<void> {
-    if (!hasBackend()) return Promise.resolve();
+    if (!inDesktop()) return Promise.resolve();
     // Installed glass catalogs are physical inputs too.
     following ??= Promise.all(
-        ['workspace-changed', 'glass-catalogs-changed'].map((event) => listenEvent(event, refresh)),
+        ['workspace-changed', 'glass-catalogs-changed'].map((event) => listen(event, refresh)),
     ).then(
         () => undefined,
         () => {
@@ -57,7 +57,7 @@ export function useFreshness(
         async ([hashes, saved], _old, onCleanup) => {
             let live = true;
             onCleanup(() => (live = false));
-            if (!hashes || saved === false || !hasBackend()) {
+            if (!hashes || saved === false || !inDesktop()) {
                 changed.value = undefined;
                 return;
             }

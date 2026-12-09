@@ -77,18 +77,6 @@ runs `bun install --frozen-lockfile && bun run site:build` and publishes `site/d
 branches get preview deployments. The build command, output directory and watched paths
 live in the Pages project settings, not in the repository.
 
-## Web version deployment
-
-The Cloudflare Pages project `hissabeth-bench` is connected to the repository and serves
-bench.hissabeth.org. It rebuilds on every change to `main` outside `site/`, `docs/`,
-`eval/`, `.github/` and Markdown files, runs `bash scripts/build-bench.sh` and publishes
-`dist/`. Pages falls back to `index.html` for unknown paths because the output has no
-`404.html`. Other branches get preview deployments. As with the documentation site, the
-settings live in the Pages project.
-
-`public/_headers` caches hashed assets for a year and revalidates the page, service
-worker and manifest.
-
 ## License data
 
 `bun run licenses` regenerates the Rust and JavaScript license manifests used by the

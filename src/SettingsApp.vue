@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue';
-import type { UnlistenFn } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
@@ -18,29 +18,19 @@ import { useAppearance } from './composables/useAppearance';
 import { tr } from './i18n';
 import { PREF_LIMITS, type Preferences } from './preferences';
 import { clone } from './validation';
-import { configureAgents, detectAgents, detectComputeDevice, errorMessage, inDesktop } from './api';
-import { listenEvent } from './platform/events';
-import { closeWebModal } from './platform/modals';
+import { configureAgents, detectAgents, detectComputeDevice, errorMessage } from './api';
 import { TABS, type AgentInfo, type AgentRegistration, type ComputeDeviceInfo } from './types';
 
 useAppearance();
 const store = usePreferencesStore();
-const category = ref<string>(
-    inDesktop()
-        ? new URLSearchParams(location.search).get('section') === 'agents'
-            ? 'agents'
-            : 'general'
-        : 'general',
+const category = ref(
+    new URLSearchParams(location.search).get('section') === 'agents' ? 'agents' : 'general',
 );
-function closeSettings(): void {
-    if (inDesktop()) void getCurrentWindow().close();
-    else closeWebModal();
-}
 let stopSection: UnlistenFn | undefined;
 let disposed = false;
 onMounted(async () => {
     try {
-        const stop = await listenEvent<string>('settings-section', (payload) => {
+        const stop = await listen<string>('settings-section', ({ payload }) => {
             if (payload === 'agents' || payload === 'general') category.value = payload;
         });
         if (disposed) stop();
@@ -53,20 +43,15 @@ onBeforeUnmount(() => {
     disposed = true;
     stopSection?.();
 });
-const desktop = inDesktop();
-// The PWA computes in a WebAssembly worker on the CPU and has no local agents
-// to register, so it offers neither the compute device nor Agents section.
-const categories = (
-    [
-        ['general', Languages],
-        ['appearance', Palette],
-        ['workspace', PanelsTopLeft],
-        ['display', SlidersHorizontal],
-        ['analysis', Settings2],
-        ['agents', Plug],
-        ['about', Info],
-    ] as const
-).filter(([id]) => desktop || id !== 'agents');
+const categories = [
+    ['general', Languages],
+    ['appearance', Palette],
+    ['workspace', PanelsTopLeft],
+    ['display', SlidersHorizontal],
+    ['analysis', Settings2],
+    ['agents', Plug],
+    ['about', Info],
+] as const;
 const draft = ref<Preferences>(clone(store.preferences));
 const baseRevision = ref(store.revision);
 const changedElsewhere = ref(false);
@@ -238,13 +223,13 @@ async function detectCompute(): Promise<void> {
 watch(
     category,
     (next) => {
-        if (desktop && next === 'analysis' && !computeDevice.value && !computeDetecting.value) {
+        if (next === 'analysis' && !computeDevice.value && !computeDetecting.value) {
             void detectCompute();
         }
     },
     { immediate: true },
 );
-if (desktop) void detect();
+void detect();
 </script>
 
 <template>
@@ -435,55 +420,51 @@ if (desktop) void detect();
                             >
                         </template>
                         <template v-if="id === 'analysis'">
-                            <template v-if="desktop"
-                                ><label
-                                    >{{ tr('settings.computeBackend')
-                                    }}<select
-                                        :aria-label="tr('settings.computeBackend')"
-                                        v-model="draft.analysis.computeBackend"
-                                    >
-                                        <option value="auto">
-                                            {{ tr('settings.computeBackendAuto') }}
-                                        </option>
-                                        <option value="gpu">
-                                            {{ tr('settings.computeBackendGpu') }}
-                                        </option>
-                                        <option value="cpu">
-                                            {{ tr('settings.computeBackendCpu') }}
-                                        </option>
-                                    </select></label
+                            <label
+                                >{{ tr('settings.computeBackend')
+                                }}<select
+                                    :aria-label="tr('settings.computeBackend')"
+                                    v-model="draft.analysis.computeBackend"
                                 >
-                                <p class="note">
-                                    <template v-if="computeDetecting">{{
-                                        tr('settings.computeDetecting')
-                                    }}</template>
-                                    <template v-else-if="computeError">{{
-                                        tr('settings.computeDetectFailed', {
-                                            message: computeError,
-                                        })
-                                    }}</template>
-                                    <template v-else-if="computeDevice?.available">{{
-                                        tr('settings.computeGpuAvailable', {
-                                            name: computeDevice.name ?? 'GPU',
-                                            backend: computeDevice.backend ?? 'wgpu',
-                                            threads: computeDevice.cpuThreads,
-                                        })
-                                    }}</template>
-                                    <template v-else-if="computeDevice">{{
-                                        tr('settings.computeCpuOnly', {
-                                            threads: computeDevice.cpuThreads,
-                                        })
-                                    }}</template>
-                                    <template v-if="computeDevice?.envOverride">
-                                        {{
-                                            ' ' +
-                                            tr('settings.computeEnvOverride', {
-                                                value: computeDevice.envOverride,
-                                            })
-                                        }}
-                                    </template>
-                                </p></template
+                                    <option value="auto">
+                                        {{ tr('settings.computeBackendAuto') }}
+                                    </option>
+                                    <option value="gpu">
+                                        {{ tr('settings.computeBackendGpu') }}
+                                    </option>
+                                    <option value="cpu">
+                                        {{ tr('settings.computeBackendCpu') }}
+                                    </option>
+                                </select></label
                             >
+                            <p class="note">
+                                <template v-if="computeDetecting">{{
+                                    tr('settings.computeDetecting')
+                                }}</template>
+                                <template v-else-if="computeError">{{
+                                    tr('settings.computeDetectFailed', { message: computeError })
+                                }}</template>
+                                <template v-else-if="computeDevice?.available">{{
+                                    tr('settings.computeGpuAvailable', {
+                                        name: computeDevice.name ?? 'GPU',
+                                        backend: computeDevice.backend ?? 'wgpu',
+                                        threads: computeDevice.cpuThreads,
+                                    })
+                                }}</template>
+                                <template v-else-if="computeDevice">{{
+                                    tr('settings.computeCpuOnly', {
+                                        threads: computeDevice.cpuThreads,
+                                    })
+                                }}</template>
+                                <template v-if="computeDevice?.envOverride">
+                                    {{
+                                        ' ' +
+                                        tr('settings.computeEnvOverride', {
+                                            value: computeDevice.envOverride,
+                                        })
+                                    }}
+                                </template>
+                            </p>
                             <label
                                 >{{ tr('settings.samplingKind')
                                 }}<select
@@ -579,7 +560,7 @@ if (desktop) void detect();
             ><span v-if="saved && !edited" role="status">{{ tr('settings.saved') }}</span>
             <div class="spacer"></div>
             <button @click="reload">{{ tr('settings.cancel') }}</button
-            ><button @click="closeSettings()">{{ tr('common.close') }}</button
+            ><button @click="getCurrentWindow().close()">{{ tr('common.close') }}</button
             ><button
                 class="primary"
                 :disabled="

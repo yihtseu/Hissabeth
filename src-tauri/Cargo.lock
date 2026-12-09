@@ -1684,7 +1684,6 @@ dependencies = [
  "base64 0.23.1",
  "bytemuck",
  "getrandom 0.4.3",
- "js-sys",
  "libc",
  "pollster",
  "regex",
@@ -1703,7 +1702,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-store",
  "tempfile",
- "wasm-bindgen",
  "wgpu",
  "zip",
 ]

@@ -286,9 +286,6 @@ async function loadRelease(): Promise<void> {
                 <a v-if="primary" :class="brandButton" :href="primary.asset.url">
                     {{ primaryText }}
                 </a>
-                <a v-else :class="brandButton" href="https://bench.hissabeth.org/">
-                    {{ t('downloadWebShort') }}
-                </a>
             </div>
 
             <div class="tw:mt-8 tw:mb-3 tw:text-sm tw:font-semibold tw:text-(--vp-c-text-2)">

@@ -44,12 +44,6 @@ function shot(name: keyof typeof shots): string {
                 >
                     {{ t('ctaDownload') }}
                 </a>
-                <a
-                    href="https://bench.hissabeth.org/"
-                    class="tw:inline-flex tw:items-center tw:justify-center tw:rounded-full tw:px-6 tw:py-2.5 tw:text-[15px] tw:font-semibold tw:no-underline tw:transition-colors tw:border tw:border-(--vp-c-divider) tw:text-(--vp-c-text-1) tw:hover:border-(--vp-c-brand-1) tw:hover:text-(--vp-c-brand-1)"
-                >
-                    {{ t('ctaWeb') }}
-                </a>
             </div>
             <figure class="tw:mt-8">
                 <div class="trace-frame">

@@ -12,13 +12,11 @@ use std::{
 
 mod artifacts;
 mod batch;
-#[cfg(not(target_arch = "wasm32"))]
 mod broker;
 mod commands;
 mod error;
 mod freshness;
 pub mod glass_catalogs;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod headless;
 mod history;
 mod ops;
@@ -28,7 +26,6 @@ mod schema;
 pub mod scope;
 mod workspace;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use broker::{relay, rpc, rpc_shared, serve, serve_with_notifier};
 pub use error::{ErrorCode, ToolError};
 pub use registry::{tools, validate_args};
@@ -40,18 +37,13 @@ use workspace::{ProjectFiles, persist_system};
 pub type SharedWorkspace = Arc<RwLock<Workspace>>;
 pub type ChangeNotifier = Arc<dyn Fn(u64) + Send + Sync>;
 
-#[cfg(not(target_arch = "wasm32"))]
-type Lease = Arc<std::fs::File>;
-#[cfg(target_arch = "wasm32")]
-type Lease = ();
-
 pub struct Engine {
     pub system: System,
     pub revision: u64,
     // Batch reports can expose allocated revisions even when the workspace rolls back.
     last_allocated_revision: u64,
     pub path: PathBuf,
-    _lease: Lease,
+    _lease: Arc<std::fs::File>,
     history: history::History,
     projects: ProjectFiles,
     batch: Option<batch::Transaction>,
@@ -92,8 +84,7 @@ fn select_field(
     }
     Ok(s.fields[0].clone())
 }
-#[cfg(not(target_arch = "wasm32"))]
-fn acquire_lease(path: &std::path::Path) -> Result<Lease, String> {
+fn acquire_lease(path: &std::path::Path) -> Result<Arc<std::fs::File>, String> {
     let lease = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -105,10 +96,6 @@ fn acquire_lease(path: &std::path::Path) -> Result<Lease, String> {
         .try_lock()
         .map_err(|_| "This workspace is already open in another Hissabeth process")?;
     Ok(Arc::new(lease))
-}
-#[cfg(target_arch = "wasm32")]
-fn acquire_lease(_path: &std::path::Path) -> Result<Lease, String> {
-    Ok(())
 }
 fn fresh_revision() -> Result<u64, String> {
     let mut random = [0u8; 8];
@@ -159,7 +146,7 @@ impl Engine {
     }
     fn load_bytes(
         path: PathBuf,
-        lease: Lease,
+        lease: Arc<std::fs::File>,
         revision: u64,
         bytes: Option<&[u8]>,
     ) -> Result<Self, String> {
@@ -172,7 +159,6 @@ impl Engine {
         system.update()?;
         system.validate()?;
         let projects = ProjectFiles::load(&path);
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(bytes) = bytes
             && stored != serde_json::to_value(&system).map_err(|e| e.to_string())?
         {
@@ -181,14 +167,12 @@ impl Engine {
             }
             persist_system(&path, &system, &projects, false, None)?;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = stored;
         Ok(Self::new(path, lease, revision, system, projects))
     }
 
     fn new(
         path: PathBuf,
-        lease: Lease,
+        lease: Arc<std::fs::File>,
         revision: u64,
         system: System,
         projects: ProjectFiles,
