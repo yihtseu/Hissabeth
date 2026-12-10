@@ -25,8 +25,8 @@
         "licenses:check": "bun run licenses && git diff --exit-code -- src/assets/licenses-rust.json src/assets/licenses-javascript.json"
     },
     "dependencies": {
-        "@anthropic-ai/claude-agent-sdk": "^0.3.334",
-        "@openai/codex-sdk": "^0.173.0",
+        "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+        "@openai/codex-sdk": "^0.174.0",
         "@tauri-apps/api": "^2.13.0",
         "@tauri-apps/plugin-dialog": "^2.9.0",
         "@tauri-apps/plugin-fs": "^2.8.0",
@@ -43,17 +43,17 @@
         "splitpanes": "^4.1.2",
         "uplot": "^1.6.32",
         "vue": "^3.5.47",
-        "vue-i18n": "^11.4.25",
+        "vue-i18n": "^11.4.26",
         "zod": "^4.6.7"
     },
     "devDependencies": {
-        "@fontsource-variable/instrument-sans": "^5.3.0",
+        "@fontsource-variable/instrument-sans": "^5.3.1",
         "@playwright/test": "^1.65.2",
         "@tailwindcss/vite": "^4.3.5",
         "@tauri-apps/cli": "^2.13.0",
         "@types/d3-scale": "^4.0.9",
         "@types/d3-scale-chromatic": "^3.1.0",
-        "@types/d3-selection": "^3.0.13",
+        "@types/d3-selection": "^3.0.14",
         "@types/d3-zoom": "^3.0.9",
         "@types/node": "^26.6.11",
         "@vitejs/plugin-vue": "^6.1.1",
@@ -67,6 +67,6 @@
         "vite": "^8.4.1",
         "vitepress": "^1.6.4",
         "vitest": "^5.1.2",
-        "vue-tsc": "^3.3.14"
+        "vue-tsc": "^3.4.1"
     }
 }
